@@ -2,8 +2,10 @@ import { basename, extname } from "node:path";
 import {
   errorCodes,
   type FileEntry,
+  fileEntryResponseSchema,
   fileEntrySchema,
   filesResponseSchema,
+  filesUploadResponseSchema,
   mkdirRequestSchema,
   renameRequestSchema,
 } from "@desk/contract";
@@ -129,7 +131,9 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
     }
     notifyWrite(request, projectDir);
     reply.code(201);
-    return { entries: entries.map((entry) => fileEntrySchema.parse(entry)) };
+    return filesUploadResponseSchema.parse({
+      entries: entries.map((entry) => fileEntrySchema.parse(entry)),
+    });
   });
 
   app.post("/api/projects/:projectId/files/mkdir", async (request, reply) => {
@@ -139,7 +143,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
     const entry = await opts.files.mkdir(request.user, projectId, dirRelative, name);
     notifyWrite(request, projectDir);
     reply.code(201);
-    return { entry: fileEntrySchema.parse(entry) };
+    return fileEntryResponseSchema.parse({ entry: fileEntrySchema.parse(entry) });
   });
 
   app.post("/api/projects/:projectId/files/rename", async (request) => {
@@ -148,7 +152,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
     const { path: relative, name } = renameRequestSchema.parse(request.body);
     const entry = await opts.files.rename(request.user, projectId, relative, name);
     notifyWrite(request, projectDir);
-    return { entry: fileEntrySchema.parse(entry) };
+    return fileEntryResponseSchema.parse({ entry: fileEntrySchema.parse(entry) });
   });
 
   app.delete("/api/projects/:projectId/files", async (request, reply) => {

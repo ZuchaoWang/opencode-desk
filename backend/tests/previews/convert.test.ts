@@ -151,14 +151,23 @@ fs.writeFileSync(path.join(outdir, base + ".pdf"), "%PDF-1.4\\nfake\\n");
     await expectDeskError(convertToPdf(DOCX, outdir), 422, "conversion_failed");
   });
 
-  it("stops a conversion that runs past the timeout", async () => {
-    const binDir = await fakeSoffice("setTimeout(() => {}, 5000);\n");
+  it("stops a conversion past the timeout and removes its temporary directory", async () => {
+    const logPath = join(await tempDir("desk-convert-timeout-log-"), "log.json");
+    const binDir = await fakeSoffice(`
+const fs = require("node:fs");
+fs.writeFileSync(${JSON.stringify(logPath)}, JSON.stringify({ cwd: process.cwd() }));
+setTimeout(() => {}, 5000);
+`);
     const outdir = await tempDir("desk-convert-out-");
     process.env.PATH = `${binDir}:${savedPath ?? ""}`;
     const started = Date.now();
 
-    await expectDeskError(convertToPdf(DOCX, outdir, { timeoutMs: 150 }), 422, "conversion_failed");
+    await expectDeskError(convertToPdf(DOCX, outdir, { timeoutMs: 400 }), 422, "conversion_failed");
     expect(Date.now() - started).toBeLessThan(4000);
+
+    const log = JSON.parse(readFileSync(logPath, "utf8")) as { cwd: string };
+    expect(log.cwd.startsWith(tmpdir())).toBe(true);
+    expect(existsSync(log.cwd)).toBe(false);
   });
 });
 
@@ -170,11 +179,5 @@ describe.skipIf(!hasSoffice)("with LibreOffice installed", () => {
     const pdf = await convertToPdf(DOCX, outdir);
     expect(readFileSync(pdf).subarray(0, 5).toString()).toBe("%PDF-");
     expect(dirname(pdf)).toBe(outdir);
-  });
-});
-
-describe.skipIf(hasSoffice)("without LibreOffice installed", () => {
-  it("skips the real conversion; the production image has LibreOffice at /usr/bin/soffice", () => {
-    expect(hasSoffice).toBe(false);
   });
 });

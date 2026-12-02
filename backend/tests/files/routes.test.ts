@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +24,7 @@ let aliceToken: string;
 let bobToken: string;
 let projectPath: string;
 const config = {} as AppConfig;
+const hookCalls: { userId: string; projectDir: string }[] = [];
 
 const PROJECT = "Analysis";
 
@@ -58,7 +59,15 @@ beforeAll(async () => {
       ],
     }),
   );
-  app = await buildApp({ config, tokenSecret: randomSecret(), passwords: {}, logLevel: "silent" });
+  app = await buildApp({
+    config,
+    tokenSecret: randomSecret(),
+    passwords: {},
+    logLevel: "silent",
+    fileHooks: {
+      afterWrite: (user, dir) => hookCalls.push({ userId: user.config.id, projectDir: dir }),
+    },
+  });
   const alice = await app.inject({
     method: "POST",
     url: "/api/auth/login",
@@ -154,6 +163,15 @@ describe("file routes", () => {
     expect(await readFile(join(projectPath, "a.txt"), "utf8")).toBe("hi");
   });
 
+  it("replaces an existing file on upload", async () => {
+    await writeFile(join(projectPath, "replace.txt"), "old!");
+    const response = await upload("", [{ filename: "replace.txt", content: "hi" }]);
+    expect(response.statusCode).toBe(201);
+    expect(await readFile(join(projectPath, "replace.txt"), "utf8")).toBe("hi");
+    expect(statSync(join(projectPath, "replace.txt")).mode & 0o7777).toBe(0o664);
+    expect(readdirSync(projectPath).some((name) => name.endsWith(".part"))).toBe(false);
+  });
+
   it("answers 404 when the upload directory does not exist", async () => {
     const response = await upload("missing", [{ filename: "a.txt", content: "hi" }]);
     expect(response.statusCode).toBe(404);
@@ -233,6 +251,21 @@ describe("file routes", () => {
     expect(() => statSync(join(projectPath, "old.txt"))).toThrow();
   });
 
+  it("refuses a rename onto an existing name", async () => {
+    await writeFile(join(projectPath, "rename-from.txt"), "hi");
+    await writeFile(join(projectPath, "rename-to.txt"), "yo");
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/rename`,
+      headers: auth(aliceToken),
+      payload: { path: "rename-from.txt", name: "rename-to.txt" },
+    });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ error: "conflict" });
+    expect(await readFile(join(projectPath, "rename-from.txt"), "utf8")).toBe("hi");
+    expect(await readFile(join(projectPath, "rename-to.txt"), "utf8")).toBe("yo");
+  });
+
   it("removes a file and a directory tree but refuses the root", async () => {
     await writeFile(join(projectPath, "gone.txt"), "hi");
     await mkdirSync(join(projectPath, "tree", "deeper"), { recursive: true });
@@ -251,6 +284,21 @@ describe("file routes", () => {
     const tree = await route("DELETE", "?path=tree");
     expect(tree.statusCode).toBe(204);
     expect(() => statSync(join(projectPath, "tree"))).toThrow();
+  });
+
+  it("refuses mkdir and upload inside .git", async () => {
+    const mkdir = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/mkdir`,
+      headers: auth(aliceToken),
+      payload: { path: ".git", name: "x" },
+    });
+    expect(mkdir.statusCode).toBe(403);
+    expect(mkdir.json()).toMatchObject({ error: "forbidden" });
+
+    const uploaded = await upload(".git", [{ filename: "x.txt", content: "hi" }]);
+    expect(uploaded.statusCode).toBe(403);
+    expect(uploaded.json()).toMatchObject({ error: "forbidden" });
   });
 
   it("lists entries with directories first and hides Desk's own entries", async () => {
@@ -323,6 +371,88 @@ describe("file routes", () => {
     const text = await route("GET", "/preview?path=a.txt");
     expect(text.statusCode).toBe(415);
     expect(text.json()).toMatchObject({ error: "unsupported" });
+  });
+
+  it("never serves hidden entry content and refuses hidden write names", async () => {
+    writeFileSync(join(projectPath, "opencode.json"), "{}");
+    const raw = await route("GET", "/raw?path=opencode.json");
+    expect(raw.statusCode).toBe(404);
+    expect(raw.json()).toMatchObject({ error: "not_found" });
+
+    const previewJson = await route("GET", "/preview?path=opencode.json");
+    expect(previewJson.statusCode).toBe(404);
+    expect(previewJson.json()).toMatchObject({ error: "not_found" });
+
+    mkdirSync(join(projectPath, ".opencode"), { recursive: true });
+    writeFileSync(join(projectPath, ".opencode", "x.pdf"), "%PDF-1.4\n");
+    const previewPdf = await route("GET", "/preview?path=.opencode/x.pdf");
+    expect(previewPdf.statusCode).toBe(404);
+    expect(previewPdf.json()).toMatchObject({ error: "not_found" });
+
+    writeFileSync(join(projectPath, ".opencode", "x.docx"), "not a document");
+    const previewOffice = await route("GET", "/preview?path=.opencode/x.docx");
+    expect(previewOffice.statusCode).toBe(404);
+
+    const uploaded = await upload("", [{ filename: "opencode.jsonc", content: "{}" }]);
+    expect(uploaded.statusCode).toBe(403);
+    expect(uploaded.json()).toMatchObject({ error: "forbidden" });
+
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/mkdir`,
+      headers: auth(aliceToken),
+      payload: { path: "", name: "opencode.jsonc" },
+    });
+    expect(created.statusCode).toBe(403);
+    expect(created.json()).toMatchObject({ error: "forbidden" });
+
+    await writeFile(join(projectPath, "hidden-source.txt"), "hi");
+    const renamed = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/rename`,
+      headers: auth(aliceToken),
+      payload: { path: "hidden-source.txt", name: "opencode.json" },
+    });
+    expect(renamed.statusCode).toBe(403);
+    expect(renamed.json()).toMatchObject({ error: "forbidden" });
+
+    // Removal stays allowed so the user can delete a file the agent created.
+    const removed = await route("DELETE", "?path=opencode.json");
+    expect(removed.statusCode).toBe(204);
+  });
+
+  it("calls afterWrite after each successful write and not after a failed upload", async () => {
+    hookCalls.length = 0;
+    const uploaded = await upload("", [{ filename: "hook-upload.txt", content: "hi" }]);
+    expect(uploaded.statusCode).toBe(201);
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/mkdir`,
+      headers: auth(aliceToken),
+      payload: { path: "", name: "hook-dir" },
+    });
+    expect(created.statusCode).toBe(201);
+    await writeFile(join(projectPath, "hook-old.txt"), "hi");
+    const renamed = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/rename`,
+      headers: auth(aliceToken),
+      payload: { path: "hook-old.txt", name: "hook-new.txt" },
+    });
+    expect(renamed.statusCode).toBe(200);
+    const removed = await route("DELETE", "?path=hook-new.txt");
+    expect(removed.statusCode).toBe(204);
+
+    expect(hookCalls).toHaveLength(4);
+    for (const call of hookCalls) {
+      expect(call.userId).toBe("01");
+      expect(call.projectDir).toBe(realpathSync(projectPath));
+    }
+
+    hookCalls.length = 0;
+    const failed = await upload("", [{ filename: "hook-big.txt", content: "abc" }]);
+    expect(failed.statusCode).toBe(413);
+    expect(hookCalls).toHaveLength(0);
   });
 
   it("never shows another user's project through any file route", async () => {

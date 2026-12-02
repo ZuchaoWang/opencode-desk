@@ -4,12 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DeskError } from "../../src/common/errors.js";
-import {
-  HIDDEN_ENTRIES,
-  isHiddenEntry,
-  resolveInside,
-  validateEntryName,
-} from "../../src/files/paths.js";
+import { isHiddenEntry, resolveInside, validateEntryName } from "../../src/files/paths.js";
 
 let projectDir: string;
 let outsideDir: string;
@@ -83,13 +78,7 @@ describe("resolveInside", () => {
   });
 });
 
-describe("HIDDEN_ENTRIES", () => {
-  it("lists the entries that never appear in file responses", () => {
-    expect([...HIDDEN_ENTRIES].sort()).toEqual(
-      [".git", ".opencode", "opencode.json", "opencode.jsonc"].sort(),
-    );
-  });
-
+describe("isHiddenEntry", () => {
   it.each([
     [".git", true],
     [".opencode", true],

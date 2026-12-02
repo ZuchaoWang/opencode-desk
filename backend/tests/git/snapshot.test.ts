@@ -89,6 +89,9 @@ describe("snapshot", () => {
     expect(String(git(dir, ["log", "-1", "--format=%s"]).stdout).trim()).toBe(
       "Desk snapshot: initial",
     );
+    expect(String(git(dir, ["log", "-1", "--format=%an|%ae|%cn|%ce"]).stdout).trim()).toBe(
+      "OpenCode Desk|desk@localhost|OpenCode Desk|desk@localhost",
+    );
     const tracked = String(git(dir, ["ls-files"]).stdout)
       .trim()
       .split("\n")

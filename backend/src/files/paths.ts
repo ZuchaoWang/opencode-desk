@@ -3,15 +3,24 @@ import { join, sep } from "node:path";
 import { errorCodes } from "@desk/contract";
 import { DeskError } from "../common/errors.js";
 
-// Project entries Desk never shows or serves. `.git` is refused outright;
-// `.opencode` and the project-level configuration files are the user's own
-// OpenCode configuration and are not part of the files view.
+// Project entries Desk keeps out of the files view. `.git` is refused outright
+// everywhere. `.opencode` and the project-level configuration files are the
+// user's own OpenCode configuration: listings hide them, their content is never
+// served (`raw` and `preview` answer 404 as if they did not exist), and
+// `mkdir`, `upload`, and `rename` refuse them with 403. `remove` stays allowed
+// so a file the agent created can be deleted.
 export const HIDDEN_ENTRIES = [".git", ".opencode", "opencode.json", "opencode.jsonc"] as const;
 
 const MAX_ENTRY_NAME_BYTES = 255;
 
 export function isHiddenEntry(name: string): boolean {
   return HIDDEN_ENTRIES.some((entry) => entry === name);
+}
+
+// True when any path segment is a hidden entry. Callers pass segments that
+// already passed `resolveInside`, which refuses `.git` on its own.
+export function hasHiddenEntry(parts: readonly string[]): boolean {
+  return parts.some((part) => isHiddenEntry(part));
 }
 
 function invalid(message: string): DeskError {

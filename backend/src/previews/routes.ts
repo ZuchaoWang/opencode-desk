@@ -6,7 +6,7 @@ import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
-import { resolveInside } from "../files/paths.js";
+import { hasHiddenEntry, resolveInside } from "../files/paths.js";
 import { contentDisposition } from "../files/routes.js";
 import type { FileService } from "../files/service.js";
 import type { ProjectService } from "../projects/service.js";
@@ -58,6 +58,13 @@ export const previewRoutes: FastifyPluginAsync<PreviewRoutesOptions> = async (ap
     const { path: relative } = previewQuerySchema.parse(request.query);
     const user = request.user;
 
+    // Hidden entries answer 404 before the type check reveals anything about
+    // them: `opencode.json` is JSON, but it must look absent, not unsupported.
+    const resolved = resolveInside(projectDir, relative);
+    if (hasHiddenEntry(resolved.parts)) {
+      throw new DeskError(404, errorCodes.notFound, "this file does not exist");
+    }
+
     const kind = previewKind(relative);
     if (kind === "pdf") {
       const opened = await opts.files.open(user, projectId, relative);
@@ -67,8 +74,6 @@ export const previewRoutes: FastifyPluginAsync<PreviewRoutesOptions> = async (ap
       throw new DeskError(415, errorCodes.unsupported, "this file type cannot be previewed");
     }
 
-    // Resolve through the project again: the conversion reads the source.
-    const resolved = resolveInside(projectDir, relative);
     const info = await statOrNull(resolved.path);
     if (info === null) throw new DeskError(404, errorCodes.notFound, "this file does not exist");
     if (!info.isFile()) {

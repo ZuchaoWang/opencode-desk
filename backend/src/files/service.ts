@@ -13,7 +13,7 @@ import {
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
 import type { ProjectService } from "../projects/service.js";
-import { isHiddenEntry, resolveInside, validateEntryName } from "./paths.js";
+import { hasHiddenEntry, isHiddenEntry, resolveInside, validateEntryName } from "./paths.js";
 
 // The deployment keeps workspaces group-writable so the user's OpenCode server
 // can change what Desk writes (deploy.md §2.2).
@@ -62,8 +62,18 @@ function invalid(message: string): DeskError {
   return new DeskError(400, errorCodes.invalidRequest, message);
 }
 
+function forbidden(message: string): DeskError {
+  return new DeskError(403, errorCodes.forbidden, message);
+}
+
 function invalidName(problem: string): DeskError {
   return invalid(`this name cannot be used (${problem})`);
+}
+
+// Hidden configuration entries may not be created or renamed onto. `.git` is
+// already refused earlier as a reserved name.
+function refuseHiddenName(name: string): void {
+  if (isHiddenEntry(name)) throw forbidden("this name is reserved");
 }
 
 function joinRelative(directory: string, name: string): string {
@@ -107,7 +117,18 @@ async function entryAt(relative: string, name: string, absolute: string): Promis
   });
 }
 
-export function createFileService(projects: ProjectService): FileService {
+// The smallest seam needed to drive a rename failure in tests; production uses
+// the real `fs/promises` function.
+export interface FileServiceDependencies {
+  rename?: (oldPath: PathLike, newPath: PathLike) => Promise<void>;
+}
+
+export function createFileService(
+  projects: ProjectService,
+  dependencies: FileServiceDependencies = {},
+): FileService {
+  const renameFile = dependencies.rename ?? rename;
+
   function requireProject(user: UserContext, projectId: string): string {
     const dir = projects.resolveDir(user, projectId);
     if (dir === null) throw notFound("this project does not exist");
@@ -156,6 +177,7 @@ export function createFileService(projects: ProjectService): FileService {
     async mkdir(user, projectId, dirRelative, name) {
       const problem = validateEntryName(name);
       if (problem !== null) throw invalidName(problem);
+      refuseHiddenName(name);
       const projectDir = requireProject(user, projectId);
       const parent = resolveInside(projectDir, dirRelative);
       const parentInfo = await statOrNull(parent.path);
@@ -179,6 +201,7 @@ export function createFileService(projects: ProjectService): FileService {
       if (relative === "") throw invalid("the project root cannot be renamed");
       const problem = validateEntryName(newName);
       if (problem !== null) throw invalidName(problem);
+      refuseHiddenName(newName);
       const projectDir = requireProject(user, projectId);
       const source = resolveInside(projectDir, relative);
       const sourceInfo = await lstatOrNull(source.path);
@@ -214,6 +237,7 @@ export function createFileService(projects: ProjectService): FileService {
       if (relative === "") throw invalid("the project root is not a file");
       const projectDir = requireProject(user, projectId);
       const resolved = resolveInside(projectDir, relative);
+      if (hasHiddenEntry(resolved.parts)) throw notFound("this file does not exist");
       const info = await statOrNull(resolved.path);
       if (info === null) throw notFound("this file does not exist");
       if (!info.isFile()) throw invalid("this path is not a file");
@@ -223,6 +247,7 @@ export function createFileService(projects: ProjectService): FileService {
     async writeUploaded(user, projectId, dirRelative, filename, stream, maxBytes) {
       const problem = validateEntryName(filename);
       if (problem !== null) throw invalidName(problem);
+      refuseHiddenName(filename);
       const projectDir = requireProject(user, projectId);
       const directory = resolveInside(projectDir, dirRelative);
       const directoryInfo = await statOrNull(directory.path);
@@ -272,8 +297,20 @@ export function createFileService(projects: ProjectService): FileService {
       }
       await handle.close();
 
-      await chmod(temp, FILE_MODE);
-      await rename(temp, target);
+      try {
+        await chmod(temp, FILE_MODE);
+        await renameFile(temp, target);
+      } catch (error) {
+        // A directory may have taken the name, or the write may have failed for
+        // another reason. Never leave the partial file behind for a snapshot.
+        await rm(temp, { force: true }).catch(() => {});
+        const code = errorCode(error);
+        if (code === "ENOENT") throw notFound("this file does not exist");
+        if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR") {
+          throw conflict("an entry with this name already exists");
+        }
+        throw error;
+      }
       return entryAt(relative, filename, target);
     },
   };

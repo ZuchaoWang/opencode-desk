@@ -5,7 +5,7 @@ import { ZodError } from "zod";
 import { authPlugin, meResponse } from "./auth/plugin.js";
 import { DeskError, formatZodError } from "./common/errors.js";
 import { applySecurityHeaders, jsonError } from "./common/http.js";
-import { filesRoutes } from "./files/routes.js";
+import { type FileHooks, filesRoutes } from "./files/routes.js";
 import { createFileService } from "./files/service.js";
 import { previewRoutes } from "./previews/routes.js";
 import { projectRoutes } from "./projects/routes.js";
@@ -18,6 +18,8 @@ export interface BuildAppOptions {
   // Frontend build directory; unset in tests and until the frontend exists.
   staticDir?: string | undefined;
   logLevel?: string | undefined;
+  // Replaces the default no-op write hook; tests pass a spy.
+  fileHooks?: FileHooks | undefined;
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -90,8 +92,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     files,
     projects,
     maxUploadBytes: options.config.maxUploadBytes,
-    // Task 10 wires these hooks to the events hub.
-    hooks: { afterWrite: () => {} },
+    // Task 10 wires the default hook to the events hub and Git snapshots.
+    hooks: options.fileHooks ?? { afterWrite: () => {} },
   });
   await app.register(previewRoutes, { projects, files, config: options.config });
 
