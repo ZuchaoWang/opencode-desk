@@ -1,0 +1,644 @@
+// Integration tests for the conversation and project-detail routes. Every
+// test runs against its own mock OpenCode server and its own app instance,
+// so readiness state and the list cache never leak between tests. Responses
+// are parsed with the contract schemas, the way the browser reads them.
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AppConfig,
+  appConfigSchema,
+  conversationCreateResponseSchema,
+  conversationSchema,
+  conversationsResponseSchema,
+  loginResponseSchema,
+  projectResponseSchema,
+  projectsResponseSchema,
+  stopResponseSchema,
+  type UserConfig,
+} from "@desk/contract";
+import type { FastifyInstance } from "fastify";
+import { afterEach, describe, expect, it } from "vitest";
+import { buildApp } from "../../src/app.js";
+import { hashPassword } from "../../src/auth/passwords.js";
+import { randomSecret } from "../../src/auth/tokens.js";
+import { type UserContext, userContext } from "../../src/common/config.js";
+import {
+  type ConversationService,
+  createConversationService,
+} from "../../src/conversations/service.js";
+import { type MockOpenCode, type MockSession, startMockOpenCode } from "../../src/mock/index.js";
+import { createProjectService } from "../../src/projects/service.js";
+
+const passwordHash = await hashPassword("correct horse");
+
+const openedHomes: string[] = [];
+const openedMocks: MockOpenCode[] = [];
+
+afterEach(async () => {
+  for (const mock of openedMocks.splice(0)) await mock.close();
+  for (const home of openedHomes.splice(0)) {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+type Fixture = {
+  mock: MockOpenCode;
+  app: FastifyInstance;
+  conversations: ConversationService;
+  aliceToken: string;
+  bobToken: string;
+  aliceCtx: UserContext;
+  bobCtx: UserContext;
+};
+
+async function setup(options: { ready?: boolean } = {}): Promise<Fixture> {
+  const mock = await startMockOpenCode();
+  openedMocks.push(mock);
+  if (options.ready === false) mock.control.setReady(false);
+  const homeRoot = await mkdtemp(join(tmpdir(), "desk-conversations-"));
+  openedHomes.push(homeRoot);
+  const users = [
+    { username: "alice", id: "01", passwordHash, uid: 1001, gid: 2001, opencodeUrl: mock.url },
+    { username: "bob", id: "02", passwordHash, uid: 1002, gid: 2002, opencodeUrl: mock.url },
+  ];
+  const config: AppConfig = appConfigSchema.parse({ homeRoot, users });
+  const projects = createProjectService();
+  const conversations = createConversationService({
+    projects,
+    passwords: { "01": mock.password, "02": mock.password },
+  });
+  const app = await buildApp({
+    config,
+    tokenSecret: randomSecret(),
+    passwords: { "01": mock.password, "02": mock.password },
+    conversations,
+  });
+  const aliceToken = await login(app, "alice");
+  const bobToken = await login(app, "bob");
+  const aliceCtx = userContext(config, requireUser(config, "01"));
+  const bobCtx = userContext(config, requireUser(config, "02"));
+  await projects.list(aliceCtx); // creates the permanent default project
+  await projects.create(aliceCtx, "Lab");
+  await projects.list(bobCtx);
+  return { mock, app, conversations, aliceToken, bobToken, aliceCtx, bobCtx };
+}
+
+function requireUser(config: AppConfig, id: string): UserConfig {
+  const user = config.users.find((candidate) => candidate.id === id);
+  if (user === undefined) throw new Error(`missing user ${id}`);
+  return user;
+}
+
+async function login(app: FastifyInstance, username: string): Promise<string> {
+  const response = await app.inject({
+    method: "POST",
+    url: "/api/auth/login",
+    payload: { username, password: "correct horse" },
+  });
+  expect(response.statusCode).toBe(200);
+  return loginResponseSchema.parse(response.json()).token;
+}
+
+type InjectResult = ReturnType<FastifyInstance["inject"]>;
+
+const get = (f: Fixture, token: string, url: string): InjectResult =>
+  f.app.inject({ method: "GET", url, headers: { authorization: `Bearer ${token}` } });
+
+const post = (f: Fixture, token: string, url: string, payload?: object): InjectResult =>
+  f.app.inject({
+    method: "POST",
+    url,
+    headers: { authorization: `Bearer ${token}` },
+    ...(payload !== undefined ? { payload } : {}),
+  });
+
+async function eventually(check: () => Promise<void> | void, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await check();
+      return;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+}
+
+function mockSession(mock: MockOpenCode, id: string): MockSession {
+  const session = mock.control.session(id);
+  if (session === undefined) throw new Error(`mock session ${id} not found`);
+  return session;
+}
+
+// The first readiness() call starts the background probe; waits for it to land.
+async function awaitReady(f: Fixture, user: UserContext): Promise<void> {
+  await eventually(() => expect(f.conversations.readiness(user)).toBe("ready"));
+}
+
+describe("conversation routes", () => {
+  it("lists a project's conversations, excludes child sessions, and filters by q", async () => {
+    const f = await setup();
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_alpha001", directory: dir, title: "Alpha run" });
+    f.mock.control.seed({ id: "ses_beta0001", directory: dir, title: "Beta notes" });
+    f.mock.control.seed({
+      id: "ses_child001",
+      directory: dir,
+      title: "child",
+      parentID: "ses_alpha001",
+    });
+
+    const list = await get(f, f.aliceToken, "/api/projects/Lab/conversations");
+    expect(list).toMatchObject({ statusCode: 200 });
+    const body = conversationsResponseSchema.parse(list.json());
+    // Newest first; the child session is not a root conversation.
+    expect(body.conversations.map((conversation) => conversation.id)).toEqual([
+      "ses_beta0001",
+      "ses_alpha001",
+    ]);
+    expect(body.conversations[0]).toMatchObject({
+      title: "Beta notes",
+      state: "idle",
+      outcome: null,
+    });
+
+    const filtered = await get(f, f.aliceToken, "/api/projects/Lab/conversations?q=beta");
+    expect(filtered).toMatchObject({ statusCode: 200 });
+    expect(conversationsResponseSchema.parse(filtered.json()).conversations).toEqual([
+      body.conversations[0],
+    ]);
+  });
+
+  it("returns shaped messages, pending, forms, and subagents for a conversation", async () => {
+    const f = await setup();
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_parent001", directory: dir, title: "Detail" });
+    const session = mockSession(f.mock, "ses_parent001");
+    session.addMessage({
+      id: "msg_seed0001",
+      type: "user",
+      time: { created: 1_000 },
+      text: "hello",
+    });
+    session.addMessage({
+      id: "msg_seed0002",
+      type: "assistant",
+      time: { created: 1_100, completed: 1_200 },
+      content: [{ type: "text", text: "Hi!" }],
+      finish: "stop",
+    });
+    session.addMessage({
+      id: "msg_seed0003",
+      type: "idle",
+      time: { created: 1_300 },
+      outcome: "succeeded",
+    });
+    f.mock.control.seed({
+      id: "ses_child001",
+      directory: dir,
+      title: "Research",
+      parentID: "ses_parent001",
+    });
+
+    // Park a turn, then queue a second message behind it.
+    f.mock.control.setBehavior("ses_parent001", () => new Promise(() => {}));
+    await awaitReady(f, f.aliceCtx);
+    expect(
+      await post(f, f.aliceToken, "/api/projects/Lab/conversations/ses_parent001/messages", {
+        text: "one",
+        clientMessageId: "msg_first0001",
+      }),
+    ).toMatchObject({ statusCode: 202 });
+    expect(
+      await post(f, f.aliceToken, "/api/projects/Lab/conversations/ses_parent001/messages", {
+        text: "two",
+        clientMessageId: "msg_second01",
+      }),
+    ).toMatchObject({ statusCode: 202 });
+    session.addForm({
+      id: "frm_pending1",
+      sessionID: "ses_parent001",
+      title: "Pick",
+      fields: [{ key: "mode", type: "string", title: "Mode" }],
+    });
+
+    const response = await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_parent001");
+    expect(response).toMatchObject({ statusCode: 200 });
+    const body = conversationSchema.parse(response.json());
+    expect(body.id).toBe("ses_parent001");
+    expect(body.title).toBe("Detail");
+    expect(body.state).toBe("running");
+    expect(body.outcome).toBeNull();
+    expect(typeof body.startedAt).toBe("number");
+    expect(body.messages.map((message) => message.role)).toEqual([
+      "user",
+      "assistant",
+      "notice",
+      "user",
+      "assistant",
+    ]);
+    expect(body.messages.at(-1)).toMatchObject({ role: "assistant", state: "streaming" });
+    expect(body.pending).toEqual(["msg_second01"]);
+    expect(body.forms).toEqual([
+      {
+        id: "frm_pending1",
+        title: "Pick",
+        fields: [
+          {
+            key: "mode",
+            type: "string",
+            title: "Mode",
+            description: null,
+            required: false,
+            options: null,
+            placeholder: null,
+            default: null,
+            minimum: null,
+            maximum: null,
+          },
+        ],
+      },
+    ]);
+    expect(body.subagents).toHaveLength(1);
+    expect(body.subagents[0]).toMatchObject({
+      id: "ses_child001",
+      title: "Research",
+      state: "idle",
+    });
+  });
+
+  it("answers 404 for a session in another user's project", async () => {
+    const f = await setup();
+    f.mock.control.seed({
+      id: "ses_bobonly1",
+      directory: f.bobCtx.projectDir("default"),
+      title: "Bob private",
+    });
+    const detail = await get(f, f.aliceToken, "/api/projects/default/conversations/ses_bobonly1");
+    expect(detail.statusCode).toBe(404);
+    expect(detail.json()).toMatchObject({ error: "not_found" });
+    const list = await get(f, f.aliceToken, "/api/projects/default/conversations");
+    expect(conversationsResponseSchema.parse(list.json()).conversations).toEqual([]);
+  });
+
+  it("answers 404 for a session in the same user's other project and for unknown targets", async () => {
+    const f = await setup();
+    f.mock.control.seed({
+      id: "ses_labels01",
+      directory: f.aliceCtx.projectDir("Lab"),
+      title: "Lab session",
+    });
+    const otherProject = await get(
+      f,
+      f.aliceToken,
+      "/api/projects/default/conversations/ses_labels01",
+    );
+    expect(otherProject.statusCode).toBe(404);
+    expect(otherProject.json()).toMatchObject({ error: "not_found" });
+    const unknownProject = await get(
+      f,
+      f.aliceToken,
+      "/api/projects/nope/conversations/ses_labels01",
+    );
+    expect(unknownProject.statusCode).toBe(404);
+    expect(unknownProject.json()).toMatchObject({ error: "not_found" });
+    const unknownChat = await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_missing1");
+    expect(unknownChat.statusCode).toBe(404);
+    expect(unknownChat.json()).toMatchObject({ error: "not_found" });
+  });
+
+  it("refuses the first send with 503 opencode_not_ready while the server is starting", async () => {
+    const f = await setup({ ready: false });
+    const response = await post(f, f.aliceToken, "/api/projects/Lab/conversations", {
+      text: "hello",
+      clientSessionId: "ses_fresh001",
+      clientMessageId: "msg_first0001",
+    });
+    expect(response.statusCode).toBe(503);
+    expect(response.json()).toMatchObject({ error: "opencode_not_ready" });
+    expect(f.mock.control.session("ses_fresh001")).toBeUndefined();
+  });
+
+  it("creates a conversation on send and lands the message; a repeat reuses both ids", async () => {
+    const f = await setup();
+    await awaitReady(f, f.aliceCtx);
+    const first = await post(f, f.aliceToken, "/api/projects/Lab/conversations", {
+      text: "Hello agent",
+      clientSessionId: "ses_fresh001",
+      clientMessageId: "msg_first0001",
+    });
+    expect(first).toMatchObject({ statusCode: 202 });
+    expect(conversationCreateResponseSchema.parse(first.json())).toEqual({
+      conversation: { id: "ses_fresh001" },
+    });
+    const session = mockSession(f.mock, "ses_fresh001");
+    expect(session.directory).toBe(f.aliceCtx.projectDir("Lab"));
+    await eventually(() =>
+      expect(session.messages.some((m) => m.type === "user" && m.id === "msg_first0001")).toBe(
+        true,
+      ),
+    );
+
+    const repeat = await post(f, f.aliceToken, "/api/projects/Lab/conversations", {
+      text: "Hello agent",
+      clientSessionId: "ses_fresh001",
+      clientMessageId: "msg_first0001",
+    });
+    expect(repeat).toMatchObject({ statusCode: 202 });
+    expect(conversationCreateResponseSchema.parse(repeat.json())).toEqual({
+      conversation: { id: "ses_fresh001" },
+    });
+    expect(
+      session.messages.filter((m) => m.type === "user" && m.id === "msg_first0001"),
+    ).toHaveLength(1);
+  });
+
+  it("maps a failed prompt to 502 uncertain", async () => {
+    const f = await setup();
+    await awaitReady(f, f.aliceCtx);
+    f.mock.control.failNext({ method: "POST", pathPart: "/prompt" }, { status: 500 });
+    const response = await post(f, f.aliceToken, "/api/projects/Lab/conversations", {
+      text: "hello",
+      clientSessionId: "ses_failc001",
+      clientMessageId: "msg_failc001",
+    });
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toMatchObject({
+      error: "uncertain",
+      message: "OpenCode did not confirm the message",
+    });
+  });
+
+  it("maps a dropped connection during session creation to 502 uncertain", async () => {
+    const f = await setup();
+    await awaitReady(f, f.aliceCtx);
+    f.mock.control.failNext({ method: "POST", pathPart: "/api/session" }, { drop: true });
+    const response = await post(f, f.aliceToken, "/api/projects/Lab/conversations", {
+      text: "hello",
+      clientSessionId: "ses_faild001",
+      clientMessageId: "msg_faild001",
+    });
+    expect(response.statusCode).toBe(502);
+    expect(response.json()).toMatchObject({
+      error: "uncertain",
+      message: "OpenCode did not confirm the message",
+    });
+  });
+
+  it("stops a running turn and reports false when nothing runs", async () => {
+    const f = await setup();
+    f.mock.control.seed({
+      id: "ses_stopped1",
+      directory: f.aliceCtx.projectDir("Lab"),
+      title: "Stop",
+    });
+    const session = mockSession(f.mock, "ses_stopped1");
+    f.mock.control.setBehavior("ses_stopped1", () => new Promise(() => {}));
+    await awaitReady(f, f.aliceCtx);
+    expect(
+      await post(f, f.aliceToken, "/api/projects/Lab/conversations/ses_stopped1/messages", {
+        text: "work",
+        clientMessageId: "msg_stop0001",
+      }),
+    ).toMatchObject({ statusCode: 202 });
+    await eventually(() => expect(session.run).not.toBeNull());
+
+    const stop = await post(f, f.aliceToken, "/api/projects/Lab/conversations/ses_stopped1/stop");
+    expect(stop).toMatchObject({ statusCode: 200 });
+    expect(stopResponseSchema.parse(stop.json())).toEqual({
+      interrupted: true,
+    });
+    await eventually(() =>
+      expect(session.messages.at(-1)).toMatchObject({ type: "idle", outcome: "interrupted" }),
+    );
+
+    const idleStop = await post(
+      f,
+      f.aliceToken,
+      "/api/projects/Lab/conversations/ses_stopped1/stop",
+    );
+    expect(idleStop).toMatchObject({ statusCode: 200 });
+    expect(stopResponseSchema.parse(idleStop.json())).toEqual({
+      interrupted: false,
+    });
+  });
+
+  it("replies to a form with 204 and the mock form is gone afterwards", async () => {
+    const f = await setup();
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_form0001", directory: dir, title: "Ask" });
+    mockSession(f.mock, "ses_form0001").script([
+      {
+        type: "form",
+        title: "Pick one",
+        fields: [
+          {
+            key: "mode",
+            type: "string",
+            title: "Mode",
+            options: [
+              { value: "a", label: "A" },
+              { value: "b", label: "B" },
+            ],
+          },
+        ],
+      },
+      { type: "text", text: "after reply" },
+    ]);
+    await awaitReady(f, f.aliceCtx);
+    expect(
+      await post(f, f.aliceToken, "/api/projects/Lab/conversations/ses_form0001/messages", {
+        text: "ask",
+        clientMessageId: "msg_form0001",
+      }),
+    ).toMatchObject({ statusCode: 202 });
+
+    let formId = "";
+    await eventually(async () => {
+      const response = await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_form0001");
+      const body = conversationSchema.parse(response.json());
+      expect(body.forms).toHaveLength(1);
+      formId = body.forms[0]?.id ?? "";
+    });
+    expect(formId).not.toBe("");
+
+    const reply = await post(
+      f,
+      f.aliceToken,
+      `/api/projects/Lab/conversations/ses_form0001/forms/${formId}/reply`,
+      { answer: { mode: "a" } },
+    );
+    expect(reply).toMatchObject({ statusCode: 204 });
+
+    const after = await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_form0001");
+    expect(conversationSchema.parse(after.json()).forms).toEqual([]);
+    await eventually(async () => {
+      const response = await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_form0001");
+      const body = conversationSchema.parse(response.json());
+      expect(body.messages.at(-1)).toMatchObject({ role: "notice", outcome: "succeeded" });
+    });
+  });
+
+  it("turns a crashed turn into a desk notice with an incomplete reply", async () => {
+    const f = await setup();
+    f.mock.control.seed({
+      id: "ses_crash001",
+      directory: f.aliceCtx.projectDir("Lab"),
+      title: "Crash",
+    });
+    const session = mockSession(f.mock, "ses_crash001");
+    session.script([{ type: "wait", ms: 250 }]);
+    await awaitReady(f, f.aliceCtx);
+    expect(
+      await post(f, f.aliceToken, "/api/projects/Lab/conversations/ses_crash001/messages", {
+        text: "dies mid-turn",
+        clientMessageId: "msg_crash001",
+      }),
+    ).toMatchObject({ statusCode: 202 });
+    await eventually(() => expect(session.run).not.toBeNull());
+
+    session.crash();
+    const response = await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_crash001");
+    expect(response).toMatchObject({ statusCode: 200 });
+    const body = conversationSchema.parse(response.json());
+    expect(body.state).toBe("idle");
+    expect(body.outcome).toBeNull();
+    const notice = body.messages.at(-1);
+    expect(notice).toMatchObject({
+      role: "notice",
+      outcome: "interrupted",
+      error: null,
+      source: "desk",
+    });
+    const assistant = [...body.messages].reverse().find((message) => message.role === "assistant");
+    expect(assistant?.state).toBe("incomplete");
+    expect(notice?.createdAt).toBe(assistant?.createdAt);
+  });
+
+  it("serves, messages, and stops a conversation discovered by its generated id", async () => {
+    const f = await setup();
+    // No id passed to the seed: the mock generates one, exactly like the
+    // real server does. The route must round-trip that id verbatim.
+    f.mock.control.seed({ directory: f.aliceCtx.projectDir("Lab"), title: "Generated" });
+    const list = conversationsResponseSchema.parse(
+      (await get(f, f.aliceToken, "/api/projects/Lab/conversations")).json(),
+    );
+    const chatId = list.conversations[0]?.id ?? "";
+    expect(chatId).toMatch(/^ses_[A-Za-z0-9]{8,64}$/);
+
+    const detail = await get(f, f.aliceToken, `/api/projects/Lab/conversations/${chatId}`);
+    expect(detail.statusCode).toBe(200);
+    expect(conversationSchema.parse(detail.json()).id).toBe(chatId);
+
+    await awaitReady(f, f.aliceCtx);
+    const sent = await post(f, f.aliceToken, `/api/projects/Lab/conversations/${chatId}/messages`, {
+      text: "work",
+      clientMessageId: "msg_first0001",
+    });
+    expect(sent.statusCode).toBe(202);
+    const session = mockSession(f.mock, chatId);
+    await eventually(() =>
+      expect(session.messages.some((m) => m.type === "user" && m.id === "msg_first0001")).toBe(
+        true,
+      ),
+    );
+
+    // The default scripted turn finishes on its own; stop answers 200
+    // whether the turn still runs or has already ended.
+    await eventually(() => expect(session.run).toBeNull());
+    const stop = await post(f, f.aliceToken, `/api/projects/Lab/conversations/${chatId}/stop`);
+    expect(stop.statusCode).toBe(200);
+    stopResponseSchema.parse(stop.json());
+  });
+
+  it("refuses a child session on every chat route but keeps it in the parent's subagents", async () => {
+    const f = await setup();
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_root0001", directory: dir, title: "Root" });
+    f.mock.control.seed({
+      id: "ses_child001",
+      directory: dir,
+      title: "child",
+      parentID: "ses_root0001",
+    });
+
+    const list = conversationsResponseSchema.parse(
+      (await get(f, f.aliceToken, "/api/projects/Lab/conversations")).json(),
+    );
+    expect(list.conversations.map((conversation) => conversation.id)).toEqual(["ses_root0001"]);
+
+    const detail = await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_child001");
+    expect(detail.statusCode).toBe(404);
+    expect(detail.json()).toMatchObject({ error: "not_found" });
+
+    await awaitReady(f, f.aliceCtx);
+    const send = await post(
+      f,
+      f.aliceToken,
+      "/api/projects/Lab/conversations/ses_child001/messages",
+      {
+        text: "x",
+        clientMessageId: "msg_child001",
+      },
+    );
+    expect(send.statusCode).toBe(404);
+    expect(send.json()).toMatchObject({ error: "not_found" });
+
+    const stop = await post(f, f.aliceToken, "/api/projects/Lab/conversations/ses_child001/stop");
+    expect(stop.statusCode).toBe(404);
+    expect(stop.json()).toMatchObject({ error: "not_found" });
+
+    const reply = await post(
+      f,
+      f.aliceToken,
+      "/api/projects/Lab/conversations/ses_child001/forms/frm_child1/reply",
+      { answer: {} },
+    );
+    expect(reply.statusCode).toBe(404);
+    expect(reply.json()).toMatchObject({ error: "not_found" });
+
+    const parent = conversationSchema.parse(
+      (await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_root0001")).json(),
+    );
+    expect(parent.subagents.map((subagent) => subagent.id)).toEqual(["ses_child001"]);
+  });
+});
+
+describe("project routes with conversations", () => {
+  it("fills conversation counts and the project detail's conversation list", async () => {
+    const f = await setup();
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_alpha001", directory: dir, title: "Alpha run" });
+    f.mock.control.seed({ id: "ses_beta0001", directory: dir, title: "Beta notes" });
+    f.mock.control.seed({
+      id: "ses_child001",
+      directory: dir,
+      title: "child",
+      parentID: "ses_alpha001",
+    });
+
+    const list = projectsResponseSchema.parse((await get(f, f.aliceToken, "/api/projects")).json());
+    expect(list.projects.find((project) => project.id === "Lab")?.conversationCount).toBe(2);
+    expect(list.projects.find((project) => project.id === "default")?.conversationCount).toBe(0);
+
+    const detail = projectResponseSchema.parse(
+      (await get(f, f.aliceToken, "/api/projects/Lab")).json(),
+    );
+    expect(detail.project).toMatchObject({ id: "Lab", name: "Lab", conversationCount: 2 });
+    expect(detail.conversations.map((conversation) => conversation.id)).toEqual([
+      "ses_beta0001",
+      "ses_alpha001",
+    ]);
+
+    const unknown = await get(f, f.aliceToken, "/api/projects/nope");
+    expect(unknown.statusCode).toBe(404);
+    expect(unknown.json()).toMatchObject({ error: "not_found" });
+
+    const bobList = projectsResponseSchema.parse(
+      (await get(f, f.bobToken, "/api/projects")).json(),
+    );
+    expect(bobList.projects.map((project) => project.id)).toEqual(["default"]);
+  });
+});

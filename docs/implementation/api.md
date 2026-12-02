@@ -83,7 +83,7 @@ type Form = { id: string; title: string; fields: Field[] };
 type Subagent = { id: string; title: string; state: "running" | "idle"; createdAt: number; endedAt: number | null };
 ```
 
-A `notice` with `source: "desk"` means Desk inferred `interrupted` after the OpenCode server was cut off mid-turn and recorded no outcome; the reply above it is `incomplete`. Tool parts carry the name, status, and times only; arguments, output, and reasoning never leave the backend.
+A `notice` with `source: "desk"` means Desk inferred `interrupted` after the OpenCode server was cut off mid-turn and recorded no outcome; the reply above it is `incomplete`. A message's `error` is the provider's own reason for the failure, reduced to one line, with links and token-like values removed, at most 300 characters; OpenCode's log keeps the full text. Tool parts carry the name, status, and times only; arguments, output, and reasoning never leave the backend.
 
 ### 4.1 Sending
 

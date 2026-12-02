@@ -5,6 +5,8 @@ import { ZodError } from "zod";
 import { authPlugin, meResponse } from "./auth/plugin.js";
 import { DeskError, formatZodError } from "./common/errors.js";
 import { applySecurityHeaders, jsonError } from "./common/http.js";
+import { conversationRoutes } from "./conversations/routes.js";
+import { type ConversationService, createConversationService } from "./conversations/service.js";
 import { type FileHooks, filesRoutes } from "./files/routes.js";
 import { createFileService } from "./files/service.js";
 import { previewRoutes } from "./previews/routes.js";
@@ -18,6 +20,9 @@ export interface BuildAppOptions {
   // Frontend build directory; unset in tests and until the frontend exists.
   staticDir?: string | undefined;
   logLevel?: string | undefined;
+  // Test seam: an externally built conversation service. Production builds
+  // one from the projects service and the control passwords.
+  conversations?: ConversationService;
   // Replaces the default no-op write hook; tests pass a spy.
   fileHooks?: FileHooks | undefined;
 }
@@ -133,8 +138,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
 
   const projects = createProjectService();
   const files = createFileService(projects);
+  const conversations =
+    options.conversations ?? createConversationService({ projects, passwords: options.passwords });
 
-  await app.register(projectRoutes, { projects });
+  await app.register(projectRoutes, { projects, conversations });
+  await app.register(conversationRoutes, { conversations });
   await app.register(filesRoutes, {
     files,
     projects,
