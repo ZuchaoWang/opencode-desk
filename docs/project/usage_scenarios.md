@@ -9,6 +9,8 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Action:** Log in, create a project, choose **New Chat** from Project Overview, upload the PDFs in Files, and send “Summarize these papers and compare their methods.”
 - **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. Input files appear in the workspace panel, and the agent writes an output document into the project directory.
 
+If the connection drops during the first Send, Desk checks OpenCode. If OpenCode accepted the message, Desk opens the conversation and shows the message as pending or delivered. If Desk confirms the message was not accepted and can tell whether a session was created, the user can send the draft again. Otherwise Desk keeps the draft and reports that the outcome is unknown. The uploaded files stay in the project in every case.
+
 ## 2. A quick question in the default project
 
 - **Situation:** A user wants a one-off answer and does not care where it is stored.
@@ -83,8 +85,8 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** The user sent a message with the wrong file name; the agent is already reading it.
 - **Goal:** Stop the work and recover.
-- **Action:** Press Stop, then correct the message and send again.
-- **Result:** Execution is interrupted and the interface reports it. Any automatic retry appears in Status; if the turn fails, the user sends the corrected message. Files already changed by the turn remain and are preserved in local history.
+- **Action:** Press Stop. Once OpenCode confirms the interruption, correct the message and send it again.
+- **Result:** The interface reports the confirmed interruption. Status shows any pending messages, retries, or subagents that OpenCode still reports. Stop leaves files as they are and triggers a Git snapshot if there are uncommitted changes.
 
 ## 13. Administrator provisions a user
 

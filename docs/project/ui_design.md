@@ -120,13 +120,15 @@ The primary entry is the New Chat button on a project page; the URL is also vali
 
 Before the first message, Files, Status, and File preview open within New Chat. These views keep the New Chat URL and do not create a session. Files are available even if the project has no conversations.
 
-No OpenCode session exists until the first message is submitted. After that submission the app creates the session and navigates to its conversation URL. Leaving an unsaved conversation creates nothing.
+The first Send starts session creation. Once OpenCode accepts the message, the app opens the conversation URL and shows the message as pending or delivered. If Send fails, the draft stays in the composer. If the result is uncertain, Desk checks OpenCode. The user can press Send again once Desk confirms the message wasn't accepted and knows whether to reuse the existing session. If the result remains unknown, Desk says so and keeps the draft.
+
+Leaving New Chat without sending creates no conversation. Files already saved stay in the project.
 
 ### 4.6 Conversation
 
 The chat itself: the message transcript, tool rows, question forms, and the composer. On desktop the Files or Status panel sits beside it; on mobile it fills the screen and the bottom navigation opens Files and Status as separate views.
 
-Send starts a turn or delivers a message during a running turn. Stop interrupts active execution. Question forms accept answers.
+Send starts a turn or delivers a message during a running turn. Stop requests an interruption. Question forms accept answers.
 
 ### 4.7 Files
 
@@ -190,12 +192,14 @@ The user has three interactions:
 | Control | Interaction |
 |---|---|
 | Send | Start or continue a conversation |
-| Stop | Interrupt active execution |
+| Stop | Request interruption of the conversation's active turn |
 | Interactive questions | Answer a native question form, which lets the turn continue |
 
 Sending while the agent is running is applied at its next opportunity. The interface does not name this behavior, offer a delivery-mode choice, or provide a queue action.
 
 Steering, queueing, and context compaction are handled by the agent runtime. They never appear as buttons, menu items, or settings.
+
+After Stop, show the outcome when OpenCode confirms it. Status continues to show any pending messages, retries, or subagents that OpenCode still reports.
 
 ### 6.4 Pending messages and retries
 

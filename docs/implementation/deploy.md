@@ -57,8 +57,8 @@ The privileged entrypoint prepares the container before the supervisor starts th
 
 1. Read `/etc/opencode-desk/config.json`. Validate the account mappings, numeric IDs, loopback ports, and home mounts before provisioning.
 2. Verify that `desk` and its primary group use the image's fixed IDs (`1000:1000`). For each user, provision the locked Linux account and workspace group described in §3. Apply the permissions in §2.2 and initialize the default Git project if absent. Preserve existing data and stop startup on an identity or ownership conflict.
-3. Generate one random control password per OpenCode server for this container start. Give the backend the password map and give each server only its own password through `OPENCODE_PASSWORD`. Keep the credentials in memory, out of generated files and logs. A supervisor-managed process restart reuses the same credentials; a container restart generates a new set.
-4. Start the backend as `desk` and each foreground `opencode serve` as its own user, with the correct supplementary groups, home directory, user-specific XDG paths, and loopback port. Send application and server logs to stdout and stderr for Docker to collect, omitting secrets from startup output.
+3. Generate one random control password per OpenCode server. The privileged supervisor retains the password map in memory for the life of the container. It passes the map only to the backend and sets `OPENCODE_PASSWORD` separately for each server. A service restart reuses its credentials; a container restart generates a new set. Keep passwords out of generated files and logs, including OpenCode startup output.
+4. Start the backend as `desk` and each foreground `opencode serve` as its own user, with the correct supplementary groups, home directory, user-specific XDG paths, and loopback port. Send application and server logs to stdout and stderr for Docker to collect.
 
 Shutdown stops the backend and the OpenCode servers. History, credentials, and project files remain in the mounted homes. Handling a turn interrupted by shutdown is a [compatibility check](architecture.md#7-compatibility-to-validate).
 
@@ -205,10 +205,10 @@ From there, users research, investigate, analyze, and produce documents without 
 
 - One Linux host with Docker and Compose; no orchestration, no horizontal scaling.
 - A small number of trusted users. Accounts are provisioned by the administrator, not self-registered.
-- The container starts as root once to create Linux accounts, set ownership and ACLs, and render supervisor configuration. The backend then runs as `desk`; each OpenCode server runs as its application user. No application process runs as root.
+- The entrypoint provisions accounts and permissions as root. The supervisor retains the privilege to start and restart services under their assigned accounts. The backend runs as `desk`, and each OpenCode server runs as its own user.
 - Users are separated by Linux accounts, home permissions, and workspace permissions. The backend is trusted across all workspaces and cannot read the private directories inside a home.
 - The backend never reads provider keys, OpenCode configuration, or the private directories inside a home. Only the user's own OpenCode process reads those.
 - There is no central OpenCode policy. Permission rules and provider, MCP, and plugin definitions live in each user's home and can be changed by that user.
-- Document conversion runs as `desk` inside the container, reads workspaces through their group and ACLs, writes previews to a container-local temporary directory, and treats every input as untrusted.
+- Git and document conversion run inside the same container with access limited to the project and any temporary files they need, as described in the [security boundary](architecture.md#6-security-boundary). Converted previews are stored in the container-local preview directory.
 - Independent process startup, account provisioning, UID mapping, filesystem permissions, concurrent execution, and restart recovery are the first integration tests. They are not yet validated.
 - The pinned OpenCode release is the boundary of supported behavior. A different release is unsupported until the compatibility list in [architecture §7](architecture.md) is re-checked.
