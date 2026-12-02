@@ -7,6 +7,7 @@ import { mobilePanelChanged, sidePanelClosed, sidePanelOpened } from "../store/u
 import styles from "../styles/side-panel.module.css";
 import type { AppRoute } from "../utils/path";
 import { filesPath, statusPath } from "../utils/path";
+import { StatusPanel } from "./status-panel";
 
 function resolveTab(route: AppRoute, storedPanel: string): "files" | "status" {
   if (route.kind !== "conversation") return storedPanel === "status" ? "status" : "files";
@@ -102,12 +103,7 @@ export function SidePanel({ route }: { route: AppRoute }) {
             </div>
           )
         ) : (
-          <div className={styles.status}>
-            <Text size="xs" c="dimmed">
-              {t("Primary agent")}
-            </Text>
-            <Text size="sm">{t("Idle")}</Text>
-          </div>
+          <StatusPanel chatId={route.kind === "conversation" ? route.chatId : null} />
         )}
       </div>
     </aside>

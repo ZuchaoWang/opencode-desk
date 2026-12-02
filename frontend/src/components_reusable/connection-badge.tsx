@@ -1,28 +1,21 @@
-import { useMeQuery } from "../api/deskApi";
 import { useTranslation } from "../hooks/use-language";
+import type { StreamState } from "../store/connection-slice";
 import styles from "../styles/connection-badge.module.css";
 
-// Connection state of the user's OpenCode server, separate from agent
-// execution state. Polls while mounted; the header mounts it per page.
-export function ConnectionBadge() {
+// The browser's live connection to Desk, separate from the OpenCode server's
+// state (which the conversation header shows beside it while it is not ready).
+export function ConnectionBadge({ state }: { state: StreamState }) {
   const { t } = useTranslation();
-  const { data, isError } = useMeQuery(undefined, { pollingInterval: 30_000 });
-
-  const state = isError ? "unavailable" : data?.opencode.state;
-  let label = t("Starting…");
-  let tone = styles.warn;
-  if (state === "ready") {
-    label = t("Connected");
-    tone = styles.ok;
-  } else if (state === "unavailable") {
-    label = t("OpenCode unavailable");
-    tone = styles.error;
-  }
+  const connected = state === "connected";
 
   return (
-    <span className={`${styles.badge} ${tone}`} role="status" aria-label={t("Connection state")}>
+    <span
+      className={`${styles.badge} ${connected ? styles.ok : styles.warn}`}
+      role="status"
+      aria-label={t("Connection state")}
+    >
       <span className={styles.dot} aria-hidden="true" />
-      {label}
+      {connected ? t("Connected") : t("Reconnecting…")}
     </span>
   );
 }

@@ -1,0 +1,210 @@
+// Conversation state for the browser. OpenCode owns conversations; this slice
+// is the live view built from the snapshot and the event stream, plus the
+// cached summaries that the header and list views read.
+
+import type { Conversation, ConversationSummary } from "@desk/contract";
+import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
+import { signOut } from "./auth-slice";
+import { handleEvent } from "./connection-slice";
+import { sessionExpired } from "./session";
+
+export interface ConversationState {
+  byId: Record<string, Conversation>;
+  summaries: Record<string, ConversationSummary>;
+  openId: string | null;
+}
+
+export const initialConversationState: ConversationState = {
+  byId: {},
+  summaries: {},
+  openId: null,
+};
+
+// The snapshot has no `updatedAt`; the newest message time is the closest
+// equivalent and keeps the reducer deterministic.
+function summaryOf(conversation: Conversation): ConversationSummary {
+  let updatedAt = 0;
+  for (const message of conversation.messages) {
+    if (message.createdAt > updatedAt) updatedAt = message.createdAt;
+  }
+  return {
+    id: conversation.id,
+    title: conversation.title,
+    state: conversation.state,
+    outcome: conversation.outcome,
+    updatedAt,
+  };
+}
+
+// A `conversation.updated` that ends a turn (running → idle, or the first
+// summary of a conversation) makes the browser reload the snapshot: the stored
+// record then wins over the text deltas accumulated from the stream.
+export function isTurnEnd(
+  previous: ConversationSummary | undefined,
+  next: ConversationSummary,
+): boolean {
+  return next.state === "idle" && (previous === undefined || previous.state === "running");
+}
+
+function applySummary(state: ConversationState, summary: ConversationSummary): void {
+  state.summaries[summary.id] = summary;
+  const conversation = state.byId[summary.id];
+  if (conversation !== undefined) {
+    conversation.title = summary.title;
+    conversation.state = summary.state;
+    conversation.outcome = summary.outcome;
+  }
+}
+
+function applyMessage(
+  state: ConversationState,
+  update: { conversationId: string; message: Conversation["messages"][number] },
+): void {
+  const conversation = state.byId[update.conversationId];
+  if (conversation === undefined) return;
+  const index = conversation.messages.findIndex((message) => message.id === update.message.id);
+  if (index === -1) conversation.messages.push(update.message);
+  else conversation.messages[index] = update.message;
+}
+
+function applyTextDelta(
+  state: ConversationState,
+  update: { conversationId: string; messageId: string; delta: string },
+): void {
+  const conversation = state.byId[update.conversationId];
+  if (conversation === undefined) return;
+
+  const message = conversation.messages.find((candidate) => candidate.id === update.messageId);
+  if (message === undefined) {
+    // A delta can arrive before the message snapshot; hold the text until the
+    // next `message.updated` replaces this placeholder.
+    conversation.messages.push({
+      id: update.messageId,
+      role: "assistant",
+      createdAt: 0,
+      parts: [{ type: "text", text: update.delta }],
+      state: "streaming",
+      error: null,
+    });
+    return;
+  }
+  if (message.role !== "assistant") return;
+
+  // A delta appends to the last part when it is text; prose that arrives after
+  // a tool call starts a new text part instead of joining the paragraph above
+  // the tool row. The next `message.updated` replaces this arrangement anyway.
+  const lastPart = message.parts.at(-1);
+  if (lastPart !== undefined && lastPart.type === "text") lastPart.text += update.delta;
+  else message.parts.push({ type: "text", text: update.delta });
+}
+
+function removeConversation(state: ConversationState, id: string): void {
+  delete state.byId[id];
+  delete state.summaries[id];
+  if (state.openId === id) state.openId = null;
+}
+
+const conversationSlice = createSlice({
+  name: "conversation",
+  initialState: initialConversationState,
+  reducers: {
+    // The current snapshot from `GET /api/projects/:id/conversations/:chatId`.
+    loaded(state, action: PayloadAction<Conversation>) {
+      state.byId[action.payload.id] = action.payload;
+      state.summaries[action.payload.id] = summaryOf(action.payload);
+    },
+    // The route names the conversation that is on screen; the event stream
+    // reloads it after a reconnect or a turn end.
+    opened(state, action: PayloadAction<string | null>) {
+      state.openId = action.payload;
+    },
+    messageUpdated(
+      state,
+      action: PayloadAction<{ conversationId: string; message: Conversation["messages"][number] }>,
+    ) {
+      applyMessage(state, action.payload);
+    },
+    textDelta(
+      state,
+      action: PayloadAction<{ conversationId: string; messageId: string; delta: string }>,
+    ) {
+      applyTextDelta(state, action.payload);
+    },
+    formsUpdated(
+      state,
+      action: PayloadAction<{ conversationId: string; forms: Conversation["forms"] }>,
+    ) {
+      const conversation = state.byId[action.payload.conversationId];
+      if (conversation !== undefined) conversation.forms = action.payload.forms;
+    },
+    subagentsUpdated(
+      state,
+      action: PayloadAction<{ conversationId: string; subagents: Conversation["subagents"] }>,
+    ) {
+      const conversation = state.byId[action.payload.conversationId];
+      if (conversation !== undefined) conversation.subagents = action.payload.subagents;
+    },
+    conversationUpdated(state, action: PayloadAction<ConversationSummary>) {
+      applySummary(state, action.payload);
+    },
+    conversationDeleted(state, action: PayloadAction<string>) {
+      removeConversation(state, action.payload);
+    },
+    reset() {
+      return initialConversationState;
+    },
+  },
+  extraReducers: (builder) => {
+    builder.addCase(handleEvent, (state, action) => {
+      const event = action.payload;
+      switch (event.type) {
+        case "conversation.updated":
+          applySummary(state, event.conversation);
+          break;
+        case "conversation.deleted":
+          removeConversation(state, event.id);
+          break;
+        case "message.updated":
+          applyMessage(state, { conversationId: event.conversationId, message: event.message });
+          break;
+        case "text.delta":
+          applyTextDelta(state, {
+            conversationId: event.conversationId,
+            messageId: event.messageId,
+            delta: event.delta,
+          });
+          break;
+        case "forms.updated": {
+          const conversation = state.byId[event.conversationId];
+          if (conversation !== undefined) conversation.forms = event.forms;
+          break;
+        }
+        case "subagents.updated": {
+          const conversation = state.byId[event.conversationId];
+          if (conversation !== undefined) conversation.subagents = event.subagents;
+          break;
+        }
+        default:
+          break;
+      }
+    });
+    // A session that ends or a user who signs out must not leave conversation
+    // content in the store for the next account.
+    builder.addCase(sessionExpired, () => initialConversationState);
+    builder.addCase(signOut.fulfilled, () => initialConversationState);
+  },
+});
+
+export const {
+  loaded,
+  opened,
+  messageUpdated,
+  textDelta,
+  formsUpdated,
+  subagentsUpdated,
+  conversationUpdated,
+  conversationDeleted,
+  reset,
+} = conversationSlice.actions;
+
+export const conversationReducer = conversationSlice.reducer;

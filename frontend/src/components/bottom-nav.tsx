@@ -1,4 +1,5 @@
 import { IconActivity, IconFolder, IconMessage } from "@tabler/icons-react";
+import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "../hooks/use-language";
 import { useAppDispatch, useAppSelector } from "../store";
@@ -15,11 +16,17 @@ const items = [
 
 // Mobile navigation while a conversation or New Chat is open. On conversation
 // routes the URL changes; an unsaved New Chat keeps its URL and switches the
-// body locally.
+// body locally. A fresh New Chat always opens on the composer, never on the
+// panel the previous conversation was left on.
 export function BottomNav({ route }: { route: AppRoute }) {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const mobilePanel = useAppSelector((state) => state.ui.mobilePanel);
+  const newChatProject = route.kind === "new-chat" ? route.projectId : null;
+
+  useEffect(() => {
+    if (newChatProject !== null) dispatch(mobilePanelChanged("chat"));
+  }, [dispatch, newChatProject]);
 
   if (route.kind !== "conversation" && route.kind !== "new-chat") return null;
 
