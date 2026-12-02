@@ -31,7 +31,7 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 | Fastify | Small, fast HTTP server with first-class streaming; enough for auth, proxying, SSE fan-out, and file I/O without a framework's overhead. |
 | Stateless signed session tokens | No session store or table; the browser keeps the token and sends it as a bearer header. The signing key lives in process memory, so a restart invalidates every token. |
 | Native `fetch` and one HTTP client | Talk to OpenCode's HTTP API and stream its events. |
-| Node child process management | Start, supervise, and restart one OpenCode process per user. |
+| Node child process management | Start, supervise, and restart one OpenCode process per user with its own configuration, data, and credential directories. |
 | Node filesystem APIs | File operations inside user workspaces. |
 | Git CLI | Commit boundaries, invoked per project and serialized. |
 

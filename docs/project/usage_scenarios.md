@@ -90,8 +90,8 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** A new colleague needs access with their own LLM key.
 - **Goal:** Add an account without exposing anyone else's data or credentials.
-- **Action:** The administrator adds the account on the server, sets that user's provider key, copies the OpenCode configuration template into the user's workspace, reloads the service, and gives the user their login.
-- **Result:** The user sees only their own projects, conversations, and files, and no key is ever shown in the interface, including their own. This is an authorization boundary on what the application serves: agents of different users still share one operating-system identity, so a key file readable by the service account is not protected from another user's agent. The deployment therefore trusts its users; see [architecture §6](../implementation/architecture.md).
+- **Action:** The administrator adds the account on the server, provisions that user's provider key in their OpenCode credential store, copies the OpenCode configuration template into the user's workspace, reloads that user's process, and gives the user their login.
+- **Result:** The user sees only their own projects, conversations, and files, and no key is ever shown in the interface, including their own. The backend never reads the key; that user's OpenCode process loads it. This is an authorization boundary on what the application serves: agents of different users still share one operating-system identity, so a key file readable by the service account is not protected from another user's agent. The deployment therefore trusts its users; see [architecture §6](../implementation/architecture.md).
 
 ## 14. Administrator upgrades the deployment
 
