@@ -13,7 +13,13 @@ import {
 } from "../store/connection-slice";
 import { isTurnEnd } from "../store/conversation-slice";
 import { clearStoredToken, sessionExpired } from "../store/session";
-import { nextReconnectDelay, readEventStream, type SseEvent } from "../utils/sse";
+import {
+  createIdleWatch,
+  nextReconnectDelay,
+  readEventStream,
+  type SseEvent,
+  STALL_CHECK_MS,
+} from "../utils/sse";
 
 // A minute of stable connection resets the backoff, so a long-running tab does
 // not sleep through 30 second retries after one brief drop.
@@ -41,11 +47,13 @@ export function useEventStream(): EventStreamState {
       return;
     }
 
-    const controller = new AbortController();
     let stopped = false;
     let attempt = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let wake: (() => void) | undefined;
+    let idleTimer: ReturnType<typeof setInterval> | undefined;
+    // The connection that is reading now, so unmount can abort it.
+    let active: AbortController | null = null;
     let connectedBefore = false;
 
     const invalidateConversation = (chatId: string) => {
@@ -101,6 +109,8 @@ export function useEventStream(): EventStreamState {
     const run = async () => {
       while (!stopped) {
         dispatch(streamStateChanged("connecting"));
+        const controller = new AbortController();
+        active = controller;
         let connectedAt = 0;
         try {
           const response = await fetch(`${API_BASE}events`, {
@@ -128,13 +138,25 @@ export function useEventStream(): EventStreamState {
           if (connectedBefore) reloadOpen();
           connectedBefore = true;
 
-          for await (const frame of readEventStream(response)) {
+          // A silently dead connection (a sleeping laptop, a dropped proxy
+          // socket) produces no error; the missing heartbeat is the only sign.
+          const watch = createIdleWatch(Date.now());
+          idleTimer = setInterval(() => {
+            if (watch.stalled(Date.now())) controller.abort();
+          }, STALL_CHECK_MS);
+
+          for await (const frame of readEventStream(response, () => watch.note(Date.now()))) {
             if (stopped) return;
             accept(frame);
           }
         } catch {
-          if (stopped || controller.signal.aborted) return;
-          // Network errors, a rejected status, and a broken body all retry.
+          // Network errors, a rejected status, a broken body, and an aborted
+          // stalled connection all retry; only unmount stops the loop.
+          if (stopped) return;
+        } finally {
+          if (idleTimer !== undefined) clearInterval(idleTimer);
+          idleTimer = undefined;
+          if (active === controller) active = null;
         }
 
         if (stopped) return;
@@ -149,8 +171,9 @@ export function useEventStream(): EventStreamState {
 
     return () => {
       stopped = true;
-      controller.abort();
+      active?.abort();
       if (timer !== undefined) clearTimeout(timer);
+      if (idleTimer !== undefined) clearInterval(idleTimer);
       wake?.();
     };
   }, [dispatch, store, token]);

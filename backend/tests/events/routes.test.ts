@@ -246,12 +246,16 @@ describe("GET /api/events", () => {
   it("reports unavailable without probing when the user has no control password", async () => {
     const f = await setup({ withoutControlPassword: true });
     expect(f.conversations.readiness(f.alice)).toBe("unavailable");
+    // The user is registered, but no event stream is opened for a server that
+    // cannot be reached.
+    expect(f.mock.control.openStreams()).toBe(0);
 
     const stream = await openEvents(f.base, f.signer.sign("01"));
     expect(stream.response.status).toBe(200);
     await stream.waitFor((text) => dataFrames(text).length > 0, 2000);
     const statuses = dataFrames(stream.text()).filter((frame) => frame.type === "opencode.status");
     expect(statuses[0]).toEqual({ type: "opencode.status", state: "unavailable" });
+    expect(f.mock.control.openStreams()).toBe(0);
 
     // No readiness tracker exists for this user: even after a browser has
     // connected, no model-catalog probe reaches the server.

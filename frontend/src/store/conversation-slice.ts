@@ -99,10 +99,11 @@ function applyTextDelta(
   }
   if (message.role !== "assistant") return;
 
-  // The last text part receives the delta; a message that has no text part yet
-  // (a fresh assistant reply) gets one.
-  const lastText = message.parts.findLast((part) => part.type === "text");
-  if (lastText !== undefined && lastText.type === "text") lastText.text += update.delta;
+  // A delta appends to the last part when it is text; prose that arrives after
+  // a tool call starts a new text part instead of joining the paragraph above
+  // the tool row. The next `message.updated` replaces this arrangement anyway.
+  const lastPart = message.parts.at(-1);
+  if (lastPart !== undefined && lastPart.type === "text") lastPart.text += update.delta;
   else message.parts.push({ type: "text", text: update.delta });
 }
 

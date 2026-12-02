@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
+  createIdleWatch,
   createSseParser,
   nextReconnectDelay,
   readEventStream,
   type SseEvent,
+  STREAM_STALL_MS,
 } from "../../src/utils/sse";
 
 function parseAll(chunks: readonly string[]): SseEvent[] {
@@ -79,6 +81,10 @@ describe("SSE parser", () => {
     expect(parseAll(["event: ping\n\n"])).toEqual([]);
   });
 
+  it("treats an empty event field as message", () => {
+    expect(parseAll(["event:\ndata: x\n\n"])).toEqual([{ event: "message", data: "x" }]);
+  });
+
   it("flushes a pending frame at the end of the stream", () => {
     expect(parseAll(["data: last\n"])).toEqual([{ event: "message", data: "last" }]);
   });
@@ -109,5 +115,34 @@ describe("reconnect backoff", () => {
     expect([0, 1, 2, 3, 4, 5, 9].map(nextReconnectDelay)).toEqual([
       1000, 2000, 4000, 8000, 16_000, 30_000, 30_000,
     ]);
+  });
+});
+
+describe("stalled stream guard", () => {
+  it("calls a quiet stream stalled at 75 seconds and a heartbeating one live", () => {
+    const quiet = createIdleWatch(1_000);
+    expect(quiet.stalled(1_000 + STREAM_STALL_MS - 1)).toBe(false);
+    expect(quiet.stalled(1_000 + STREAM_STALL_MS)).toBe(true);
+
+    // A heartbeat every 25 seconds keeps pushing the deadline back.
+    const beating = createIdleWatch(0);
+    for (const beat of [25_000, 50_000, 75_000, 100_000]) {
+      beating.note(beat);
+      expect(beating.stalled(beat + 24_999)).toBe(false);
+    }
+    expect(beating.stalled(100_000 + STREAM_STALL_MS)).toBe(true);
+  });
+
+  it("reports heartbeat comments as activity even though they yield no frame", async () => {
+    let activity = 0;
+    const events: SseEvent[] = [];
+    const response = new Response(encodedStream([": heartbeat\n\n", ": heartbeat\n\n"]));
+    for await (const event of readEventStream(response, () => {
+      activity += 1;
+    })) {
+      events.push(event);
+    }
+    expect(events).toEqual([]);
+    expect(activity).toBe(2);
   });
 });

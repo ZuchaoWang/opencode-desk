@@ -1,0 +1,35 @@
+# OpenCode Desk: one container with the application backend and one OpenCode
+# server per user. Run from the directory that holds this file, beside config/
+# and data/:
+#
+#   docker compose up -d --build
+#
+# See docs/implementation/deploy.md for accounts, permissions, and upgrades.
+services:
+  desk:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
+      # Behind a registry mirror or proxy, build with:
+      #   docker compose build --build-arg BASE_IMAGE=<mirror>/library/node:24-bookworm-slim
+    image: opencode-desk:local
+    restart: unless-stopped
+    stop_grace_period: 20s
+    ports:
+      # Published on host loopback by default; a reverse proxy terminates HTTPS.
+      # The container port must equal `port` in config/config.json.
+      - "${DESK_BIND:-127.0.0.1}:${DESK_PORT:-8080}:8080"
+    volumes:
+      # Application configuration, read-only. On the host: root:1000, 0750 for
+      # the directory and 0640 for config.json.
+      - ../config:/etc/opencode-desk:ro
+      # One whole home per user, bind-mounted. Add one line per account in
+      # config.json; each directory is owned by that user's uid.
+      - ../data/user-01:/home/user-01
+      - ../data/user-02:/home/user-02
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s

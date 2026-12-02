@@ -26,6 +26,7 @@ import {
   startMockOpenCode,
 } from "../../src/mock/index.js";
 import { OpenCodeClient } from "../../src/opencode/client.js";
+import type { NativeEvent, SessionInfo } from "../../src/opencode/shapes.js";
 
 const passwordHash = await hashPassword("correct horse");
 const openedHomes: string[] = [];
@@ -76,6 +77,54 @@ function projectFor(user: UserContext, directory: string): string | null {
   if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
   const name = rel.split(sep)[0];
   return name === undefined || name.startsWith(".") ? null : name;
+}
+
+function sessionRecord(id: string, directory: string): SessionInfo {
+  const now = Date.now();
+  return {
+    id,
+    parentID: null,
+    title: "Session",
+    outcome: null,
+    time: { created: now, updated: now },
+    location: { directory },
+  };
+}
+
+// A client for hub tests that need control over what OpenCode answers,
+// independent of the mock's routes (the mock has no arbitrary event emitter).
+function controlledClient(options: {
+  events: NativeEvent[];
+  sessions?: Map<string, SessionInfo>;
+  getSession?: (id: string) => Promise<SessionInfo>;
+}): OpenCodeClient {
+  return {
+    async *events(_types: readonly string[], opts: { signal?: AbortSignal } = {}) {
+      for (const event of options.events) yield event;
+      await new Promise<void>((resolve) => {
+        if (opts.signal?.aborted === true) {
+          resolve();
+          return;
+        }
+        opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+      });
+    },
+    async getSession(id: string): Promise<SessionInfo> {
+      if (options.getSession !== undefined) return options.getSession(id);
+      const session = options.sessions?.get(id);
+      if (session === undefined) throw new Error("missing session");
+      return session;
+    },
+  } as unknown as OpenCodeClient;
+}
+
+function stubTracker(): ReadinessTracker {
+  return {
+    state: () => "unavailable",
+    subscribe: () => () => {},
+    refresh: async () => "unavailable",
+    dispose: () => {},
+  } as unknown as ReadinessTracker;
 }
 
 async function setup(
@@ -572,6 +621,132 @@ describe("events hub", () => {
     );
     expect(f.warnings).toHaveLength(1);
     collector.close();
+  });
+
+  it("drops a frame and a turn end when the refetched session lies outside the workspace", async () => {
+    const f = await setup();
+    const inside = f.alice.projectDir("Lab");
+    const outside = join(tmpdir(), "opencode-task4-outside-session");
+    const sessions = new Map([
+      ["ses_outside001", sessionRecord("ses_outside001", outside)],
+      ["ses_inside001", sessionRecord("ses_inside001", inside)],
+    ]);
+    const hub = new EventsHub({
+      clientFor: () =>
+        controlledClient({
+          events: [
+            {
+              type: "session.execution.succeeded",
+              data: { sessionID: "ses_outside001" },
+              location: { directory: inside },
+            },
+            {
+              type: "session.renamed",
+              data: { sessionID: "ses_inside001", title: "Inside" },
+              location: { directory: inside },
+            },
+          ],
+          sessions,
+        }),
+      readinessFor: () => stubTracker(),
+      userFor: (userId) => (userId === f.alice.config.id ? f.alice : undefined),
+      projectForDirectory: () => null,
+      log: () => {},
+      upstream: { reconnectDelayMs: () => 5 },
+    });
+    openedHubs.push(hub);
+    const turnEnds: TurnOutcome[] = [];
+    hub.hooks.onTurnEnd = (_user, _directory, outcome) => turnEnds.push(outcome);
+    const collector = new Collector(hub, f.alice);
+
+    await collector.waitFor(
+      (events) =>
+        conversationUpdates(events).some(
+          (event) => event.conversation.id === sessionId("ses_inside001"),
+        ),
+      "the contained rename",
+    );
+    expect(
+      conversationUpdates(collector.events).some(
+        (event) => event.conversation.id === sessionId("ses_outside001"),
+      ),
+    ).toBe(false);
+    expect(turnEnds).toEqual([]);
+    collector.close();
+  });
+
+  it("writes nothing and calls no hook when close() lands during a refetch", async () => {
+    const f = await setup();
+    const inside = f.alice.projectDir("Lab");
+    let markStarted!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    let release!: (session: SessionInfo) => void;
+    const pending = new Promise<SessionInfo>((resolve) => {
+      release = resolve;
+    });
+    const hub = new EventsHub({
+      clientFor: () =>
+        controlledClient({
+          events: [
+            {
+              type: "session.execution.succeeded",
+              data: { sessionID: "ses_terminal01" },
+              location: { directory: inside },
+            },
+          ],
+          getSession: () => {
+            markStarted();
+            return pending;
+          },
+        }),
+      readinessFor: () => stubTracker(),
+      userFor: (userId) => (userId === f.alice.config.id ? f.alice : undefined),
+      projectForDirectory: () => null,
+      log: () => {},
+    });
+    openedHubs.push(hub);
+    const turnEnds: TurnOutcome[] = [];
+    hub.hooks.onTurnEnd = (_user, _directory, outcome) => turnEnds.push(outcome);
+    const collector = new Collector(hub, f.alice);
+
+    await started;
+    await hub.close();
+    release(sessionRecord("ses_terminal01", inside));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(turnEnds).toEqual([]);
+    expect(conversationUpdates(collector.events)).toEqual([]);
+  });
+
+  it("closes a subscriber that stops reading past the buffer cap", async () => {
+    const f = await setup();
+    const inside = f.alice.projectDir("Lab");
+    const changes: NativeEvent[] = Array.from({ length: 8 }, () => ({
+      type: "filesystem.changed",
+      data: { file: "a.txt", event: "add" },
+      location: { directory: inside },
+    }));
+    const hub = new EventsHub({
+      clientFor: () => controlledClient({ events: changes }),
+      readinessFor: () => stubTracker(),
+      userFor: (userId) => (userId === f.alice.config.id ? f.alice : undefined),
+      projectForDirectory: () => "Lab",
+      log: () => {},
+      maxSubscriberBytes: 300,
+    });
+    openedHubs.push(hub);
+    const reader = new Collector(hub, f.alice);
+    // This subscriber never reads, so its buffer grows until the cap closes it.
+    const stalled = hub.subscribe(f.alice);
+
+    await reader.waitFor(
+      (events) => fileChanges_(events).length === changes.length,
+      "all file changes",
+    );
+    expect((await stalled.next()).done).toBe(true);
+    reader.close();
   });
 
   it("stops every upstream and closes subscribers on close", async () => {

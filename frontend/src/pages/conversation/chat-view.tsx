@@ -1,4 +1,4 @@
-import { Center, Loader } from "@mantine/core";
+import { Button, Center, Loader, Stack, Text } from "@mantine/core";
 import { Composer } from "../../components/composer";
 import { Transcript } from "../../components/transcript";
 import { useConversation } from "../../hooks/use-conversation";
@@ -19,8 +19,23 @@ export function ChatView({ projectId, chatId }: ChatViewProps) {
   const opencode = useAppSelector((state) => state.connection.opencode);
   const conversation = useConversation(projectId, chatId);
 
-  // A saved conversation waits for its snapshot; New Chat starts empty.
+  // A saved conversation waits for its snapshot; New Chat starts empty. A load
+  // that failed for any reason but 404 ends the wait with one retry action.
   if (chatId !== null && conversation.conversation === null) {
+    if (conversation.loadFailed) {
+      return (
+        <div className={styles.body}>
+          <Center h="100%">
+            <Stack align="center" gap="sm">
+              <Text c="dimmed">{t("This conversation could not be loaded.")}</Text>
+              <Button variant="light" onClick={conversation.retryLoad}>
+                {t("Try again")}
+              </Button>
+            </Stack>
+          </Center>
+        </div>
+      );
+    }
     return (
       <div className={styles.body}>
         <Center h="100%">

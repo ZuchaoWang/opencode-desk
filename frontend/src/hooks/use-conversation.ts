@@ -10,6 +10,7 @@ import { useNavigate } from "react-router-dom";
 import { ApiError, apiFetch } from "../api/client";
 import { deskApi, useConversationQuery } from "../api/deskApi";
 import { useTranslation } from "../hooks/use-language";
+import type { MessageKey } from "../i18n";
 import { useAppDispatch, useAppSelector } from "../store";
 import { loaded, opened } from "../store/conversation-slice";
 import { clearStoredToken, sessionExpired } from "../store/session";
@@ -33,6 +34,9 @@ export interface UseConversationResult {
   canSend: boolean;
   sendState: SendState;
   notice: SendNotice | null;
+  // A load that failed for a reason other than a 404; the page offers a retry.
+  loadFailed: boolean;
+  retryLoad: () => void;
 }
 
 interface RequestError {
@@ -50,6 +54,17 @@ interface Attempt {
 
 function conversationPath(projectId: string): string {
   return `projects/${encodeURIComponent(projectId)}/conversations`;
+}
+
+// The interface shows a catalog sentence, never the browser's own error text
+// (untranslated, and it can describe internals). The raw text, with the stable
+// code, goes to the console for a developer.
+function failureMessage(error: RequestError, t: (key: MessageKey) => string): string {
+  console.error(`desk: conversation request failed (${error.code} ${error.status})`, error.message);
+  if (error.code === "uncertain") {
+    return t("The result is uncertain. Check the conversation before sending again.");
+  }
+  return t("Something went wrong. Try again.");
 }
 
 export function useConversation(projectId: string, chatId: string | null): UseConversationResult {
@@ -103,6 +118,11 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
   useEffect(() => {
     if (notFound) navigate("/", { replace: true });
   }, [navigate, notFound]);
+  // Any other load failure ends the spinner with a retry.
+  const loadFailed = query.error !== undefined && !notFound;
+  const retryLoad = useCallback(() => {
+    void query.refetch();
+  }, [query.refetch]);
 
   const request = useCallback(
     async (
@@ -180,10 +200,7 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
       }
 
       if (classifyPost(result.error.status, result.error.code) === "failed") {
-        const message =
-          result.error.message === ""
-            ? t("Could not send the message. Try again.")
-            : result.error.message;
+        const message = failureMessage(result.error, t);
         setSendState("failed");
         setNotice({ kind: "error", message });
         return { kind: "failed", message };
@@ -238,32 +255,19 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
       { method: "POST" },
     );
     if (!result.ok) {
-      setNotice({
-        kind: "error",
-        message:
-          result.error.message === ""
-            ? t("Could not stop the turn. Try again.")
-            : result.error.message,
-      });
+      setNotice({ kind: "error", message: failureMessage(result.error, t) });
     }
   }, [chatId, projectId, request, t]);
 
   const replyForm = useCallback(
     async (formId: string, answer: FormAnswer) => {
-      if (chatId === null)
-        return { ok: false, message: t("Could not send the answer. Try again.") };
+      if (chatId === null) return { ok: false, message: t("Something went wrong. Try again.") };
       const result = await request(
         `${conversationPath(projectId)}/${encodeURIComponent(chatId)}/forms/${encodeURIComponent(formId)}/reply`,
         { method: "POST", body: JSON.stringify({ answer }) },
       );
       if (result.ok) return { ok: true, message: "" };
-      return {
-        ok: false,
-        message:
-          result.error.message === ""
-            ? t("Could not send the answer. Try again.")
-            : result.error.message,
-      };
+      return { ok: false, message: failureMessage(result.error, t) };
     },
     [chatId, projectId, request, t],
   );
@@ -277,5 +281,7 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
     canSend: opencode === "ready" && sendState !== "sending",
     sendState,
     notice,
+    loadFailed,
+    retryLoad,
   };
 }

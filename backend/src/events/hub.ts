@@ -31,7 +31,8 @@ export interface EventsHooks {
 export interface EventsHubDeps {
   clientFor(user: UserContext): OpenCodeClient;
   // Null when the user has no control password: the hub then never creates a
-  // tracker, never probes, and reports `unavailable` on every status frame.
+  // tracker, never probes, opens no upstream, and reports `unavailable` on
+  // every status frame.
   readinessFor(user: UserContext): ReadinessTracker | null;
   userFor(userId: string): UserContext | undefined;
   // The project id (its directory name) when `directory` lies inside one of
@@ -42,6 +43,8 @@ export interface EventsHubDeps {
   // Test seams: observe connection transitions and shorten the backoff.
   onUpstreamState?: (user: UserContext, connected: boolean) => void;
   upstream?: { reconnectDelayMs?: (attempt: number) => number };
+  // Test seam: a smaller per-subscriber buffer cap.
+  maxSubscriberBytes?: number;
 }
 
 export type EventSubscription = AsyncGenerator<DeskEvent> & { close(): void };
@@ -108,12 +111,14 @@ class Subscriber {
   private closed = false;
   private bytes = 0;
 
+  constructor(private readonly maxBytes = MAX_SUBSCRIBER_BYTES) {}
+
   push(event: DeskEvent): void {
     if (this.closed) return;
     const size = JSON.stringify(event).length;
     this.bytes += size;
     this.buffer.push(event);
-    if (this.bytes > MAX_SUBSCRIBER_BYTES) {
+    if (this.bytes > this.maxBytes) {
       this.buffer.length = 0;
       this.bytes = 0;
       this.closed = true;
@@ -185,23 +190,27 @@ export class EventsHub {
       tracker?.subscribe((state) => {
         this.emit(stream, { type: "opencode.status", state });
       }) ?? (() => {});
-    stream.upstream = subscribeUpstream(
-      stream.client,
-      {
-        onEvent: (event) => this.enqueue(stream, event),
-        onStateChange: (connected) => {
-          this.deps.onUpstreamState?.(canonical, connected);
-          // The event stream connected: the model catalog may have filled in.
-          if (connected) void tracker?.refresh();
+    // A user without a tracker has no reachable server: no upstream at all,
+    // so the process never retries a connection that cannot succeed.
+    if (tracker !== null) {
+      stream.upstream = subscribeUpstream(
+        stream.client,
+        {
+          onEvent: (event) => this.enqueue(stream, event),
+          onStateChange: (connected) => {
+            this.deps.onUpstreamState?.(canonical, connected);
+            // The event stream connected: the model catalog may have filled in.
+            if (connected) void tracker.refresh();
+          },
         },
-      },
-      {
-        ...(this.deps.upstream?.reconnectDelayMs !== undefined
-          ? { reconnectDelayMs: this.deps.upstream.reconnectDelayMs }
-          : {}),
-        log: this.log,
-      },
-    );
+        {
+          ...(this.deps.upstream?.reconnectDelayMs !== undefined
+            ? { reconnectDelayMs: this.deps.upstream.reconnectDelayMs }
+            : {}),
+          log: this.log,
+        },
+      );
+    }
     this.streams.set(user.config.id, stream);
   }
 
@@ -210,7 +219,7 @@ export class EventsHub {
   subscribe(user: UserContext): EventSubscription {
     this.register(user);
     const stream = this.streams.get(user.config.id);
-    const subscriber = new Subscriber();
+    const subscriber = new Subscriber(this.deps.maxSubscriberBytes);
     if (stream === undefined) {
       subscriber.close();
     } else {
@@ -399,14 +408,21 @@ export class EventsHub {
   }
 
   // Refetch one session and write its summary, or its parent's subagent list
-  // when it is a child. A session that vanished between the event and this
-  // call (a 404) is dropped by the per-event catch.
+  // when it is a child. The event envelope was already checked; the session's
+  // own directory must also be inside the workspace, or nothing is written.
+  // A session that vanished between the event and this call (a 404) is
+  // dropped by the per-event catch.
   private async refreshSession(
     stream: UserStream,
     nativeSessionID: string,
     options: { force?: boolean } = {},
   ): Promise<SessionInfo | null> {
     const session = await stream.client.getSession(nativeSessionID);
+    if (this.closed) return null;
+    if (!inside(stream.user.workspace, session.location.directory)) {
+      stream.sessions.delete(nativeSessionID);
+      return null;
+    }
     const parentID = session.parentID ?? null;
     stream.sessions.set(nativeSessionID, { parentID });
     if (parentID !== null) {
@@ -424,9 +440,13 @@ export class EventsHub {
   }
 
   // The children of one parent as the browser shows them. A child is never a
-  // conversation of its own.
+  // conversation of its own, and a child recorded outside the workspace is
+  // dropped rather than named to the browser.
   private async emitSubagents(stream: UserStream, parentNativeID: string): Promise<void> {
-    const children = await stream.client.listChildren(parentNativeID);
+    const children = (await stream.client.listChildren(parentNativeID)).filter((child) =>
+      inside(stream.user.workspace, child.location.directory),
+    );
+    if (this.closed) return;
     for (const child of children) {
       stream.sessions.set(child.id, { parentID: parentNativeID });
     }
@@ -448,11 +468,10 @@ export class EventsHub {
   ): Promise<void> {
     if (nativeMessageID === null) return;
     if (await this.isChild(stream, nativeSessionID)) return;
-    // The mock has no single-message route; reading the page and finding the
-    // message works against both the mock and the real server.
-    const page = await stream.client.listMessages(nativeSessionID, "asc");
-    const native = page.data.find((message) => message.id === nativeMessageID);
-    if (native === undefined) return;
+    if (this.closed) return;
+    // The events carry the message id on both the mock and the real server.
+    const native = await stream.client.getMessage(nativeSessionID, nativeMessageID);
+    if (this.closed) return;
     const shaped = shapeMessages([native], { running: stream.running.has(nativeSessionID) });
     const message = shaped.messages[0];
     if (message === undefined) return;
@@ -466,7 +485,9 @@ export class EventsHub {
   private async emitForms(stream: UserStream, nativeSessionID: string | null): Promise<void> {
     if (nativeSessionID === null) return;
     if (await this.isChild(stream, nativeSessionID)) return;
+    if (this.closed) return;
     const forms = await stream.client.listForms(nativeSessionID);
+    if (this.closed) return;
     this.emit(stream, {
       type: "forms.updated",
       conversationId: sessionId(nativeSessionID),
@@ -475,22 +496,33 @@ export class EventsHub {
   }
 
   // Whether a native session is a child. Learned from events and refetches;
-  // an unknown session is fetched once.
+  // an unknown session is fetched once. A session outside the workspace counts
+  // as "not a conversation" too, so callers drop the frame.
   private async isChild(stream: UserStream, nativeSessionID: string): Promise<boolean> {
     const cached = stream.sessions.get(nativeSessionID);
     if (cached !== undefined) return cached.parentID !== null;
     const session = await stream.client.getSession(nativeSessionID);
+    if (this.closed) return true;
+    if (!inside(stream.user.workspace, session.location.directory)) {
+      stream.sessions.delete(nativeSessionID);
+      return true;
+    }
     const parentID = session.parentID ?? null;
     stream.sessions.set(nativeSessionID, { parentID });
     return parentID !== null;
   }
 
   private turnEnded(stream: UserStream, session: SessionInfo, outcome: TurnOutcome): void {
+    // close() may run while a terminal event is being refetched; after it,
+    // neither a frame nor a hook call may happen.
+    if (this.closed) return;
+    if (!inside(stream.user.workspace, session.location.directory)) return;
     const user = this.deps.userFor(stream.user.config.id) ?? stream.user;
     this.hooks.onTurnEnd?.(user, session.location.directory, outcome);
   }
 
   private handleFileChanged(stream: UserStream, event: NativeEvent): void {
+    if (this.closed) return;
     const data = record(event.data);
     const nativePath = textField(data, "file");
     const directory = event.location?.directory;
@@ -508,6 +540,8 @@ export class EventsHub {
   }
 
   private emit(stream: UserStream, event: DeskEvent): void {
+    // close() can land while an event is being refetched; no frame after it.
+    if (this.closed) return;
     const parsed = deskEventSchema.safeParse(event);
     if (!parsed.success) {
       // Never log the payload: it may carry user content.

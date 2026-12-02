@@ -96,9 +96,9 @@ export const en = {
   No: "No",
   "The result is uncertain. Check the conversation before sending again.":
     "The result is uncertain. Check the conversation before sending again.",
-  "Could not send the message. Try again.": "Could not send the message. Try again.",
-  "Could not stop the turn. Try again.": "Could not stop the turn. Try again.",
-  "Could not send the answer. Try again.": "Could not send the answer. Try again.",
+  "Something went wrong. Try again.": "Something went wrong. Try again.",
+  "This conversation could not be loaded.": "This conversation could not be loaded.",
+  "Try again": "Try again",
   "No files in this project yet.": "No files in this project yet.",
   "This folder is empty.": "This folder is empty.",
   "File preview": "File preview",
