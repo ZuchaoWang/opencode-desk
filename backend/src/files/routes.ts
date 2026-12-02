@@ -1,0 +1,175 @@
+import { basename, extname } from "node:path";
+import {
+  errorCodes,
+  type FileEntry,
+  fileEntrySchema,
+  filesResponseSchema,
+  mkdirRequestSchema,
+  renameRequestSchema,
+} from "@desk/contract";
+import multipart from "@fastify/multipart";
+import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import { z } from "zod";
+import type { UserContext } from "../common/config.js";
+import { DeskError } from "../common/errors.js";
+import type { ProjectService } from "../projects/service.js";
+import type { FileService } from "./service.js";
+
+// Called after every successful write, so Task 10 can take a Git snapshot.
+export type FileHooks = {
+  afterWrite(user: UserContext, projectDir: string): void;
+};
+
+export interface FileRoutesOptions {
+  files: FileService;
+  projects: ProjectService;
+  hooks: FileHooks;
+  maxUploadBytes: number;
+}
+
+const CONTENT_TYPES: Record<string, string> = {
+  ".txt": "text/plain; charset=utf-8",
+  ".log": "text/plain; charset=utf-8",
+  ".md": "text/markdown; charset=utf-8",
+  ".csv": "text/csv; charset=utf-8",
+  ".json": "application/json",
+  ".pdf": "application/pdf",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".zip": "application/zip",
+  ".doc": "application/msword",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".xls": "application/vnd.ms-excel",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+};
+
+export const contentTypeFor = (name: string): string =>
+  CONTENT_TYPES[extname(name).toLowerCase()] ?? "application/octet-stream";
+
+// RFC 5987 value: the UTF-8 name, percent-encoded, usable in
+// `Content-Disposition: inline; filename*=UTF-8''…`.
+export function encodeFilename(name: string): string {
+  return encodeURIComponent(name).replace(
+    /['()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+export function contentDisposition(name: string, attachment: boolean): string {
+  return `${attachment ? "attachment" : "inline"}; filename*=UTF-8''${encodeFilename(basename(name))}`;
+}
+
+const projectParamsSchema = z.object({ projectId: z.string() });
+const directoryQuerySchema = z.object({ path: z.string().default("") });
+const rawQuerySchema = z.object({ path: z.string().min(1), download: z.string().optional() });
+
+function requireProject(request: FastifyRequest, projects: ProjectService): string {
+  const { projectId } = projectParamsSchema.parse(request.params);
+  const dir = projects.resolveDir(request.user, projectId);
+  if (dir === null) throw new DeskError(404, errorCodes.notFound, "this project does not exist");
+  return dir;
+}
+
+export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, opts) => {
+  await app.register(multipart);
+
+  function notifyWrite(request: FastifyRequest, projectDir: string): void {
+    try {
+      opts.hooks.afterWrite(request.user, projectDir);
+    } catch (error) {
+      request.log.error({ err: error }, "file write hook failed");
+    }
+  }
+
+  app.get("/api/projects/:projectId/files", async (request) => {
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const { path: dirRelative } = directoryQuerySchema.parse(request.query);
+    const result = await opts.files.list(request.user, projectId, dirRelative);
+    return filesResponseSchema.parse(result);
+  });
+
+  app.post("/api/projects/:projectId/files/upload", async (request, reply) => {
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const projectDir = requireProject(request, opts.projects);
+    const { path: dirRelative } = directoryQuerySchema.parse(request.query);
+    if (!request.isMultipart()) {
+      throw new DeskError(
+        400,
+        errorCodes.invalidRequest,
+        "this request must be multipart/form-data",
+      );
+    }
+
+    const entries: FileEntry[] = [];
+    for await (const part of request.parts()) {
+      if (part.type !== "file") continue;
+      if (part.fieldname !== "files") {
+        part.file.resume();
+        continue;
+      }
+      entries.push(
+        await opts.files.writeUploaded(
+          request.user,
+          projectId,
+          dirRelative,
+          part.filename,
+          part.file,
+          opts.maxUploadBytes,
+        ),
+      );
+    }
+    if (entries.length === 0) {
+      throw new DeskError(400, errorCodes.invalidRequest, "no files were uploaded");
+    }
+    notifyWrite(request, projectDir);
+    reply.code(201);
+    return { entries: entries.map((entry) => fileEntrySchema.parse(entry)) };
+  });
+
+  app.post("/api/projects/:projectId/files/mkdir", async (request, reply) => {
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const projectDir = requireProject(request, opts.projects);
+    const { path: dirRelative, name } = mkdirRequestSchema.parse(request.body);
+    const entry = await opts.files.mkdir(request.user, projectId, dirRelative, name);
+    notifyWrite(request, projectDir);
+    reply.code(201);
+    return { entry: fileEntrySchema.parse(entry) };
+  });
+
+  app.post("/api/projects/:projectId/files/rename", async (request) => {
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const projectDir = requireProject(request, opts.projects);
+    const { path: relative, name } = renameRequestSchema.parse(request.body);
+    const entry = await opts.files.rename(request.user, projectId, relative, name);
+    notifyWrite(request, projectDir);
+    return { entry: fileEntrySchema.parse(entry) };
+  });
+
+  app.delete("/api/projects/:projectId/files", async (request, reply) => {
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const projectDir = requireProject(request, opts.projects);
+    const { path: relative } = directoryQuerySchema.parse(request.query);
+    await opts.files.remove(request.user, projectId, relative);
+    notifyWrite(request, projectDir);
+    return reply.code(204).send();
+  });
+
+  app.get("/api/projects/:projectId/files/raw", async (request, reply) => {
+    const { projectId } = projectParamsSchema.parse(request.params);
+    const { path: relative, download } = rawQuerySchema.parse(request.query);
+    const opened = await opts.files.open(request.user, projectId, relative);
+    reply.header("content-type", contentTypeFor(relative));
+    reply.header("content-length", String(opened.size));
+    reply.header("content-disposition", contentDisposition(relative, download === "1"));
+    reply.header("cache-control", "no-store");
+    // Marks the response for the sandbox CSP in app.ts's onSend hook.
+    reply.header("x-desk-sandbox", "1");
+    return reply.send(opened.stream);
+  });
+};

@@ -1,0 +1,280 @@
+import { randomBytes } from "node:crypto";
+import { createReadStream, type Dirent, type PathLike, type Stats } from "node:fs";
+import { chmod, lstat, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
+import { join } from "node:path";
+import type { Readable } from "node:stream";
+import {
+  errorCodes,
+  type FileEntry,
+  type FilesResponse,
+  fileEntrySchema,
+  filesResponseSchema,
+} from "@desk/contract";
+import type { UserContext } from "../common/config.js";
+import { DeskError } from "../common/errors.js";
+import type { ProjectService } from "../projects/service.js";
+import { isHiddenEntry, resolveInside, validateEntryName } from "./paths.js";
+
+// The deployment keeps workspaces group-writable so the user's OpenCode server
+// can change what Desk writes (deploy.md §2.2).
+const FILE_MODE = 0o664;
+const DIRECTORY_MODE = 0o2775;
+
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+export type OpenedFile = { stream: Readable; size: number; mtime: Date };
+
+export type FileService = {
+  list(user: UserContext, projectId: string, dirRelative: string): Promise<FilesResponse>;
+  mkdir(
+    user: UserContext,
+    projectId: string,
+    dirRelative: string,
+    name: string,
+  ): Promise<FileEntry>;
+  rename(
+    user: UserContext,
+    projectId: string,
+    relative: string,
+    newName: string,
+  ): Promise<FileEntry>;
+  remove(user: UserContext, projectId: string, relative: string): Promise<void>;
+  open(user: UserContext, projectId: string, relative: string): Promise<OpenedFile>;
+  writeUploaded(
+    user: UserContext,
+    projectId: string,
+    dirRelative: string,
+    filename: string,
+    stream: Readable,
+    maxBytes: number,
+  ): Promise<FileEntry>;
+};
+
+function notFound(message: string): DeskError {
+  return new DeskError(404, errorCodes.notFound, message);
+}
+
+function conflict(message: string): DeskError {
+  return new DeskError(409, errorCodes.conflict, message);
+}
+
+function invalid(message: string): DeskError {
+  return new DeskError(400, errorCodes.invalidRequest, message);
+}
+
+function invalidName(problem: string): DeskError {
+  return invalid(`this name cannot be used (${problem})`);
+}
+
+function joinRelative(directory: string, name: string): string {
+  return directory === "" ? name : `${directory}/${name}`;
+}
+
+function parentOf(relative: string): string {
+  const cut = relative.lastIndexOf("/");
+  return cut === -1 ? "" : relative.slice(0, cut);
+}
+
+async function statOrNull(path: PathLike): Promise<Stats | null> {
+  try {
+    return await stat(path);
+  } catch {
+    return null;
+  }
+}
+
+async function lstatOrNull(path: PathLike): Promise<Stats | null> {
+  try {
+    return await lstat(path);
+  } catch {
+    return null;
+  }
+}
+
+function errorCode(error: unknown): string | undefined {
+  return (error as NodeJS.ErrnoException).code;
+}
+
+async function entryAt(relative: string, name: string, absolute: string): Promise<FileEntry> {
+  const info = await lstat(absolute);
+  const kind: FileEntry["kind"] = info.isDirectory() ? "dir" : "file";
+  return fileEntrySchema.parse({
+    name,
+    path: relative,
+    kind,
+    size: kind === "file" ? info.size : null,
+    modifiedAt: Math.floor(info.mtimeMs),
+  });
+}
+
+export function createFileService(projects: ProjectService): FileService {
+  function requireProject(user: UserContext, projectId: string): string {
+    const dir = projects.resolveDir(user, projectId);
+    if (dir === null) throw notFound("this project does not exist");
+    return dir;
+  }
+
+  return {
+    async list(user, projectId, dirRelative) {
+      const projectDir = requireProject(user, projectId);
+      const resolved = resolveInside(projectDir, dirRelative);
+      let dirents: Dirent[];
+      try {
+        dirents = await readdir(resolved.path, { withFileTypes: true });
+      } catch (error) {
+        if (errorCode(error) === "ENOENT") throw notFound("this folder does not exist");
+        if (errorCode(error) === "ENOTDIR") throw invalid("this path is not a folder");
+        if (errorCode(error) === "EACCES")
+          throw new DeskError(403, errorCodes.forbidden, "this folder is not accessible");
+        throw error;
+      }
+
+      const entries = await Promise.all(
+        dirents
+          .filter((dirent) => !isHiddenEntry(dirent.name))
+          .map(async (dirent): Promise<FileEntry> => {
+            const absolute = join(resolved.path, dirent.name);
+            const relative = joinRelative(dirRelative, dirent.name);
+            const info = await lstatOrNull(absolute);
+            const kind: FileEntry["kind"] = dirent.isDirectory() ? "dir" : "file";
+            return {
+              name: dirent.name,
+              path: relative,
+              kind,
+              size: kind === "file" && info !== null ? info.size : null,
+              modifiedAt: info !== null ? Math.floor(info.mtimeMs) : null,
+            };
+          }),
+      );
+      entries.sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
+        return collator.compare(a.name, b.name);
+      });
+      return filesResponseSchema.parse({ path: dirRelative, entries });
+    },
+
+    async mkdir(user, projectId, dirRelative, name) {
+      const problem = validateEntryName(name);
+      if (problem !== null) throw invalidName(problem);
+      const projectDir = requireProject(user, projectId);
+      const parent = resolveInside(projectDir, dirRelative);
+      const parentInfo = await statOrNull(parent.path);
+      if (parentInfo === null || !parentInfo.isDirectory()) {
+        throw notFound("this folder does not exist");
+      }
+      const relative = joinRelative(dirRelative, name);
+      const target = resolveInside(projectDir, relative).path;
+      try {
+        await mkdir(target, { mode: DIRECTORY_MODE });
+      } catch (error) {
+        if (errorCode(error) === "EEXIST") throw conflict("an entry with this name already exists");
+        if (errorCode(error) === "ENOENT") throw notFound("this folder does not exist");
+        throw error;
+      }
+      await chmod(target, DIRECTORY_MODE);
+      return entryAt(relative, name, target);
+    },
+
+    async rename(user, projectId, relative, newName) {
+      if (relative === "") throw invalid("the project root cannot be renamed");
+      const problem = validateEntryName(newName);
+      if (problem !== null) throw invalidName(problem);
+      const projectDir = requireProject(user, projectId);
+      const source = resolveInside(projectDir, relative);
+      const sourceInfo = await lstatOrNull(source.path);
+      if (sourceInfo === null) throw notFound("this entry does not exist");
+      const targetRelative = joinRelative(parentOf(relative), newName);
+      const target = resolveInside(projectDir, targetRelative).path;
+      if (target !== source.path) {
+        const existing = await lstatOrNull(target);
+        if (existing !== null) throw conflict("an entry with this name already exists");
+        try {
+          await rename(source.path, target);
+        } catch (error) {
+          if (errorCode(error) === "ENOENT") throw notFound("this entry does not exist");
+          if (errorCode(error) === "EEXIST" || errorCode(error) === "ENOTEMPTY") {
+            throw conflict("an entry with this name already exists");
+          }
+          throw error;
+        }
+      }
+      return entryAt(targetRelative, newName, target);
+    },
+
+    async remove(user, projectId, relative) {
+      if (relative === "") throw invalid("the project root cannot be removed");
+      const projectDir = requireProject(user, projectId);
+      const resolved = resolveInside(projectDir, relative);
+      const info = await lstatOrNull(resolved.path);
+      if (info === null) throw notFound("this entry does not exist");
+      await rm(resolved.path, { recursive: true, force: false });
+    },
+
+    async open(user, projectId, relative) {
+      if (relative === "") throw invalid("the project root is not a file");
+      const projectDir = requireProject(user, projectId);
+      const resolved = resolveInside(projectDir, relative);
+      const info = await statOrNull(resolved.path);
+      if (info === null) throw notFound("this file does not exist");
+      if (!info.isFile()) throw invalid("this path is not a file");
+      return { stream: createReadStream(resolved.path), size: info.size, mtime: info.mtime };
+    },
+
+    async writeUploaded(user, projectId, dirRelative, filename, stream, maxBytes) {
+      const problem = validateEntryName(filename);
+      if (problem !== null) throw invalidName(problem);
+      const projectDir = requireProject(user, projectId);
+      const directory = resolveInside(projectDir, dirRelative);
+      const directoryInfo = await statOrNull(directory.path);
+      if (directoryInfo === null || !directoryInfo.isDirectory()) {
+        throw notFound("this folder does not exist");
+      }
+      const relative = joinRelative(dirRelative, filename);
+      const target = resolveInside(projectDir, relative).path;
+      const existing = await lstatOrNull(target);
+      if (existing?.isDirectory()) {
+        throw conflict("an entry with this name already exists");
+      }
+
+      const suffix = randomBytes(6).toString("hex");
+      const preferred = `${filename}.${suffix}.part`;
+      const tempName = Buffer.byteLength(preferred, "utf8") <= 255 ? preferred : `${suffix}.part`;
+      const temp = join(directory.path, tempName);
+
+      const handle = await open(temp, "w", FILE_MODE);
+      let written = 0;
+      let tooLarge = false;
+      try {
+        for await (const chunk of stream) {
+          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+          if (tooLarge) continue; // drain the request, keep nothing
+          written += buffer.length;
+          if (written > maxBytes) {
+            tooLarge = true;
+            continue;
+          }
+          let offset = 0;
+          while (offset < buffer.length) {
+            const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset);
+            offset += bytesWritten;
+          }
+        }
+      } catch (error) {
+        await handle.close().catch(() => {});
+        await rm(temp, { force: true }).catch(() => {});
+        throw error;
+      }
+      if (tooLarge) {
+        await handle.truncate(0);
+        await handle.close();
+        await rm(temp, { force: true });
+        throw new DeskError(413, errorCodes.tooLarge, "this file is larger than the upload limit");
+      }
+      await handle.close();
+
+      await chmod(temp, FILE_MODE);
+      await rename(temp, target);
+      return entryAt(relative, filename, target);
+    },
+  };
+}

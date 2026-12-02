@@ -3,6 +3,7 @@ import { mkdir, readdir } from "node:fs/promises";
 import { errorCodes, type ProjectSummary } from "@desk/contract";
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
+import { ensureRepo } from "../git/snapshot.js";
 import { validateProjectName } from "./names.js";
 
 // Project access over the filesystem. OpenCode owns conversations, so the
@@ -75,6 +76,8 @@ export function createProjectService(): ProjectService {
         }
         throw error;
       }
+      // Git owns local history: every project is a repository from the start.
+      await ensureRepo(user.projectDir(name));
       return { id: name, name, permanent: false, conversationCount: 0 };
     },
 

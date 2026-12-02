@@ -5,6 +5,9 @@ import { ZodError } from "zod";
 import { authPlugin, meResponse } from "./auth/plugin.js";
 import { DeskError, formatZodError } from "./common/errors.js";
 import { applySecurityHeaders, jsonError } from "./common/http.js";
+import { filesRoutes } from "./files/routes.js";
+import { createFileService } from "./files/service.js";
+import { previewRoutes } from "./previews/routes.js";
 import { projectRoutes } from "./projects/routes.js";
 import { createProjectService } from "./projects/service.js";
 
@@ -79,7 +82,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.get("/api/health", async () => ({ status: "ok" }));
   app.get("/api/me", async (request) => meResponse(request.user.config));
 
-  await app.register(projectRoutes, { projects: createProjectService() });
+  const projects = createProjectService();
+  const files = createFileService(projects);
+
+  await app.register(projectRoutes, { projects });
+  await app.register(filesRoutes, {
+    files,
+    projects,
+    maxUploadBytes: options.config.maxUploadBytes,
+    // Task 10 wires these hooks to the events hub.
+    hooks: { afterWrite: () => {} },
+  });
+  await app.register(previewRoutes, { projects, files, config: options.config });
 
   if (staticDir !== undefined) {
     await app.register(fastifyStatic, {
