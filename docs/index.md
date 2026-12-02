@@ -13,5 +13,6 @@ OpenCode Desk is in design and planning. The project docs define the product and
 ## Implementation and deployment
 
 - [Architecture](implementation/architecture.md) — responsibilities, runtime flows, and OpenCode compatibility checks.
+- [API](implementation/api.md) — the HTTP API and event stream between the browser and the backend.
 - [Deployment](implementation/deploy.md) — container startup, mounts, permissions, and operations.
 - [Tech stack](implementation/tech_stack.md) — planned tools and version pins.
