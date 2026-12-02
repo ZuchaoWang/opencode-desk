@@ -46,7 +46,7 @@ The same pages and interaction logic, presented one panel at a time:
 | Preview | Full-screen |
 | Settings | Full-screen page |
 
-While a conversation is open, bottom navigation switches between Chat, Files, and Status. Upload and download use the browser's standard mechanisms. PWA support allows launching from a mobile home screen; no native app is required.
+While a conversation or an unsaved New Chat is open, bottom navigation switches between Chat, Files, and Status. Before the first message creates a session, Files, Status, and preview open in place without changing the URL; Chat returns to the unsaved conversation. Upload and download use the browser's standard mechanisms. PWA support allows launching from a mobile home screen; no native app is required.
 
 ## 3. Navigation
 
@@ -69,6 +69,8 @@ While a conversation is open, bottom navigation switches between Chat, Files, an
 
 Browser Back, Forward, refresh, and direct URL entry all work. Routes are client-side and resolved under a hash prefix (`/#/projects/…`), so the app mounts under any URL prefix without server rewrite rules.
 
+A signed-out request for a protected page goes to Login first; after signing in, the user returns to the requested page. With no destination, Login opens Home. Unknown or inaccessible project, conversation, and file IDs return to Home. The Files, Status, and File preview routes exist once a session exists; an unsaved New Chat shows the same views without a route (§4.5).
+
 ### 3.2 Flow
 
 ```mermaid
@@ -83,15 +85,17 @@ flowchart TD
   conversation --> files["Files"]
   files --> preview["File preview"]
   conversation --> status["Conversation Status"]
-  logout["Logout"] --- login
-  settings["Settings"] --- logout
+  home --> settings["Settings"]
+  settings --> logout["Logout"]
 ```
+
+Settings is available from the sidebar on every page; the diagram shows it from Home.
 
 ## 4. Pages
 
 ### 4.1 Login
 
-The only unauthenticated page. The user enters a username and password configured on the server. There is no registration, password reset, or profile. After login the app opens the home page; the session is kept in a server-side cookie.
+The only unauthenticated page. The user enters a username and password configured on the server. There is no registration, password reset, or profile. After login the app returns to the requested protected page, or opens Home when there is no destination. The session is kept in a server-side cookie.
 
 ### 4.2 Home
 
@@ -101,7 +105,7 @@ No project or conversation is selected. Every project remains available in the s
 
 ### 4.3 New Project
 
-Reached only from the New Project button in the sidebar. The user enters a name. The backend creates the directory and initializes a local Git repository. On success the app navigates to the project overview.
+The primary entry is the New Project button in the sidebar; the URL is also valid directly. The user enters a name. The backend creates `<workspace>/<name>/` as a direct child of the user's workspace, initializes a local Git repository there, and navigates to the project overview.
 
 No conversation is created automatically.
 
@@ -113,7 +117,9 @@ There is no composer and no chat welcome prompt here. Projects cannot be renamed
 
 ### 4.5 New Chat
 
-Reached only from the New Chat button on a project page. It shows an empty conversation interface bound to that project, with the file browser immediately available.
+The primary entry is the New Chat button on a project page; the URL is also valid directly. It shows an empty conversation interface bound to that project, with the file browser immediately available.
+
+Before the first message, Files, Status, and File preview open as views inside this page on mobile and in the workspace panel on desktop. They change no URL and create no session; Chat returns to the unsaved conversation.
 
 No OpenCode session exists until the first message is submitted. After that submission the app creates the session and navigates to its conversation URL. Leaving an unsaved conversation creates nothing.
 
@@ -127,7 +133,7 @@ Send starts a turn or joins a running one. Stop interrupts. Nothing else on this
 
 A project-relative file browser for the open conversation's project. On desktop it is the workspace panel beside the conversation; on mobile it is a full-screen view reached from the bottom navigation.
 
-The operations, preview rules, and path reference are in §7.1.
+In an unsaved New Chat the browser is shown in place and has no route of its own; the chat-scoped route starts once the session exists. The operations, preview rules, and path reference are in §7.1.
 
 ### 4.8 Status
 
@@ -139,7 +145,7 @@ The contents are in §7.2.
 
 A read-only rendering of one file, opened from the file browser. On desktop it occupies the workspace area; on mobile it is a full-screen page with a back action to Files. The download action always returns the original file.
 
-Supported formats are listed in §7.1.
+In an unsaved New Chat, preview opens inside the Files view rather than at a route of its own; the route applies once the session exists. Supported formats are listed in §7.1.
 
 ## 5. Sidebar
 
