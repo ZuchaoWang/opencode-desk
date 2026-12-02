@@ -30,7 +30,7 @@ flowchart LR
 
 Every user has exactly one Linux account, which owns their home and workspace and runs their OpenCode server; configuration and credentials in the home stay private. Every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. The application enforces that chain: it serves a user only their own workspace, projects, conversations, and files, and checks ownership on every request.
 
-The agent's permission policy is part of that boundary: it allows operations inside the project workspace and denies them outside it, so the interface never asks a user to approve an operation. Users are separated by Linux accounts and filesystem permissions, so a policy bypass reaches only that user's own account, not another user's private files or workspace. Inside an account the policy is not an operating-system sandbox. See [architecture §6](../implementation/architecture.md).
+The agent's permission policy is part of that boundary: it allows operations inside the project workspace and denies them outside it, so the interface never asks a user to approve an operation. Users are separated by Linux accounts and per-workspace groups, so a policy bypass reaches only that user's own account, not another user's private files or workspace. Inside an account the policy is not an operating-system sandbox. See [architecture §6](../implementation/architecture.md).
 
 ## 2. Core vocabulary
 
@@ -38,7 +38,7 @@ The agent's permission policy is part of that boundary: it allows operations ins
 |---|---|---|
 | **Linux account** | An unprivileged container account. `desk` runs the backend; one account per user runs that user's OpenCode server. No password, no login shell, no sudo; invisible in the interface. | Container, process supervision |
 | **User home** | The account's home, bind-mounted whole: OpenCode configuration, credentials, state, database, and workspace. Traverse-only to the backend; private directories are readable only by that account. | Filesystem |
-| **Workspace** | `~/workspace` in the user's home, holding their projects. Shared with the backend through a group and ACL for file management; holds no configuration or credentials. | Filesystem, backend access checks |
+| **Workspace** | `~/workspace` in the user's home, holding their projects. Each has its own group, whose members are `desk` and the owning user, plus ACLs. Holds no configuration or credentials. | Filesystem, backend access checks |
 | **OpenCode configuration** | Files that set permissions, models, agents, commands, skills, providers, MCP servers, plugins, and limits for a user. They live in `~/.config/opencode` in the user's home, with optional project `.opencode/` overrides. The operator seeds them; the user may change them. OpenCode reads them; the backend never does. Not part of the interface. | Filesystem, server configuration |
 | **Credential store** | The user's native OpenCode auth store in their home, or a file their configuration references. Read by that user's OpenCode server at startup; the backend never reads it. | User home |
 | **Project** | One directory directly under the user's workspace, and one native OpenCode project. Its directory name is the project name, and the application never renames it. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |

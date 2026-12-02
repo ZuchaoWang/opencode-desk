@@ -55,7 +55,8 @@ The backend is the only component that reaches OpenCode. Browsers see HTTP and o
 | Web frontend | User interface |
 | Application backend | Authentication, access control, API routing, file management |
 | OpenCode server | Native agent execution and session management |
-| Linux accounts | One per application user, plus the backend service account |
+| Linux accounts | One per application user, plus `desk` for the backend |
+| Workspace groups | One per user; `desk` and that user are members |
 | Application configuration | Accounts, uids, home and workspace paths, server URLs, server passwords |
 | User homes | OpenCode configuration, credentials, database, and workspace |
 | OpenCode configuration and credentials | Per-user home |
@@ -77,7 +78,7 @@ Configuration is split by reader:
 
 The container has N+1 unprivileged Linux accounts: `desk` for the web application, and one per application user. The `desk` account runs the backend. Each user account runs that user's `opencode serve` process. None has a password, a login shell, or sudo; users reach the system only through the web interface.
 
-Each user's whole home is bind-mounted from the host and holds OpenCode configuration, credentials, state, database, and the `workspace/` directory. The home is `0711`, owned by the user: `desk` can traverse it to reach the workspace but cannot list it. `.config/` and `.local/` are `0700` and stay private. `workspace/` is `2770` with group `desk` and default ACLs, so the backend can list, read, write, preview, and commit project files without access to the private directories. UIDs and GIDs are fixed in the application configuration and reused across rebuilds, so bind-mounted ownership survives container replacement.
+Each user's whole home is bind-mounted from the host and holds OpenCode configuration, credentials, state, database, and the `workspace/` directory. The home is `0711`, owned by the user: `desk` can traverse it to reach the workspace but cannot list it. `.config/`, `.local/`, and `.cache/` are `0700` and stay private. `workspace/` is `2770` with a per-user group such as `workspace-a`, whose members are `desk` and that user, plus default ACLs, so the backend can list, read, write, preview, and commit project files without access to the private directories. UIDs and GIDs are fixed in the application configuration and reused across rebuilds, so bind-mounted ownership survives container replacement.
 
 The backend resolves every file path beneath `~/workspace`; it never reads `.config`, `.local`, or a credential file. A user's server hosts all of that user's projects and conversations. Each server has its own home, configuration, data, state, database, and port, and no database is shared.
 
@@ -109,7 +110,7 @@ The only component with authority. Responsibilities:
 - **Routing** — map each user to that user's server port and authenticate with that server's control password. It does not start, stop, or supervise the servers.
 - **Health** — check each server endpoint and report connection state; process lifecycle belongs to the container supervisor.
 
-It runs as the `desk` service account. That account can traverse every home and read and write every `workspace/` through the shared group. It cannot read `.config/`, `.local/`, OpenCode configuration, or credentials. It holds no authority outside the workspace path.
+It runs as the `desk` service account. That account can traverse every home and read and write every `workspace/` through its membership in each per-user workspace group. It cannot read `.config/`, `.local/`, OpenCode configuration, or credentials. It holds no authority outside the workspace path.
 
 It is stateless with respect to conversations and sessions. A restart drops live connections, which clients re-establish, and invalidates signed tokens, so users sign in again; it loses no conversation state.
 
@@ -131,9 +132,9 @@ Restart recovery is the supervisor's job. Conversation state is durable, but whe
 
 The persistent kinds, all outside the container's disposable filesystem:
 
-- **User homes** — one whole home per user, bind-mounted from the host, holding OpenCode configuration, credentials, state, database, and `workspace/`. The home is traverse-only to `desk`; `.config/` and `.local/` are private to the user, and `workspace/` carries the group and ACL that let the backend manage files.
-- **Workspaces** — `~/workspace/` holds project directories directly below it, each with its own Git repository; a project's name is its directory name.
-- **Application configuration** — `/etc/opencode-desk/config.json`, bind-mounted read-only: application port, token lifetime, predefined accounts with their UID, home, workspace, and server URL.
+- **User homes** — one whole home per user, bind-mounted from the host, holding OpenCode configuration, credentials, state, database, and `workspace/`. The home is traverse-only to `desk`; `.config/`, `.local/`, and `.cache/` are private to the user, and `workspace/` carries the group and ACL that let the backend manage files.
+- **Workspaces** — `~/workspace/` holds project directories directly below it, each with its own Git repository; a project's name is its directory name. Each workspace has its own group, and `desk` is a member of every one.
+- **Application configuration** — `/etc/opencode-desk/config.json`, bind-mounted read-only: application port, token lifetime, the `desk` IDs, and predefined accounts with their UID, workspace group GID, home, workspace, and server URL.
 - **Server control passwords** — generated at container start, held in process environments, never written to disk.
 - **Preview cache** — derived artifacts under `/tmp/opencode-desk/previews/`, separated by user, disposable and rebuilt on demand.
 
@@ -225,14 +226,14 @@ Users are separated by Linux accounts and workspace permissions; the permission 
 
 - Every request is authorized server-side against ownership; the browser never supplies a path or session it is trusted with.
 - Paths are resolved inside the user's workspace, with traversal and symlink escapes refused.
-- Each home is traverse-only (`0711`), so `desk` can reach `workspace/` without listing the home. `.config/` and `.local/` are `0700`, so the backend and other users cannot read configuration, credentials, or databases. `workspace/` is `2770` with group `desk` and default ACLs.
+- Each home is traverse-only (`0711`), so `desk` can reach `workspace/` without listing the home. `.config/`, `.local/`, and `.cache/` are `0700`, so the backend and other users cannot read configuration, credentials, or databases. `workspace/` is `2770` with its per-user group and default ACLs.
 - Configuration and credential files are neither served nor previewable. The OpenCode configuration in a home is writable by that user and unreadable by the backend and other users.
 - A per-server control password authenticates the backend to OpenCode. It is generated at container start, passed to the backend and server through their environments, and is separate from the user's login and from any LLM key.
 - Native responses are filtered before reaching the browser; some OpenCode endpoints return secret values, so no response is passed through unexamined.
 - Agent output is untrusted: it is rendered as Markdown with raw HTML disabled, an allowlist sanitizer, and URLs restricted to `http` and `https` (`mailto` for links only). Document conversion is treated as untrusted input in the same way.
 - The application ships a Content Security Policy that forbids inline and remote script. It is a required control because the session token lives in `localStorage` and is sent as a bearer header: any script that runs on the origin can read it.
 
-Known limit: inside a user's own account, the agent has that account's filesystem rights. The permission policy is what keeps it inside the project; a shell that bypasses the policy can reach that user's own home and workspace, including the permission file and credentials. It cannot reach another user's private directories or workspace, because those are separate Linux accounts and the workspace group excludes other users. The backend is trusted across all workspaces by design, can traverse every home, and cannot read `.config/` or `.local/`. The container root and the host operator can read everything.
+Known limit: inside a user's own account, the agent has that account's filesystem rights. The permission policy is what keeps it inside the project; a shell that bypasses the policy can reach that user's own home and workspace, including the permission file and credentials. It cannot reach another user's private directories or workspace, because those are separate Linux accounts and each workspace group excludes the other users. The backend is trusted across all workspaces by design, can traverse every home, and cannot read `.config/` or `.local/`. The container root and the host operator can read everything.
 
 The permission rules and allowlists live in the user's own configuration. `tool.use` denials run after permissions and saved approvals while that file says so. A user who edits the file can change the rules; the policy constrains the agent, not the account owner. A shell that bypasses the policy can also change the file. OpenCode preserves nonconflicting settings from home and project files; a project `.opencode` can add provider model-level packages or other options, and a model-level package runs code. The agent can therefore change models, agents, commands, and skills, and add nonconflicting runtime options. The allowlists do not make the runtime safe. Validate the effective permission, provider, MCP, and plugin configuration on the pinned release before claiming enforcement.
 
@@ -249,7 +250,7 @@ Before the architecture is final:
 - Fixed ports and per-server `OPENCODE_PASSWORD` authentication from the backend.
 - Supervisor start, restart, and log handling for per-user servers, and backend behavior while a server is down.
 - Entrypoint provisioning of Linux accounts with fixed UIDs and private directories inside each home, idempotent on restart and stable across container rebuilds.
-- Home permissions (`0711` traverse, private `0700` directories) and workspace group ownership with default ACLs, so the backend reads and writes workspace files without access to `.config/` or `.local/`, including Git safe.directory behavior.
+- Home permissions (`0711` traverse, private `0700` directories), per-user workspace groups, and default ACLs, so the backend reads and writes workspace files without access to `.config/` or `.local/`, including Git safe.directory behavior.
 - No shared database: sessions stay with the server that created them.
 - Restart recovery of a turn in flight under the supervisor.
 - Concurrent use of different provider keys, and per-user configuration inheritance.
@@ -276,7 +277,7 @@ Each decision records what was chosen, what was rejected, and why. The dated lis
 - **Git per project.** Rejected: snapshot archives (opaque, space-heavy) and no history (data loss after a bad agent action). Git gives inspectable, deduplicated history with no service to run.
 - **Files as the exchange channel.** Rejected: chat attachments, which need their own storage, lifetime, and reference syntax, and duplicate what the project directory already does.
 - **Foreground `opencode serve` under the container supervisor.** Rejected: `--standalone` (the server ends with its client), `opencode run` (one-shot, no shared session), the native service manager (competes with the container supervisor), and a shared database (two servers can resume each other's sessions).
-- **Whole home per user, workspace shared by ACL.** Rejected: a separate workspace mount beside the home (two mounts per user, easy to restore from different points in time) and a group-readable home (exposes configuration and keys). The home is traverse-only, private directories are `0700`, and only `workspace/` carries the group and ACL.
+- **Whole home per user, workspace shared by a per-user group and ACL.** Rejected: one shared `desk` workspace group (membership would grant every user's workspace to the same group) and a group-readable home (exposes configuration and keys). The home is traverse-only, private directories are `0700`, and only `workspace/` carries `workspace-<user>` with `desk` and that user as members.
 - **Single container.** Rejected: separate application and database containers. There is no database, and the backend and one server per user belong in the same image so versions and Linux accounts are provisioned together.
 - **Three host directories: `app/`, `config/`, `data/`.** Server control passwords are generated at container start, previews go to `/tmp`, and logs go to stdout and stderr. Rejected: persisted server passwords, a host preview cache, a host log volume, and a shared `/etc/opencode` policy. The cost of the last is that permission rules and allowlists are user-level and editable.
 - **Server-side configuration, per user.** Rejected: a settings UI for providers, agents, skills, and permissions. It would grow without bound, expose privileged state, and duplicate OpenCode's own configuration.
@@ -290,6 +291,7 @@ Each decision records what was chosen, what was rejected, and why. The dated lis
 - **Backend trust.** The backend can traverse every home and read every workspace by design; it must resolve every path beneath `~/workspace` and never open `.config/` or `.local/`. A bug that exposes one user's workspace to another is an authorization failure, not a sandbox escape.
 - **UID stability.** Bind-mounted files carry numeric owners. Provision each account with the UID from the application configuration and reuse it on rebuild, or files become unreadable to their user.
 - **No central policy.** A user can edit the permission rules and allowlists in their own configuration. The design relies on trusted users; it does not enforce a policy against the account owner.
+- **Workspace group membership.** `desk` is in every `workspace-<user>` group by design. Adding a user means creating that group with a stable GID, adding both accounts, and applying the directory's group and default ACLs. A missing step shows up as permission denied, not as data loss.
 - **Generated passwords.** Server control passwords exist only in process environments. A backend restart without restarting the servers loses them, so the supervisor restarts both together.
 - **Git ownership.** Shared workspace ownership trips Git's safe.directory check; mark each workspace explicitly and keep file modes group-writable.
 - **Git is infrastructure.** Commits must never surprise a user by appearing in their file tree, must never include credentials or caches, and must never be attempted while another commit in the same project is running.
