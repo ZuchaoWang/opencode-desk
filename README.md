@@ -35,7 +35,7 @@ No model or agent selectors, no browser IDE, no terminal, no file editor, no cha
 
 ## Deployment
 
-The planned deployment is a Dockerfile plus a Docker Compose configuration. The image will contain the frontend, the backend, a pinned OpenCode V2 release, a process supervisor, Git, and document conversion dependencies. Each predefined user gets a locked Linux account, a private home, and one persistent OpenCode server; the backend reaches those servers on loopback and cannot read their homes. All persistent data lives in host-mounted directories.
+The planned deployment is a Dockerfile plus a Docker Compose configuration. The image will contain the frontend, the backend, a pinned OpenCode V2 release, a process supervisor, Git, and document conversion dependencies. Each predefined user gets a locked Linux account, a home with private configuration and credentials, and one persistent OpenCode server. Each home is bind-mounted whole, so configuration, credentials, database, workspace, and Git history persist together; the backend runs as `desk`, reaches the servers on loopback, and can reach only each workspace. All persistent data lives in host-mounted directories.
 
 Neither the Dockerfile nor the Compose file exists yet; this is the target for the first release. Once they do, run from the repository root:
 

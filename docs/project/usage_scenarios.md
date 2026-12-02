@@ -91,7 +91,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** A new colleague needs access with their own LLM key.
 - **Goal:** Add an account without exposing anyone else's data or credentials.
 - **Action:** The administrator adds the account on the server, runs the provisioning step to create the Linux account, home, workspace, and server port, installs that user's OpenCode configuration and credential store as that account, starts or restarts that user's server, and gives the user their login.
-- **Result:** The user sees only their own projects, conversations, and files, and no key is ever shown in the interface, including their own. The backend never reads the key; that user's OpenCode server loads it from the user's private home. Users are separated by Linux accounts: one user's agent runs as that user and cannot read another user's home or workspace. Inside an account the permission policy is not an operating-system sandbox, so the deployment trusts its users; see [architecture §6](../implementation/architecture.md).
+- **Result:** The user sees only their own projects, conversations, and files, and no key is ever shown in the interface, including their own. The backend never reads the key; that user's OpenCode server loads it from the private directories in the user's home. Users are separated by Linux accounts: one user's agent runs as that user and cannot read another user's home or workspace. Inside an account the permission policy is not an operating-system sandbox, so the deployment trusts its users; see [architecture §6](../implementation/architecture.md).
 
 ## 14. Administrator upgrades the deployment
 

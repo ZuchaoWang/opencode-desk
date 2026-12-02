@@ -32,7 +32,7 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 | Stateless signed session tokens | No session store or table; the browser keeps the token and sends it as a bearer header. The signing key lives in process memory, so a restart invalidates every token. |
 | Native `fetch` and one HTTP client | Talk to OpenCode's HTTP API and stream its events. |
 | Outbound HTTP to per-user servers | One client per user's server endpoint, authenticated with that server's control password. Process lifecycle stays with the supervisor. |
-| Node filesystem APIs | File operations inside user workspaces. |
+| Node filesystem APIs | File operations inside `~/workspace`, with paths resolved beneath it. |
 | Git CLI | Commit boundaries, invoked per project and serialized. |
 
 No ORM, no database driver, and no queue library: the architecture has none of those components.
@@ -50,9 +50,9 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 
 | Choice | Why |
 |---|---|
-| `node:24-bookworm-slim` base | Same Node line as development; Debian packages for LibreOffice, Git, and fonts. |
+| `node:24-bookworm-slim` base | Same Node line as development; Debian packages for LibreOffice, Git, fonts, and account and ACL tools. |
 | Docker Compose | One command to build and run; matches the deployment goal in [deploy.md](deploy.md). |
-| supervisord (or equivalent) | One backend process and one `opencode serve` per user, each server under its own Linux account, with restart behavior and logs. |
+| supervisord (or equivalent) | One backend process as `desk` and one `opencode serve` per user, each server under its own Linux account with `HOME` and a fixed port, with restart behavior and logs. |
 
 ## 6. Testing
 
@@ -71,4 +71,4 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 | `package.json` (when created) | Dependency versions, pinned. |
 | `.gitignore` | Build output, dependencies, local test results, secrets. |
 
-Deployment-side configuration (`config/`), homes, and workspaces are described in [deploy.md](deploy.md) and are not part of the repository.
+Deployment-side configuration (`config/`) and user homes (`data/`) are described in [deploy.md](deploy.md) and are not part of the repository.

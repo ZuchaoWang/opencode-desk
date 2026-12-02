@@ -35,7 +35,7 @@ compose.yaml         # at the repository root
 docs/                # documentation (this repo's current content)
 ```
 
-`docker compose up -d --build` runs from the repository root, where `compose.yaml` sits. Live data does not live in the checkout: `config/`, `state/`, `homes/`, `workspaces/`, `cache/`, and `logs/` are deployment paths outside the repository and are ignored by Git. The `templates/` directory holds the examples an operator copies there.
+`docker compose up -d --build` runs from the repository root, where `compose.yaml` sits. Live data does not live in the checkout: `config/`, `data/`, `state/`, `cache/`, and `logs/` are deployment paths outside the repository and are ignored by Git. The `templates/` directory holds the examples an operator copies there.
 
 ## Commands
 

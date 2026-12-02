@@ -13,9 +13,8 @@ coverage/
 .env.*
 !.env.example
 config/
+data/
 state/
-homes/
-workspaces/
 cache/
 logs/
 # templates/ is tracked: it holds the examples operators copy into config/
