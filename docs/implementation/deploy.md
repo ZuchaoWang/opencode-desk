@@ -136,7 +136,7 @@ The application configuration does not contain LLM keys. An example `config.json
   "port": 8080,
   "users": [
     {
-      "username": "alice@example.com",
+      "username": "alice",
       "id": "01",
       "passwordHash": "...",
       "uid": 1001,
@@ -144,7 +144,7 @@ The application configuration does not contain LLM keys. An example `config.json
       "opencodeUrl": "http://127.0.0.1:4096"
     },
     {
-      "username": "bob@example.com",
+      "username": "bob",
       "id": "02",
       "passwordHash": "...",
       "uid": 1002,
