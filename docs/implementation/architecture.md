@@ -77,7 +77,7 @@ Configuration is split by reader:
 
 The backend reads application configuration only. It assigns each user's process its own configuration, data, and credential directories, passes the paths, and never reads their contents. Starting separate processes is not enough on its own: the separate directories keep one process from loading another user's credentials and configuration, though they are not an operating-system boundary (§6). Language and the session token are not server configuration at all; they live in the browser.
 
-The configuration node in the diagram covers three things: the managed policy installed at startup, each workspace's `.opencode/` directory, and the per-user credential store. OpenCode reads all three; the backend reads none of them.
+The configuration node in the diagram covers the managed policy installed at startup and the per-user credential store. A workspace's `.opencode/` configuration travels with the workspace, where OpenCode reads it. The backend reads none of it.
 
 OpenCode configuration is files the operator places. A managed policy in `/etc/opencode` is read by every server and is root-owned, so the service account can read it but not write it. It carries the permission rules, the hard-deny policies, the provider, MCP, and plugin allowlists, and the definition of every allowed provider, MCP server, and plugin. The rest lives in a `.opencode/` directory at each user's workspace root, which the servers read for the projects below it: default model, agents, commands, and skills. The workspace file is user data and stays editable; the managed file holds the hard-deny policies, which workspace configuration cannot override.
 
