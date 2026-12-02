@@ -3,4 +3,5 @@
 # for example: scripts/test.sh backend/tests/auth
 set -euo pipefail
 cd "$(dirname "$0")/.."
+bash scripts/build-contract.sh
 exec npx vitest run "$@"
