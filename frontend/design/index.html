@@ -9,27 +9,46 @@
   <script src="app.js" defer></script>
 </head>
 <body>
+  <svg class="icon-definitions" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+    <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3A7.5 7.5 0 1 1 20 11.5Z"/></symbol>
+    <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
+    <symbol id="icon-status" viewBox="0 0 24 24"><path d="M3 12h4l3-6 4 12 3-6h4"/></symbol>
+    <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
+    <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="icon-settings" viewBox="0 0 24 24"><path d="M4 6h6m4 0h6M4 12h10m4 0h2M4 18h2m4 0h10"/><circle cx="12" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="8" cy="18" r="2"/></symbol>
+  </svg>
+
   <div class="app" id="app" data-testid="app-shell">
     <aside class="side" id="sidebar" data-testid="app-sidebar">
       <a class="brand" href="#/" data-testid="app-brand">
-        <span class="mark">⌘</span> OpenCode Desk
+        <span class="mark" aria-hidden="true">⌘</span> OpenCode Desk
       </a>
 
       <div class="project-heading">
         <div class="small" data-i18n="Projects">Projects</div>
-        <button type="button" class="link-btn" data-action="new-project">＋ <span data-i18n="New project">New project</span></button>
+        <button type="button" class="link-btn" data-action="new-project">
+          <svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>
+          <span data-i18n="New project">New project</span>
+        </button>
       </div>
 
       <nav class="projects" id="sidebarProjects" data-testid="app-sidebar-projects" aria-label="Projects" data-i18n-aria="Projects"></nav>
 
       <div class="sidefoot">
-        <button type="button" id="settingsNav" data-action="settings">⚙ <span data-i18n="Settings">Settings</span></button>
+        <button type="button" id="settingsNav" data-action="settings">
+          <svg class="icon" aria-hidden="true"><use href="#icon-settings"/></svg>
+          <span data-i18n="Settings">Settings</span>
+        </button>
       </div>
     </aside>
 
     <main class="main">
       <header class="top" data-testid="app-header">
-        <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">☰</button>
+        <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">
+          <svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg>
+        </button>
         <div class="titles">
           <div class="crumb" id="crumb"></div>
           <div class="heading" id="heading"></div>
@@ -46,8 +65,12 @@
           <textarea id="msg" rows="1" placeholder="Message OpenCode…" data-i18n-placeholder="Message OpenCode…"
                     aria-label="Message" data-i18n-aria="Message"></textarea>
           <div class="actions">
-            <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop" data-i18n-aria="Stop">■</button>
-            <button type="submit" class="send" id="sendBtn" aria-label="Send message" data-i18n-aria="Send message">↑</button>
+            <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop" data-i18n-aria="Stop">
+              <svg class="icon" aria-hidden="true"><use href="#icon-stop"/></svg>
+            </button>
+            <button type="submit" class="send" id="sendBtn" aria-label="Send message" data-i18n-aria="Send message">
+              <svg class="icon" aria-hidden="true"><use href="#icon-send"/></svg>
+            </button>
           </div>
         </form>
         <div class="hint" data-i18n="OpenCode can make mistakes. Review important results.">OpenCode can make mistakes. Review important results.</div>
@@ -58,9 +81,15 @@
       <div class="righthead">
         <div class="tabs" role="tablist" aria-label="Conversation views" data-i18n-aria="Conversation views">
           <button type="button" role="tab" id="tabFiles" aria-selected="true" aria-controls="files" data-action="panel-files"
-                  class="tab selected" data-i18n="Files">Files</button>
+                  class="tab selected">
+            <svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg>
+            <span data-i18n="Files">Files</span>
+          </button>
           <button type="button" role="tab" id="tabStatus" aria-selected="false" aria-controls="status" data-action="panel-status"
-                  class="tab"><span data-i18n="Status">Status</span> <span class="dot"></span></button>
+                  class="tab">
+            <svg class="icon" aria-hidden="true"><use href="#icon-status"/></svg>
+            <span data-i18n="Status">Status</span>
+          </button>
         </div>
       </div>
       <section class="panel" id="files" role="tabpanel" aria-labelledby="tabFiles" data-testid="workspace-files"></section>
@@ -68,9 +97,18 @@
     </aside>
 
     <nav class="mobilebar" data-testid="mobile-nav" aria-label="Conversation views" data-i18n-aria="Conversation views">
-      <button type="button" id="navChat" class="on" data-action="show-chat"><b>◉</b> <span data-i18n="Chat">Chat</span></button>
-      <button type="button" id="navFiles" data-action="panel-files"><b>▱</b> <span data-i18n="Files">Files</span></button>
-      <button type="button" id="navStatus" data-action="panel-status"><b>◷</b> <span data-i18n="Status">Status</span></button>
+      <button type="button" id="navChat" class="on" data-action="show-chat">
+        <svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg>
+        <span data-i18n="Chat">Chat</span>
+      </button>
+      <button type="button" id="navFiles" data-action="panel-files">
+        <svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg>
+        <span data-i18n="Files">Files</span>
+      </button>
+      <button type="button" id="navStatus" data-action="panel-status">
+        <svg class="icon" aria-hidden="true"><use href="#icon-status"/></svg>
+        <span data-i18n="Status">Status</span>
+      </button>
     </nav>
 
     <section class="route-page" id="routePage" data-testid="app-page"></section>
@@ -192,7 +230,7 @@
     </header>
     <div class="welcome">
       <div class="empty-thread">
-        <div class="welcome-icon">▱</div>
+         <div class="welcome-icon"><svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg></div>
         <h2 data-i18n="Select or create a project to continue">Select or create a project to continue</h2>
         <p data-i18n="Choose a project from the sidebar to start working.">Choose a project from the sidebar to start working.</p>
       </div>
@@ -201,7 +239,9 @@
 
   <template id="tpl-project">
     <header class="top">
-      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">☰</button>
+      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">
+        <svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg>
+      </button>
       <div class="titles">
         <div class="crumb" data-i18n="Projects">Projects</div>
         <div class="heading" data-i18n="Project overview">Project overview</div>
@@ -214,7 +254,10 @@
           <h1 data-project-name></h1>
           <div class="muted" data-project-count></div>
         </div>
-        <button type="button" class="primary-btn" data-action="new-chat">＋ <span data-i18n="New chat">New chat</span></button>
+        <button type="button" class="primary-btn" data-action="new-chat">
+          <svg class="icon" aria-hidden="true"><use href="#icon-plus"/></svg>
+          <span data-i18n="New chat">New chat</span>
+        </button>
       </div>
       <div class="project-summary" data-project-summary></div>
       <h2 data-i18n="Conversations">Conversations</h2>
@@ -226,7 +269,9 @@
 
   <template id="tpl-new-project">
     <header class="top">
-      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">☰</button>
+      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">
+        <svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg>
+      </button>
       <div class="titles"><div class="heading" data-i18n="New project">New project</div></div>
     </header>
     <div class="page-body">
@@ -248,7 +293,9 @@
 
   <template id="tpl-settings">
     <header class="top">
-      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">☰</button>
+      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">
+        <svg class="icon" aria-hidden="true"><use href="#icon-menu"/></svg>
+      </button>
       <div class="titles"><div class="heading" data-i18n="Settings">Settings</div></div>
     </header>
     <div class="page-body">
