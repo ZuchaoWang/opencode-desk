@@ -1,0 +1,143 @@
+# Desk API
+
+The HTTP API between the browser and the OpenCode Desk backend. Every payload is defined once, as a zod schema in [`shared/src/contract.ts`](../../shared/src/contract.ts); this page is the readable companion. The browser never talks to OpenCode directly and never receives a native OpenCode response: the backend shapes what the interface needs and drops everything else.
+
+## 1. Conventions
+
+- Base path is `api/` relative to the document, so the build mounts under any URL prefix.
+- Every route except `POST /api/auth/login` and `GET /api/health` requires `Authorization: Bearer <token>`. The token is HMAC-signed with a key generated at process start and lives 24 hours; there is no server-side session store.
+- Errors are JSON: `{ "error": "<code>", "message": "<sentence>" }`. The code is stable and the frontend switches on it; the message is safe to show and never contains a secret or a stack trace.
+
+| Status | Code | Meaning |
+|---|---|---|
+| 400 | `invalid_request` | The body or query failed validation |
+| 401 | `unauthorized` | Missing, expired, or invalid token, or wrong login |
+| 403 | `forbidden` | The path resolves outside the project or into Git metadata |
+| 404 | `not_found` | Unknown or inaccessible project, conversation, file, or form |
+| 409 | `conflict` | A project or file with that name already exists |
+| 413 | `too_large` | An upload exceeded `maxUploadBytes` |
+| 415 | `unsupported` | The file has no preview |
+| 422 | `conversion_failed` | Office to PDF conversion failed |
+| 429 | `too_many_requests` | Too many failed logins |
+| 502 | `uncertain` | OpenCode did not confirm a Send; the outcome is unknown |
+| 503 | `opencode_unavailable` | The user's OpenCode server cannot be reached |
+| 503 | `opencode_not_ready` | The server is starting; its model catalog is not loaded |
+| 500 | `internal` | Anything else |
+
+## 2. Session
+
+| Method and path | Request | Response |
+|---|---|---|
+| `POST /api/auth/login` | `{ username, password }` | `200 { token, user: { id, username } }` or `401` |
+| `GET /api/auth/session` | — | `200 { user, opencode: { state } }` |
+| `GET /api/me` | — | Same as `GET /api/auth/session` |
+| `GET /api/health` | — | `200 { status: "ok" }` (public) |
+
+`opencode.state` reports the user's OpenCode server: `ready` once it answers with a loaded model catalog, `starting` while it is reachable but not ready, `unavailable` when it cannot be reached. The browser disables Send unless the state is `ready`.
+
+## 3. Projects
+
+A project is a directory directly under the user's workspace; its id and name are the directory name. `conversationCount` counts root conversations.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /api/projects` | — | `200 { projects: ProjectSummary[] }` |
+| `POST /api/projects` | `{ name }` | `201 { project, conversations: [] }`, `400`, `409` |
+| `GET /api/projects/:projectId` | — | `200 { project, conversations: ConversationSummary[] }` or `404` |
+
+```ts
+type ProjectSummary = { id: string; name: string; permanent: boolean; conversationCount: number };
+```
+
+Project names are 1–80 characters, contain no `/`, `\`, or control characters, do not start with `.`, are not `.` or `..`, and are unique ignoring case. `default` is permanent and always listed first.
+
+## 4. Conversations
+
+A conversation is one OpenCode session bound to a project directory. `state` is `running` while OpenCode reports the session active and `idle` otherwise; `outcome` is the result of the last turn (`succeeded`, `failed`, `interrupted`) or `null` when none was recorded. `pending` lists message ids OpenCode accepted but has not delivered yet.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /api/projects/:projectId/conversations?q=` | — | `200 { conversations: ConversationSummary[] }` |
+| `POST /api/projects/:projectId/conversations` | `{ text, clientSessionId, clientMessageId }` | `202 { conversation: { id } }` |
+| `GET /api/projects/:projectId/conversations/:chatId` | — | `200 Conversation` |
+| `POST …/:chatId/messages` | `{ text, clientMessageId }` | `202 { accepted: true }` |
+| `POST …/:chatId/stop` | — | `200 { interrupted: boolean }` |
+| `POST …/:chatId/forms/:formId/reply` | `{ answer: Record<string, string \| number \| boolean \| string[]> }` | `204` |
+
+```ts
+type Conversation = {
+  id: string; title: string; state: "running" | "idle"; outcome: Outcome | null;
+  startedAt: number | null;            // start of the active turn, epoch ms
+  messages: Message[]; forms: Form[]; subagents: Subagent[]; pending: string[];
+};
+type Message =
+  | { id: string; role: "user"; text: string; createdAt: number }
+  | { id: string; role: "assistant"; createdAt: number; parts: Part[];
+      state: "streaming" | "complete" | "error" | "incomplete"; error: string | null }
+  | { id: string; role: "notice"; outcome: Outcome; error: string | null; createdAt: number;
+      source: "opencode" | "desk" };
+type Part = { type: "text"; text: string }
+          | { type: "tool"; id: string; name: string; status: "running" | "completed" | "error";
+              startedAt: number; completedAt: number | null };
+type Form = { id: string; title: string; fields: Field[] };
+type Subagent = { id: string; title: string; state: "running" | "idle"; createdAt: number; endedAt: number | null };
+```
+
+A `notice` with `source: "desk"` means Desk inferred `interrupted` after the OpenCode server was cut off mid-turn and recorded no outcome; the reply above it is `incomplete`. Tool parts carry the name, status, and times only; arguments, output, and reasoning never leave the backend.
+
+### 4.1 Sending
+
+The browser generates `clientSessionId` (`ses_…`) and `clientMessageId` (`msg_…`) before the first Send. OpenCode treats a repeated session or message id as the same item, so a retry cannot create a duplicate. `POST /api/projects/:projectId/conversations` creates the session and delivers the message; `202` means OpenCode accepted it. On `502 uncertain` the browser reloads `GET …/conversations/<clientSessionId>`: if the message is in `messages` or `pending`, it was accepted; if the session exists without it, or `404`, the user may Send again with the same ids.
+
+A message joins the transcript when OpenCode delivers it to the agent, not when the browser sends it. The interface does not list queued messages.
+
+### 4.2 Stopping
+
+`stop` asks OpenCode to interrupt the active turn. `interrupted: false` means nothing was running; the interface shows no outcome in that case.
+
+## 5. Files
+
+All paths are project-relative with `/` separators; the empty string is the project root. `.git`, `.opencode`, and `opencode.json`/`opencode.jsonc` are never listed and cannot be reached.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /api/projects/:projectId/files?path=` | — | `200 { path, entries: FileEntry[] }` |
+| `POST /api/projects/:projectId/files/upload?path=` | multipart, field `files` | `201 { entries: FileEntry[] }` |
+| `POST /api/projects/:projectId/files/mkdir` | `{ path, name }` | `201 { entry }` |
+| `POST /api/projects/:projectId/files/rename` | `{ path, name }` | `200 { entry }` |
+| `DELETE /api/projects/:projectId/files?path=` | — | `204` |
+| `GET /api/projects/:projectId/files/raw?path=&download=1` | — | File bytes; `download=1` forces `Content-Disposition: attachment` |
+| `GET /api/projects/:projectId/files/preview?path=` | — | PDF for Office documents; the file itself for PDF |
+
+```ts
+type FileEntry = { name: string; path: string; kind: "file" | "dir"; size: number | null; modifiedAt: number | null };
+```
+
+Rename and delete never target the project root. File and preview responses carry `Content-Security-Policy: sandbox; default-src 'none'` so a project file can never run script on the Desk origin, where the session token lives in `localStorage`.
+
+## 6. Events
+
+`GET /api/events` is a server-sent event stream with the same bearer authentication as the other routes. The browser reads it with `fetch` because `EventSource` cannot send headers. The backend keeps one subscription to each user's OpenCode server, shared by all that user's browsers, and forwards only what those browsers may see. The stream is volatile: a comment line (`: heartbeat`) arrives every 25 seconds, and events missed during a disconnect are recovered by reloading the conversation.
+
+Every `data:` line is one JSON object with a `type`:
+
+| Type | Fields | When |
+|---|---|---|
+| `opencode.status` | `state` | The server becomes ready, starts, or is unavailable; always the first event |
+| `conversation.updated` | `conversation: ConversationSummary` | Title, running state, or outcome changed; also for a new conversation |
+| `conversation.deleted` | `id` | The conversation no longer exists |
+| `message.updated` | `conversationId, message` | Replace the message by id (streaming snapshots, tool states) |
+| `text.delta` | `conversationId, messageId, delta` | Append to the streaming text part |
+| `forms.updated` | `conversationId, forms` | A question was asked, answered, or cancelled |
+| `subagents.updated` | `conversationId, subagents` | A child session started or ended |
+| `files.changed` | `project, path` | A file under the project changed; `path` is `null` when unknown |
+
+`message.updated` always wins over accumulated `text.delta`s, and a transition to `idle` makes the browser reload the conversation so the stored record is the source of truth.
+
+## 7. Decisions
+
+- **One contract package.** The frontend imports the inferred types; the backend validates every outgoing payload against the same schemas in its tests. Rejected: hand-written TypeScript types in the frontend, which drift from the backend.
+- **Project id equals directory name.** The id is `encodeURIComponent(name)` in routes; the backend authorizes it on every request. Rejected: a synthetic id with a mapping, which would be a second record of what the filesystem already owns.
+- **Client-generated ids for the first Send.** Rejected: server-generated ids, which cannot make a retry idempotent across a lost response.
+- **Notices as messages.** A turn outcome is part of the transcript the user reads, so it is a message with `role: "notice"` rather than a field on the conversation that the transcript would have to reconstruct.
+- **Fetch-based event stream.** `EventSource` cannot carry the bearer header; a cookie would widen the CSRF surface. Rejected: tokens in the query string, which leak into logs.

@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
-import { defineConfig } from "vite";
+// vitest/config extends Vite's UserConfig with the `test` block.
+import { defineConfig } from "vitest/config";
 
 // Relative base and relative API paths: the build mounts under any URL prefix
 // without rewrite rules (the router is hash based).
