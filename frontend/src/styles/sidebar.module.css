@@ -1,0 +1,184 @@
+.sidebar {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  padding: 16px 10px 10px;
+  overflow-y: auto;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 4px;
+}
+
+.brand {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 2px 4px;
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+}
+
+.brand:hover {
+  background: var(--desk-bg-soft);
+}
+
+.mark {
+  flex: none;
+  border-radius: 8px;
+}
+
+.collapseButton {
+  flex: none;
+}
+
+.newProject {
+  justify-content: flex-start;
+  font-weight: 600;
+}
+
+.projects {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+}
+
+.project {
+  display: flex;
+  flex-direction: column;
+}
+
+.projectRow {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 7px;
+}
+
+.projectRow:hover {
+  background: var(--desk-bg-soft);
+}
+
+.projectRow[data-active] {
+  background: var(--desk-accent-soft);
+}
+
+.expandButton {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desk-muted);
+  cursor: pointer;
+}
+
+.expandButton:hover {
+  background: var(--desk-bg-soft);
+}
+
+.projectName {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 2px;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.projectName:hover {
+  text-decoration: underline;
+}
+
+.projectRow[data-active] .projectName {
+  color: var(--desk-accent-deep);
+}
+
+.count {
+  padding-right: 8px;
+  color: var(--desk-faint);
+  font-size: 11px;
+}
+
+.conversation {
+  display: block;
+  padding: 6px 8px 6px 30px;
+  overflow: hidden;
+  border-radius: 7px;
+  color: var(--desk-ink-soft);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation:hover {
+  background: var(--desk-bg-soft);
+}
+
+.conversation[aria-current="page"] {
+  background: var(--desk-accent-soft);
+  color: var(--desk-accent-deep);
+  font-weight: 600;
+}
+
+.showMore {
+  padding: 6px 8px 6px 30px;
+  color: #39745e;
+  font-size: 12px;
+}
+
+.showMore:hover {
+  background: var(--desk-bg-soft);
+}
+
+.footer {
+  padding-top: 8px;
+  border-top: 1px solid #dfe5dd;
+}
+
+.settingsLink {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--desk-muted);
+  font-size: 13px;
+}
+
+.settingsLink:hover {
+  background: var(--desk-bg-soft);
+}
+
+.settingsLink[aria-current="page"] {
+  background: var(--desk-accent-soft);
+  color: var(--desk-accent-deep);
+  font-weight: 600;
+}
+
+@media (max-width: 767px) {
+  .sidebar {
+    padding: 20px 12px 12px;
+  }
+
+  .collapseButton {
+    display: none;
+  }
+}

@@ -1,0 +1,39 @@
+.badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.ok {
+  color: #245741;
+  background: var(--desk-bg-soft);
+}
+
+.warn {
+  color: #7a5a15;
+  background: #f8f0dc;
+}
+
+.error {
+  color: #8f3226;
+  background: #f9e4e0;
+}
+
+@media (max-width: 767px) {
+  .badge {
+    padding: 3px 7px;
+    font-size: 11px;
+  }
+}

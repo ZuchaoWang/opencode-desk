@@ -1,0 +1,97 @@
+.page {
+  width: min(780px, 100%);
+  margin: 0 auto;
+  padding: 32px 28px 48px;
+}
+
+.topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.crumb {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.name {
+  margin: 2px 0 2px;
+  font-size: 28px;
+  letter-spacing: -0.025em;
+}
+
+.newChat {
+  flex: none;
+}
+
+.heading {
+  margin: 22px 0 10px;
+  font-size: 16px;
+}
+
+.list {
+  gap: 0;
+  overflow: hidden;
+  border: 1px solid var(--desk-line);
+  border-radius: 12px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--desk-line-soft);
+}
+
+.row:last-child {
+  border-bottom: 0;
+}
+
+.row:hover {
+  background: var(--desk-bg-soft);
+}
+
+.rowBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.rowTitle {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arrow {
+  flex: none;
+  color: var(--desk-muted);
+}
+
+.empty {
+  padding: 24px 12px;
+  color: var(--desk-muted);
+  text-align: center;
+}
+
+@media (max-width: 767px) {
+  .page {
+    padding: 20px 16px 32px;
+  }
+
+  .topline {
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .name {
+    font-size: 23px;
+  }
+
+  .row {
+    padding: 12px 10px;
+  }
+}

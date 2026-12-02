@@ -1,0 +1,136 @@
+.shell {
+  display: flex;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--desk-bg);
+}
+
+.sidebarSlot {
+  display: flex;
+  flex: none;
+  width: var(--sidebar-width, 260px);
+  min-height: 0;
+  border-right: 1px solid var(--desk-line);
+  background: var(--desk-bg-side);
+}
+
+.shell[data-sidebar-collapsed] .sidebarSlot {
+  display: none;
+}
+
+.resize {
+  flex: none;
+  width: 5px;
+  height: auto;
+  margin: 0;
+  border: 0;
+  align-self: stretch;
+  cursor: col-resize;
+  background: transparent;
+  touch-action: none;
+}
+
+.resize:hover,
+.resize:focus-visible {
+  background: var(--desk-accent-soft);
+}
+
+.main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.views {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  overflow: auto;
+}
+
+.panelSlot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: var(--panel-width, 320px);
+  min-height: 0;
+  border-left: 1px solid var(--desk-line);
+  background: var(--desk-bg-panel);
+}
+
+.shell:not([data-panel-open]) .panelSlot {
+  display: none;
+}
+
+.shell:not([data-panel-open]) .resize[data-kind="panel"] {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .shell {
+    flex-direction: column;
+  }
+
+  .sidebarSlot,
+  .shell[data-sidebar-collapsed] .sidebarSlot {
+    display: none;
+  }
+
+  .shell[data-view="home"] .sidebarSlot {
+    display: flex;
+    flex: 1;
+    width: auto;
+    min-height: 0;
+    border-right: 0;
+  }
+
+  .main {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .shell[data-view="home"] .main {
+    display: none;
+  }
+
+  .resize {
+    display: none;
+  }
+
+  .views {
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  .content {
+    flex: 1;
+    min-height: 0;
+  }
+
+  .panelSlot {
+    display: none;
+  }
+
+  .shell[data-mobile-panel] .content {
+    display: none;
+  }
+
+  .shell[data-mobile-panel] .panelSlot {
+    display: flex;
+    flex: 1;
+    width: auto;
+    min-height: 0;
+    border-left: 0;
+  }
+}

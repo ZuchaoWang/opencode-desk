@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="OpenCode Desk">
+  <rect width="512" height="512" rx="112" fill="#214e40"/>
+  <path d="M150 330V182h74a74 74 0 0 1 0 148h-74Z" fill="none" stroke="#f2f7f3" stroke-width="34" stroke-linejoin="round"/>
+  <path d="M330 182v148m0-148 72 74-72 74" fill="none" stroke="#b9d8c8" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

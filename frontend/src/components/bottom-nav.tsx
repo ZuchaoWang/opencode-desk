@@ -1,0 +1,83 @@
+import { IconActivity, IconFolder, IconMessage } from "@tabler/icons-react";
+import { Link } from "react-router-dom";
+import { useTranslation } from "../hooks/use-language";
+import { useAppDispatch, useAppSelector } from "../store";
+import { type MobilePanel, mobilePanelChanged, sidePanelOpened } from "../store/ui-slice";
+import styles from "../styles/bottom-nav.module.css";
+import type { AppRoute } from "../utils/path";
+import { chatPath, filesPath, statusPath } from "../utils/path";
+
+const items = [
+  { key: "chat", label: "Chat", icon: IconMessage },
+  { key: "files", label: "Files", icon: IconFolder },
+  { key: "status", label: "Status", icon: IconActivity },
+] as const;
+
+// Mobile navigation while a conversation or New Chat is open. On conversation
+// routes the URL changes; an unsaved New Chat keeps its URL and switches the
+// body locally.
+export function BottomNav({ route }: { route: AppRoute }) {
+  const { t } = useTranslation();
+  const dispatch = useAppDispatch();
+  const mobilePanel = useAppSelector((state) => state.ui.mobilePanel);
+
+  if (route.kind !== "conversation" && route.kind !== "new-chat") return null;
+
+  const activeFor = (key: (typeof items)[number]["key"]): boolean => {
+    if (route.kind === "new-chat") return mobilePanel === key;
+    if (key === "status") return route.panel === "status";
+    if (key === "files") return route.panel === "files" || route.panel === "preview";
+    return route.panel === "chat";
+  };
+
+  const openPanel = (key: MobilePanel) => {
+    dispatch(mobilePanelChanged(key));
+    if (key !== "chat") dispatch(sidePanelOpened(key));
+  };
+
+  return (
+    <nav className={styles.nav} aria-label={t("Conversation views")}>
+      {items.map((item) => {
+        const Icon = item.icon;
+        const active = activeFor(item.key);
+        const content = (
+          <>
+            <Icon size={19} aria-hidden="true" />
+            <span>{t(item.label)}</span>
+          </>
+        );
+        if (route.kind === "conversation") {
+          const to =
+            item.key === "chat"
+              ? chatPath(route.projectId, route.chatId)
+              : item.key === "files"
+                ? filesPath(route.projectId, route.chatId)
+                : statusPath(route.projectId, route.chatId);
+          return (
+            <Link
+              key={item.key}
+              to={to}
+              className={styles.item}
+              data-active={active || undefined}
+              aria-current={active ? "page" : undefined}
+            >
+              {content}
+            </Link>
+          );
+        }
+        return (
+          <button
+            key={item.key}
+            type="button"
+            className={styles.item}
+            data-active={active || undefined}
+            aria-current={active ? "page" : undefined}
+            onClick={() => openPanel(item.key)}
+          >
+            {content}
+          </button>
+        );
+      })}
+    </nav>
+  );
+}
