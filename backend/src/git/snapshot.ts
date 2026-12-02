@@ -52,13 +52,26 @@ interface GitResult {
 
 async function runGit(cwd: string, args: string[]): Promise<GitResult> {
   try {
-    const { stdout, stderr } = await execFileAsync("git", [...HARDENING_FLAGS, ...args], {
-      cwd,
-      env: gitEnvironment(),
-      timeout: GIT_TIMEOUT_MS,
-      maxBuffer: GIT_MAX_BUFFER,
-      encoding: "utf8",
-    });
+    const { stdout, stderr } = await execFileAsync(
+      "git",
+      [
+        ...HARDENING_FLAGS,
+        // The workspace belongs to the user account, the backend to the desk
+        // account, and Git refuses a repository owned by someone else. This
+        // process is the sandbox, so the project directory it runs in is
+        // explicitly trusted for this command alone.
+        "-c",
+        `safe.directory=${cwd}`,
+        ...args,
+      ],
+      {
+        cwd,
+        env: gitEnvironment(),
+        timeout: GIT_TIMEOUT_MS,
+        maxBuffer: GIT_MAX_BUFFER,
+        encoding: "utf8",
+      },
+    );
     return { code: 0, stdout, stderr };
   } catch (error) {
     const failure = error as {

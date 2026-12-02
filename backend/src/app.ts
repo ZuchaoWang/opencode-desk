@@ -146,6 +146,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if (pathname === "/api" || pathname.startsWith("/api/")) {
       return jsonError(reply, 404, errorCodes.notFound, "unknown API route");
     }
+    // The application root is the shell, whatever the client claims to accept:
+    // a plain `curl http://host/` must land on the interface, not a 404.
+    if (staticDir !== undefined && request.method === "GET" && pathname === "/") {
+      return reply.sendFile("index.html");
+    }
     const accept = request.headers.accept;
     if (
       staticDir !== undefined &&
