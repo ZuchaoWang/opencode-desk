@@ -10,8 +10,6 @@
 </head>
 <body>
   <div class="app" id="app" data-testid="app-shell">
-    <div class="scrim" id="scrim" hidden data-action="close-sidebar" aria-hidden="true"></div>
-
     <aside class="side" id="sidebar" data-testid="app-sidebar">
       <a class="brand" href="#/" data-testid="app-brand">
         <span class="mark">⌘</span> OpenCode Desk
@@ -31,7 +29,7 @@
 
     <main class="main">
       <header class="top" data-testid="app-header">
-        <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation" data-i18n-aria="Toggle navigation">☰</button>
+        <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">☰</button>
         <div class="titles">
           <div class="crumb" id="crumb"></div>
           <div class="heading" id="heading"></div>
@@ -48,7 +46,6 @@
           <textarea id="msg" rows="1" placeholder="Message OpenCode…" data-i18n-placeholder="Message OpenCode…"
                     aria-label="Message" data-i18n-aria="Message"></textarea>
           <div class="composebar">
-            <span class="muted" data-i18n="Text only · Upload files in workspace">Text only · Upload files in workspace</span>
             <div class="actions">
               <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop" data-i18n-aria="Stop">■</button>
               <button type="submit" class="send" id="sendBtn" aria-label="Send message" data-i18n-aria="Send message">↑</button>
@@ -217,7 +214,6 @@
 
   <template id="tpl-home">
     <header class="top">
-      <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation" data-i18n-aria="Toggle navigation">☰</button>
       <div class="titles"><div class="heading">OpenCode Desk</div></div>
     </header>
     <div class="welcome">
@@ -231,7 +227,7 @@
 
   <template id="tpl-project">
     <header class="top">
-      <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation" data-i18n-aria="Toggle navigation">☰</button>
+      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">☰</button>
       <div class="titles">
         <div class="crumb" data-i18n="Projects">Projects</div>
         <div class="heading" data-i18n="Project overview">Project overview</div>
@@ -256,7 +252,7 @@
 
   <template id="tpl-new-project">
     <header class="top">
-      <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation" data-i18n-aria="Toggle navigation">☰</button>
+      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">☰</button>
       <div class="titles"><div class="heading" data-i18n="New project">New project</div></div>
     </header>
     <div class="page-body">
@@ -278,7 +274,7 @@
 
   <template id="tpl-settings">
     <header class="top">
-      <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation" data-i18n-aria="Toggle navigation">☰</button>
+      <button type="button" class="mobilebtn" data-action="home" aria-label="Home" data-i18n-aria="Home">☰</button>
       <div class="titles"><div class="heading" data-i18n="Settings">Settings</div></div>
     </header>
     <div class="page-body">

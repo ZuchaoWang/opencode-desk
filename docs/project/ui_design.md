@@ -34,7 +34,7 @@ The same pages and interaction logic, presented one panel at a time:
 
 | Area | Presentation |
 |---|---|
-| Sidebar | Navigation drawer, closed by tapping outside it, pressing Escape, or choosing a destination |
+| Sidebar | Not an overlay drawer; its contents are the Home page |
 | Home | Project and conversation navigation, including Settings; no welcome text |
 | Project overview | Full-screen conversation list |
 | New project | Full-screen form |
@@ -43,7 +43,9 @@ The same pages and interaction logic, presented one panel at a time:
 | Files | Full-screen view |
 | Status | Full-screen view |
 | Preview | Full-screen |
-| Settings | Full-screen page, reached from the home page's drawer |
+| Settings | Full-screen page, reached from Home |
+
+On mobile, the top-left button on a project page, New Project, Settings, New Chat, or a conversation returns to Home. Files and Status close back to the conversation, and Preview returns to Files.
 
 While a conversation or New Chat is open, bottom navigation switches between Chat, Files, and Status. The mobile app can be installed from the browser; it needs a connection to load projects and conversations.
 
@@ -88,7 +90,7 @@ flowchart TD
   settings --> logout["Logout"]
 ```
 
-On desktop, Settings is available from the sidebar on every page. On mobile, the Settings entry exists only while Home is open; the diagram shows that path. The Login → Home edge is the sign-in path.
+On desktop, Settings is available from the sidebar on every page. On mobile, Settings is reached only from Home, and the top-left button on the other pages returns to Home. The diagram shows that path. The Login → Home edge is the sign-in path.
 
 ## 4. Pages
 
@@ -264,7 +266,7 @@ While the server is unavailable or still loading its models, Status reports it a
 
 ## 8. Settings
 
-Reached from the sidebar on desktop and from the home page's drawer on mobile, where the entry is not shown on other pages.
+Reached from the sidebar on desktop and from Home on mobile, where the entry is not shown on other pages.
 
 Two functions only:
 

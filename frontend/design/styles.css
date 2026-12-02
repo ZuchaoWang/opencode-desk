@@ -82,13 +82,6 @@ a {
 
 /* --- shell --- */
 
-.scrim {
-  position: fixed;
-  inset: 0;
-  z-index: 4;
-  background: #172b2355;
-}
-
 .app {
   height: 100dvh;
   display: grid;
@@ -487,7 +480,7 @@ a {
 
 .composebar {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
   gap: 10px;
 }
@@ -1054,12 +1047,6 @@ a {
 
 /* --- responsive --- */
 
-@media (min-width: 761px) {
-  .scrim {
-    display: none !important;
-  }
-}
-
 @media (max-width: 1150px) {
   .app { grid-template-columns: 220px minmax(0, 1fr) 295px; }
   .app.page-mode { grid-template-columns: 220px minmax(0, 1fr); }
@@ -1082,24 +1069,14 @@ a {
 
   .side {
     display: none;
-    position: fixed;
-    inset: 0 18% 0 0;
-    z-index: 5;
-    box-shadow: 4px 0 18px #172b2333;
-  }
-
-  .side.open {
-    display: flex;
   }
 
   /* Home has no content area on mobile: the navigation itself fills the screen. */
   .app.home-view .side {
     display: flex;
-    position: static;
     flex: 1;
     min-height: 0;
     border-right: 0;
-    box-shadow: none;
   }
 
   .app.home-view .route-page {

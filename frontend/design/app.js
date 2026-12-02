@@ -71,7 +71,6 @@
     'Today, 10:24 AM': '今天 10:24',
     '12 slides': '12 张幻灯片',
     'Daily': '每日',
-    'Toggle navigation': '切换导航',
     'Message': '消息',
     'Send message': '发送消息',
     'Stop': '停止',
@@ -125,6 +124,7 @@
     'Files': '文件',
     'Status': '状态',
     'Chat': '对话',
+    'Home': '主页',
     'Upload': '上传',
     'Copy path': '复制路径',
     'Download': '下载',
@@ -141,7 +141,6 @@
     'Idle': '空闲',
     'Active': '启用',
     'Message OpenCode…': '向 OpenCode 发送消息…',
-    'Text only · Upload files in workspace': '仅文本 · 请在工作区上传文件',
     'OpenCode can make mistakes. Review important results.': 'OpenCode 可能出错，请核查重要结果。',
     'No files in this project yet.': '此项目暂无文件。',
   };
@@ -526,27 +525,6 @@
     }
   }
 
-  function setSidebar(open) {
-    const sidebar = $('#sidebar');
-    const wasOpen = sidebar.classList.contains('open');
-
-    sidebar.classList.toggle('open', open);
-    $('#scrim').hidden = !open;
-
-    for (const selector of ['.main', '.right', '.route-page', '.mobilebar']) {
-      const node = $(selector);
-      if (node) node.inert = open;
-    }
-
-    if (open && !wasOpen) {
-      sidebar.querySelector('a, button')?.focus();
-    } else if (!open && wasOpen && sidebar.contains(document.activeElement)) {
-      [...document.querySelectorAll('[data-action="toggle-sidebar"]')]
-        .find((node) => node.offsetParent)
-        ?.focus();
-    }
-  }
-
   // --- pages ---
 
   function renderPage() {
@@ -721,8 +699,6 @@
     settings: () => go('/settings'),
     logout: () => go('/login'),
     'new-chat': () => view.project && go(`${projectPath(view.project)}/new-chat`),
-    'toggle-sidebar': () => setSidebar(!$('#sidebar').classList.contains('open')),
-    'close-sidebar': () => setSidebar(false),
     'show-chat': showChat,
     'panel-files': showFiles,
     'panel-status': showStatus,
@@ -836,12 +812,6 @@
 
   $('#msg').addEventListener('input', updateComposerState);
 
-  document.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape' && $('#sidebar').classList.contains('open')) {
-      setSidebar(false);
-    }
-  });
-
   $('#msg').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -870,7 +840,6 @@
     app.classList.toggle('page-mode', ['home', 'project', 'new-project', 'settings'].includes(route.kind));
     app.classList.toggle('login-mode', route.kind === 'login');
     app.classList.toggle('show-right', ['files', 'status', 'preview'].includes(route.kind));
-    setSidebar(false);
     $('#navChat').classList.toggle('on', route.kind === 'chat');
     $('#navFiles').classList.toggle('on', route.kind === 'files' || route.kind === 'preview');
     $('#navStatus').classList.toggle('on', route.kind === 'status');
