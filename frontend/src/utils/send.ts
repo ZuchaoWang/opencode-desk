@@ -9,7 +9,7 @@ export type SendOutcome =
   // OpenCode accepted the message (202). The draft may be cleared.
   | { kind: "accepted" }
   // A probe proved the message was accepted even though the send did not
-  // answer 202. The draft is not cleared, but the conversation is refreshed.
+  // answer 202. The draft is cleared and the conversation is refreshed.
   | { kind: "delivered" }
   // The message was proven not accepted. Send again with the same client ids.
   | { kind: "retry" }

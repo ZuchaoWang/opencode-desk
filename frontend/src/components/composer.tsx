@@ -56,9 +56,10 @@ export function Composer({
     if (disabled) return;
     const draft = text;
     const outcome = await send(draft);
-    // The draft is cleared only when the server answered 202. Any other
-    // outcome keeps it so the user can send again.
-    if (outcome.kind === "accepted") {
+    // The draft is cleared when the send succeeded: the server answered 202,
+    // or the uncertain-outcome probe proved the message was accepted
+    // (`delivered`). Any other outcome keeps it so the user can send again.
+    if (outcome.kind === "accepted" || outcome.kind === "delivered") {
       setText("");
     }
   };
