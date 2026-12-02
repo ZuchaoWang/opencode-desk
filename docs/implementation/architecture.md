@@ -142,7 +142,7 @@ A preview is produced on request from a project file and cached on the server. I
 
 ### 4.5 Credentials
 
-A user's keys are written to their own credential file and supplied to their OpenCode process. A change takes effect for subsequent turns, which may mean restarting that user's process; conversation state is durable, so a restart does not lose history.
+The administrator writes a user's keys to that user's own credential file, which is supplied to that user's OpenCode process. A change takes effect for subsequent turns, which may mean restarting that user's process; conversation state is durable, so a restart does not lose history. No key is exposed to the browser.
 
 ### 4.6 Disconnection and recovery
 

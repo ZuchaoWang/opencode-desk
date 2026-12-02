@@ -6,7 +6,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** A researcher has five PDFs and a rough question. They have never used OpenCode.
 - **Goal:** Get a written summary without learning a tool.
-- **Action:** Log in, create a project, upload the PDFs, open the conversation created with the project, type "Summarize these papers and compare their methods." Tools are not configured by them; nothing is installed.
+- **Action:** Log in, create a project (which opens a new conversation in it), upload the PDFs from the workspace panel, and type "Summarize these papers and compare their methods." Tools are not configured by them; nothing is installed.
 - **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. Input files appear in the workspace panel, and the agent writes an output document into the project directory.
 
 ## 2. A quick question with no project
@@ -90,8 +90,8 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** A new colleague needs access with their own LLM key.
 - **Goal:** Add an account without exposing anyone else's data or credentials.
-- **Action:** The administrator adds the account on the server, restarts or reloads the service, and tells the user their credentials. The user logs in and enters their API key on the credential page.
-- **Result:** The user sees only their own projects, conversations, and files, and their own key state. The interface never returns a stored key, not even to its owner, and the credential page shows nothing for another user. This is an authorization boundary on what the application serves: agents of different users still share one operating-system identity, so a key file readable by the service account is not protected from another user's agent. The deployment therefore trusts its users; see [architecture §6](../implementation/architecture.md).
+- **Action:** The administrator adds the account on the server, sets that user's provider key, restarts or reloads the service, and gives the user their login.
+- **Result:** The user sees only their own projects, conversations, and files, and no key is ever shown in the interface, including their own. This is an authorization boundary on what the application serves: agents of different users still share one operating-system identity, so a key file readable by the service account is not protected from another user's agent. The deployment therefore trusts its users; see [architecture §6](../implementation/architecture.md).
 
 ## 14. Administrator upgrades the deployment
 

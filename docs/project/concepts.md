@@ -64,4 +64,4 @@ That is a boundary on what the application shows, not on what the operating syst
 
 ## 5. What the product does not expose
 
-No models, agents, sessions, locations, tools, skills, MCP servers, permission rules, configuration files, Git operations, or provider credentials beyond the user's own key state. These exist in the system but are not part of the interface vocabulary.
+No models, agents, sessions, locations, tools, skills, MCP servers, permission rules, configuration files, Git operations, or provider credentials. These exist in the system but are not part of the interface vocabulary, and users do not manage their keys through it.

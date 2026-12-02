@@ -45,7 +45,7 @@ docker compose up -d --build
 
 No prebuilt application image or registry is required; the build uses the base image and system packages from public sources. There is no external database and no companion service.
 
-The [deployment specification](docs/implementation/deploy.md) covers the persistent directory layout, ports, adding and changing user accounts, configuring providers and the default model, setting a user's API keys, installing skills, MCP servers, and plugins, HTTPS through a reverse proxy, and backup, restore, upgrade, and rollback. Configuration stays server-side; the web interface only manages a user's own API keys.
+The [deployment specification](docs/implementation/deploy.md) covers the persistent directory layout, ports, adding and changing user accounts, configuring providers and the default model, setting a user's API keys, installing skills, MCP servers, and plugins, HTTPS through a reverse proxy, and backup, restore, upgrade, and rollback. Configuration stays server-side, including each user's provider keys; the web interface has no configuration or key management.
 
 ## Documentation
 

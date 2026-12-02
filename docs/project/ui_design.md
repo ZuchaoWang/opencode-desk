@@ -6,16 +6,14 @@ Pages, routes, and the behavior a user sees. This describes intent and interacti
 
 The interface is chat-first. Desktop adds context around the conversation; mobile shows one context at a time.
 
-- **Desktop** — three panels: navigation (projects, conversations), conversation, workspace (files, status, preview). Side panels collapse and resize independently.
-- **Mobile** — one panel at a time: the conversation by default, navigation in a drawer, files and status as full views, previews full screen.
+- **Desktop** — three panels: navigation (projects, conversations), conversation, workspace (files and status, preview). Side panels collapse and resize independently; the conversation always stays visible.
+- **Mobile** — one view at a time: the conversation by default, navigation in a drawer, files and status as full views, previews full screen.
 - **Both** — the composer is always reachable, and the layout adapts to the viewport and the virtual keyboard.
 
 ```mermaid
 flowchart LR
   login["Login"] --> conv["Conversation"]
-  conv --> files["Files"]
-  conv --> status["Status"]
-  conv --> creds["Personal credentials"]
+  conv --> files["Workspace panel:<br/>files, status, preview"]
   nav["Projects & conversations"] --> conv
 ```
 
@@ -23,17 +21,19 @@ flowchart LR
 
 Hash routing, so the app mounts under any URL prefix and deep links survive a reload.
 
-| Route | Page | Notes |
+| Route | View | Notes |
 |---|---|---|
 | `/#/login` | Login | Only page reachable while signed out |
 | `/#/` | Redirect | Last opened conversation, else the default project |
-| `/#/p/:projectID` | Project | Conversation list for one project |
+| `/#/new` | New conversation | Empty transcript and composer; `?project=` preselects a project |
 | `/#/c/:conversationID` | Conversation | Default view after opening a conversation |
-| `/#/c/:conversationID/files` | Files | Workspace panel expanded; desktop shows it beside the conversation |
-| `/#/c/:conversationID/files/:path` | File preview | Path is relative to the project root |
-| `/#/c/:conversationID/status` | Status | Conversation-scoped execution view |
-| `/#/new` | New conversation | `?project=` preselects a project |
-| `/#/account/credentials` | Personal credentials | Provider key state and management |
+| `/#/c/:conversationID?files=1` | Conversation + workspace | Desktop: workspace panel open beside the conversation. Mobile: files take the screen |
+| `/#/c/:conversationID?files=1&file=<path>` | Conversation + preview | Path is relative to the project root; preview over the workspace panel, full screen on mobile |
+| `/#/c/:conversationID?status=1` | Conversation + status | Workspace panel opened on the status tab; conversation-scoped |
+
+Panel state is a query parameter, not a page. There is no files page and no status page: on desktop both render beside the conversation, in the same workspace panel; on mobile they are the same URL shown as a full view. Nothing exists at a URL whose desktop rendering is a panel without the conversation.
+
+There is no project page. A project is a group in the navigation panel, not a destination: selecting one expands its conversations and sets the project for a new chat.
 
 Unknown IDs redirect to `/#/`. A conversation route without a valid project membership is not rendered.
 
@@ -53,7 +53,7 @@ Unknown IDs redirect to `/#/`. A conversation route without a valid project memb
 - Projects list with their conversations, grouped and collapsible. The default project is always present and offers no rename or delete action.
 - Per conversation: title, last-activity time, and a status marker when the agent is running, waiting on a question, or failed.
 - Search filters across conversation titles and project names.
-- Project actions: create, delete (with explicit confirmation naming the directory), and copy its path. Rename is not available in the initial release.
+- Project actions: create (which opens a new conversation in it), delete (with explicit confirmation naming the directory), and copy its path. Rename is not available in the initial release.
 - Collapsible on desktop; a drawer on mobile, closed after a selection.
 - Remaining visible while a conversation is open: the current item stays highlighted.
 
@@ -109,26 +109,17 @@ Scope is the open conversation, not the application.
 - Connection status, worded as transport state, never as execution state.
 - Errors and retry state for the last turn.
 
-## 7. Personal credentials
+## 7. Cross-cutting behavior
 
-**Goal:** let a user use their own provider key without seeing anyone else's.
-
-- One row per provider the deployment allows: provider name, state (configured / not configured), and actions to add, replace, or remove.
-- After saving, only the state is shown. A stored key is never displayed, partially masked, or retrievable.
-- Saving or removing states that the change takes effect on the next conversation turn.
-- The page explains that provider and model choice is administered elsewhere, and links to nothing configurable.
-
-## 8. Cross-cutting behavior
-
-- **Deep links.** Every page state worth sharing has a URL: conversation, file, status. Opening one restores the same view.
+- **Deep links.** Every state worth sharing has a URL: conversation, workspace open, file preview, status. Opening one restores the same view.
 - **Reconnection.** A dropped connection shows a reconnecting state and recovers by itself; the user never has to reload to resume live updates, and a running task is reported as still running.
-- **Empty states.** No projects yet, no conversations in a project, empty directory, no credentials — each says what to do next.
+- **Empty states.** No projects yet, no conversations in a project, empty directory, empty conversation — each says what to do next.
 - **Loading.** Skeletons for lists and previews; no layout jump when data arrives.
 - **Errors.** One message style: what failed, what the user can do. Transport failures and execution failures are worded differently.
 - **Touch.** Targets sized for touch, no hover-only actions on mobile, no horizontal scrolling in the conversation.
 - **Keyboard.** Send, stop, and close/preview-close are reachable by keyboard on desktop.
 - **Installability.** The app can be added to a mobile home screen and launches without browser chrome. It does not promise offline work; execution is server-side.
 
-## 9. Boundaries
+## 8. Boundaries
 
-Not present anywhere in the interface: model selector, agent selector, workspace directory picker, skill or MCP management, user profiles, terminal, code editor, raw execution details, Git operations, debug views, theme marketplace, or a settings page beyond personal credentials.
+Not present anywhere in the interface: model selector, agent selector, workspace directory picker, skill or MCP management, user profiles, API keys or provider settings, terminal, code editor, raw execution details, Git operations, debug views, theme marketplace, or a settings page.
