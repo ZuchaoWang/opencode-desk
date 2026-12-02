@@ -13,7 +13,7 @@ import {
   type OpencodeState,
   type UserConfig,
 } from "@desk/contract";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../../src/auth/passwords.js";
 import { type UserContext, userContext } from "../../src/common/config.js";
 import { ReadinessTracker } from "../../src/conversations/readiness.js";
@@ -138,17 +138,26 @@ describe("ConversationService", () => {
     const hits = await s.conversations.list(s.aliceCtx, "Lab", "beta");
     expect(hits.map((summary) => summary.id)).toEqual(["ses_beta0001"]);
 
-    // An unfiltered repeat inside the TTL is served from the cache.
-    const listingRequests = (): number =>
-      s.mock.control
-        .requests()
-        .filter((r) => r.method === "GET" && r.path.includes("/api/session?")).length;
-    const before = listingRequests();
-    expect(await s.conversations.list(s.aliceCtx, "Lab")).toEqual(list);
-    expect(listingRequests()).toBe(before);
-    await sleep(40); // past the 25 ms TTL the list is fetched again
-    await s.conversations.list(s.aliceCtx, "Lab");
-    expect(listingRequests()).toBeGreaterThan(before);
+    // An unfiltered repeat inside the TTL is served from the cache. The clock
+    // is faked so a loaded host cannot stretch real time past the 25 ms TTL
+    // between the cache fill and the repeat.
+    const realNow = Date.now();
+    vi.useFakeTimers();
+    vi.setSystemTime(realNow);
+    try {
+      const listingRequests = (): number =>
+        s.mock.control
+          .requests()
+          .filter((r) => r.method === "GET" && r.path.includes("/api/session?")).length;
+      const before = listingRequests();
+      expect(await s.conversations.list(s.aliceCtx, "Lab")).toEqual(list);
+      expect(listingRequests()).toBe(before);
+      vi.setSystemTime(realNow + 30); // past the 25 ms TTL the list is fetched again
+      await s.conversations.list(s.aliceCtx, "Lab");
+      expect(listingRequests()).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Projects and sessions of another user are never served.
     expect((await s.conversations.list(s.bobCtx, "default")).map((summary) => summary.id)).toEqual([
