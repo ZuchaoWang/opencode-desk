@@ -1,0 +1,353 @@
+import { mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  type AppConfig,
+  appConfigSchema,
+  fileEntrySchema,
+  filesResponseSchema,
+  loginResponseSchema,
+} from "@desk/contract";
+import type { FastifyInstance } from "fastify";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../../src/app.js";
+import { hashPassword } from "../../src/auth/passwords.js";
+import { randomSecret } from "../../src/auth/tokens.js";
+import { SANDBOX_CSP } from "../../src/common/http.js";
+import { contentDisposition } from "../../src/files/routes.js";
+
+let app: FastifyInstance;
+let homeRoot: string;
+let previewRoot: string;
+let aliceToken: string;
+let bobToken: string;
+let projectPath: string;
+const config = {} as AppConfig;
+
+const PROJECT = "Analysis";
+
+beforeAll(async () => {
+  homeRoot = await mkdtemp(join(tmpdir(), "desk-file-routes-"));
+  previewRoot = await mkdtemp(join(tmpdir(), "desk-file-previews-"));
+  const passwordHash = await hashPassword("correct horse");
+  Object.assign(
+    config,
+    appConfigSchema.parse({
+      homeRoot,
+      previewRoot,
+      // Small enough that a three-byte upload proves the cap without a large body.
+      maxUploadBytes: 2,
+      users: [
+        {
+          username: "alice",
+          id: "01",
+          passwordHash,
+          uid: 1001,
+          gid: 2001,
+          opencodeUrl: "http://127.0.0.1:4096",
+        },
+        {
+          username: "bob",
+          id: "02",
+          passwordHash,
+          uid: 1002,
+          gid: 2002,
+          opencodeUrl: "http://127.0.0.1:4097",
+        },
+      ],
+    }),
+  );
+  app = await buildApp({ config, tokenSecret: randomSecret(), passwords: {}, logLevel: "silent" });
+  const alice = await app.inject({
+    method: "POST",
+    url: "/api/auth/login",
+    payload: { username: "alice", password: "correct horse" },
+  });
+  aliceToken = loginResponseSchema.parse(alice.json()).token;
+  const bob = await app.inject({
+    method: "POST",
+    url: "/api/auth/login",
+    payload: { username: "bob", password: "correct horse" },
+  });
+  bobToken = loginResponseSchema.parse(bob.json()).token;
+  const created = await app.inject({
+    method: "POST",
+    url: "/api/projects",
+    headers: auth(aliceToken),
+    payload: { name: PROJECT },
+  });
+  expect(created.statusCode).toBe(201);
+  projectPath = join(homeRoot, "user-01", "workspace", PROJECT);
+});
+
+afterAll(async () => {
+  await app?.close();
+  await rm(homeRoot, { recursive: true, force: true });
+  await rm(previewRoot, { recursive: true, force: true });
+});
+
+function auth(token: string): Record<string, string> {
+  return { authorization: `Bearer ${token}` };
+}
+
+function multipart(parts: { filename?: string; content: string }[]): {
+  payload: string;
+  contentType: string;
+} {
+  const boundary = "----desk-test-boundary";
+  let body = "";
+  for (const part of parts) {
+    body += `--${boundary}\r\n`;
+    body += `Content-Disposition: form-data; name="files"; filename="${part.filename ?? "file.bin"}"\r\n`;
+    body += "Content-Type: application/octet-stream\r\n\r\n";
+    body += part.content;
+    body += "\r\n";
+  }
+  body += `--${boundary}--\r\n`;
+  return { payload: body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+function upload(
+  dir: string,
+  parts: { filename?: string; content: string }[],
+  token = aliceToken,
+  project = PROJECT,
+) {
+  const form = multipart(parts);
+  return app.inject({
+    method: "POST",
+    url: `/api/projects/${encodeURIComponent(project)}/files/upload?path=${encodeURIComponent(dir)}`,
+    headers: { ...auth(token), "content-type": form.contentType },
+    payload: form.payload,
+  });
+}
+
+function route(method: "GET" | "POST" | "DELETE", tail: string, token = aliceToken) {
+  return app.inject({ method, url: `/api/projects/${PROJECT}/files${tail}`, headers: auth(token) });
+}
+
+describe("file routes", () => {
+  it("encodes a non-ASCII download name safely", () => {
+    const name = "统计 report.txt";
+    expect(contentDisposition(name, false)).toBe(
+      `inline; filename*=UTF-8''${encodeURIComponent(name)}`,
+    );
+    expect(contentDisposition("a\r\nb.txt", true)).not.toContain("\r");
+  });
+
+  it("uploads several files and writes them with the shared mode", async () => {
+    const response = await upload("", [
+      { filename: "a.txt", content: "hi" },
+      { filename: "b.txt", content: "yo" },
+    ]);
+    expect(response.statusCode).toBe(201);
+    const body = response.json() as { entries: unknown[] };
+    expect(body.entries.map((entry) => fileEntrySchema.parse(entry).name)).toEqual([
+      "a.txt",
+      "b.txt",
+    ]);
+    for (const name of ["a.txt", "b.txt"]) {
+      const stat = statSync(join(projectPath, name));
+      expect(stat.mode & 0o7777).toBe(0o664);
+    }
+    expect(await readFile(join(projectPath, "a.txt"), "utf8")).toBe("hi");
+  });
+
+  it("answers 404 when the upload directory does not exist", async () => {
+    const response = await upload("missing", [{ filename: "a.txt", content: "hi" }]);
+    expect(response.statusCode).toBe(404);
+    expect(response.json()).toMatchObject({ error: "not_found" });
+  });
+
+  it("refuses an upload name that is an existing directory", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/mkdir`,
+      headers: auth(aliceToken),
+      payload: { path: "", name: "docs" },
+    });
+    expect(created.statusCode).toBe(201);
+    const entry = fileEntrySchema.parse((created.json() as { entry: unknown }).entry);
+    expect(entry).toMatchObject({ name: "docs", path: "docs", kind: "dir" });
+    expect(statSync(join(projectPath, "docs")).mode & 0o7777).toBe(0o2775);
+
+    const response = await upload("", [{ filename: "docs", content: "hi" }]);
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ error: "conflict" });
+  });
+
+  it("refuses an upload past maxUploadBytes and leaves no partial file", async () => {
+    const response = await upload("", [{ filename: "big.txt", content: "abc" }]);
+    expect(response.statusCode).toBe(413);
+    expect(response.json()).toMatchObject({ error: "too_large" });
+    const names = readdirSync(projectPath);
+    expect(names.some((name) => name.endsWith(".part"))).toBe(false);
+    expect(names).not.toContain("big.txt");
+  });
+
+  it("refuses an empty upload filename", async () => {
+    const response = await upload("", [{ filename: "", content: "hi" }]);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: "invalid_request" });
+  });
+
+  it("renames a file but refuses the root, .git and separators", async () => {
+    await writeFile(join(projectPath, "old.txt"), "hi");
+
+    const root = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/rename`,
+      headers: auth(aliceToken),
+      payload: { path: "", name: "new" },
+    });
+    expect(root.statusCode).toBe(400);
+
+    const gitPath = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/rename`,
+      headers: auth(aliceToken),
+      payload: { path: ".git/config", name: "new" },
+    });
+    expect(gitPath.statusCode).toBe(403);
+    expect(gitPath.json()).toMatchObject({ error: "forbidden" });
+
+    const separator = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/rename`,
+      headers: auth(aliceToken),
+      payload: { path: "old.txt", name: "b/c" },
+    });
+    expect(separator.statusCode).toBe(400);
+
+    const renamed = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/rename`,
+      headers: auth(aliceToken),
+      payload: { path: "old.txt", name: "renamed.txt" },
+    });
+    expect(renamed.statusCode).toBe(200);
+    const entry = fileEntrySchema.parse((renamed.json() as { entry: unknown }).entry);
+    expect(entry).toMatchObject({ name: "renamed.txt", path: "renamed.txt", kind: "file" });
+    expect(statSync(join(projectPath, "renamed.txt")).isFile()).toBe(true);
+    expect(() => statSync(join(projectPath, "old.txt"))).toThrow();
+  });
+
+  it("removes a file and a directory tree but refuses the root", async () => {
+    await writeFile(join(projectPath, "gone.txt"), "hi");
+    await mkdirSync(join(projectPath, "tree", "deeper"), { recursive: true });
+    writeFileSync(join(projectPath, "tree", "deeper", "leaf.txt"), "hi");
+
+    const root = await route("DELETE", "?path=");
+    expect(root.statusCode).toBe(400);
+
+    const gitPath = await route("DELETE", "?path=.git/config");
+    expect(gitPath.statusCode).toBe(403);
+
+    const file = await route("DELETE", "?path=gone.txt");
+    expect(file.statusCode).toBe(204);
+    expect(() => statSync(join(projectPath, "gone.txt"))).toThrow();
+
+    const tree = await route("DELETE", "?path=tree");
+    expect(tree.statusCode).toBe(204);
+    expect(() => statSync(join(projectPath, "tree"))).toThrow();
+  });
+
+  it("lists entries with directories first and hides Desk's own entries", async () => {
+    writeFileSync(join(projectPath, "opencode.json"), "{}");
+    const response = await route("GET", "?path=");
+    expect(response.statusCode).toBe(200);
+    const body = filesResponseSchema.parse(response.json());
+    expect(body.path).toBe("");
+    const names = body.entries.map((entry) => entry.name);
+    expect(names).not.toContain(".git");
+    expect(names).not.toContain("opencode.json");
+    expect(names).toContain("a.txt");
+    expect(names.indexOf("docs")).toBeLessThan(names.indexOf("a.txt"));
+  });
+
+  it("serves a raw file inline or as an attachment with the sandbox CSP", async () => {
+    const inline = await route("GET", "/raw?path=a.txt");
+    expect(inline.statusCode).toBe(200);
+    expect(inline.headers["content-type"]).toMatch(/^text\/plain/);
+    expect(inline.headers["content-security-policy"]).toBe(SANDBOX_CSP);
+    expect(inline.headers["x-content-type-options"]).toBe("nosniff");
+    expect(inline.headers["cache-control"]).toBe("no-store");
+    expect(inline.headers["content-length"]).toBe("2");
+    expect(inline.headers["content-disposition"]).toBe("inline; filename*=UTF-8''a.txt");
+    expect(inline.body).toBe("hi");
+
+    const download = await route("GET", "/raw?path=a.txt&download=1");
+    expect(download.statusCode).toBe(200);
+    expect(download.headers["content-disposition"]).toBe("attachment; filename*=UTF-8''a.txt");
+  });
+
+  it("uses application/octet-stream for an unknown extension", async () => {
+    await writeFile(join(projectPath, "x.unknownext"), "hi");
+    const response = await route("GET", "/raw?path=x.unknownext");
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["content-type"]).toBe("application/octet-stream");
+  });
+
+  it("refuses a symlink that leaves the project", async () => {
+    await symlink("/etc/passwd", join(projectPath, "passwd-link"));
+    const response = await route("GET", "/raw?path=passwd-link");
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: "forbidden" });
+  });
+
+  it("never serves Git metadata through raw or preview", async () => {
+    const raw = await route("GET", "/raw?path=.git/config");
+    expect(raw.statusCode).toBe(403);
+    expect(raw.json()).toMatchObject({ error: "forbidden" });
+
+    const preview = await route("GET", "/preview?path=.git/report.pdf");
+    expect(preview.statusCode).toBe(403);
+    expect(preview.json()).toMatchObject({ error: "forbidden" });
+  });
+
+  it("refuses an encoded traversal in the query", async () => {
+    const response = await route("GET", "/raw?path=%2e%2e%2fetc%2fpasswd");
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: "invalid_request" });
+  });
+
+  it("returns a PDF preview and refuses files that do not preview", async () => {
+    await writeFile(join(projectPath, "report.pdf"), "%PDF-1.4\n");
+    const pdf = await route("GET", "/preview?path=report.pdf");
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.headers["content-type"]).toBe("application/pdf");
+    expect(pdf.headers["content-security-policy"]).toBe(SANDBOX_CSP);
+    expect(pdf.headers["content-disposition"]).toBe("inline; filename*=UTF-8''report.pdf");
+
+    const text = await route("GET", "/preview?path=a.txt");
+    expect(text.statusCode).toBe(415);
+    expect(text.json()).toMatchObject({ error: "unsupported" });
+  });
+
+  it("never shows another user's project through any file route", async () => {
+    const responses = [
+      await route("GET", "?path=", bobToken),
+      await upload("", [{ filename: "x.txt", content: "hi" }], bobToken),
+      await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/mkdir`,
+        headers: auth(bobToken),
+        payload: { path: "", name: "x" },
+      }),
+      await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/rename`,
+        headers: auth(bobToken),
+        payload: { path: "a.txt", name: "b.txt" },
+      }),
+      await route("DELETE", "?path=a.txt", bobToken),
+      await route("GET", "/raw?path=a.txt", bobToken),
+      await route("GET", "/preview?path=report.pdf", bobToken),
+    ];
+    for (const response of responses) {
+      expect(response.statusCode).toBe(404);
+      expect(response.json()).toMatchObject({ error: "not_found" });
+    }
+  });
+});

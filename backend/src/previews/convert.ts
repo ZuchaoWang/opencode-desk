@@ -1,0 +1,139 @@
+import { execFile } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { chmod, copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, extname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { errorCodes } from "@desk/contract";
+import { DeskError } from "../common/errors.js";
+
+const execFileAsync = promisify(execFile);
+
+// Office formats LibreOffice converts for the preview panel.
+export const CONVERTIBLE: Record<string, string> = {
+  ".docx": "docx",
+  ".doc": "docx",
+  ".pptx": "pptx",
+  ".ppt": "pptx",
+  ".xlsx": "xlsx",
+  ".xls": "xlsx",
+};
+
+export const CONVERT_TIMEOUT_MS = 60_000;
+
+const MARKDOWN_EXTENSIONS = new Set([".md", ".markdown"]);
+const IMAGE_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"]);
+const CSV_EXTENSIONS = new Set([".csv", ".tsv"]);
+const TEXT_EXTENSIONS = new Set([
+  ".txt",
+  ".log",
+  ".json",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".ini",
+  ".conf",
+]);
+
+export type PreviewKind = "pdf" | "markdown" | "image" | "csv" | "text" | "office" | "none";
+
+// What the browser can render for a file name. `office` needs a PDF conversion;
+// `none` cannot be previewed at all.
+export function previewKind(name: string): PreviewKind {
+  const extension = extname(name).toLowerCase();
+  if (extension === "") return "none";
+  if (extension === ".pdf") return "pdf";
+  if (MARKDOWN_EXTENSIONS.has(extension)) return "markdown";
+  if (IMAGE_EXTENSIONS.has(extension)) return "image";
+  if (CSV_EXTENSIONS.has(extension)) return "csv";
+  if (TEXT_EXTENSIONS.has(extension)) return "text";
+  if (extension in CONVERTIBLE) return "office";
+  return "none";
+}
+
+function conversionFailed(): DeskError {
+  return new DeskError(422, errorCodes.conversionFailed, "this document could not be converted");
+}
+
+// A scrubbed environment for the converter: no inherited secrets, no real
+// HOME, and a private temporary home for LibreOffice itself.
+function converterEnvironment(home: string): Record<string, string> {
+  return {
+    PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+    HOME: home,
+    TMPDIR: home,
+    LANG: "C",
+    LC_ALL: "C",
+    SAL_USE_VCLPLUGIN: "svp",
+  };
+}
+
+async function fileInfo(path: string) {
+  try {
+    return await stat(path);
+  } catch {
+    return null;
+  }
+}
+
+// Converts one Office document to PDF in `outputDir` and returns the produced
+// path. LibreOffice works on a copy inside a private temporary directory, with
+// a fresh profile directory and a scrubbed environment, and is killed after
+// the timeout.
+export async function convertToPdf(
+  sourcePath: string,
+  outputDir: string,
+  options: { timeoutMs?: number } = {},
+): Promise<string> {
+  const extension = extname(sourcePath).toLowerCase();
+  if (!(extension in CONVERTIBLE)) throw conversionFailed();
+  const timeoutMs = options.timeoutMs ?? CONVERT_TIMEOUT_MS;
+
+  let tempDir: string | undefined;
+  try {
+    tempDir = await mkdtemp(join(tmpdir(), "desk-convert-"));
+    await chmod(tempDir, 0o700);
+    const profileDir = join(tempDir, "profile");
+    await mkdir(profileDir, { mode: 0o700 });
+    await chmod(profileDir, 0o700);
+
+    // A unique copy name keeps two concurrent conversions in one output
+    // directory from writing the same intermediate PDF.
+    const copyName = `source-${randomBytes(6).toString("hex")}${extension}`;
+    const copyPath = join(tempDir, copyName);
+    await copyFile(sourcePath, copyPath);
+
+    await mkdir(outputDir, { recursive: true, mode: 0o700 });
+    const profileUrl = pathToFileURL(profileDir).href;
+    const args = [
+      "--headless",
+      "--norestore",
+      `-env:UserInstallation=${profileUrl}`,
+      "--convert-to",
+      "pdf",
+      "--outdir",
+      outputDir,
+      copyPath,
+    ];
+    await execFileAsync("soffice", args, {
+      cwd: tempDir,
+      env: converterEnvironment(tempDir),
+      timeout: timeoutMs,
+      maxBuffer: 1024 * 1024,
+      encoding: "utf8",
+    });
+
+    const produced = join(outputDir, `${basename(copyPath, extension)}.pdf`);
+    const info = await fileInfo(produced);
+    if (info === null || !info.isFile()) throw conversionFailed();
+    return produced;
+  } catch (error) {
+    if (error instanceof DeskError) throw error;
+    throw conversionFailed();
+  } finally {
+    if (tempDir !== undefined) {
+      await rm(tempDir, { recursive: true, force: true }).catch(() => {});
+    }
+  }
+}
