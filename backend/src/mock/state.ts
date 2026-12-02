@@ -178,8 +178,11 @@ export class MockState {
     this.modelTotal = options.modelTotal;
   }
 
+  // Generated ids are deterministic and satisfy the contract's patterns
+  // (`^ses_[A-Za-z0-9]{8,64}$`, `^msg_[A-Za-z0-9]{8,64}$`), so the backend
+  // passes them through verbatim. Forms, events and tools keep their ids.
   nextMessageId(): string {
-    return `msg_${++this.messageSeq}`;
+    return `msg_${String(++this.messageSeq).padStart(8, "0")}`;
   }
 
   nextEventId(): string {
@@ -205,7 +208,7 @@ export class MockState {
     }
     const seq = ++this.sessionSeq;
     const session = new MockSession(this, {
-      id: input.id ?? `ses_${seq}`,
+      id: input.id ?? `ses_${String(seq).padStart(8, "0")}`,
       directory: input.directory,
       title: input.title ?? null,
       parentID: input.parentID ?? null,
@@ -349,8 +352,10 @@ export class MockState {
 // The control plane used by tests (in-process) and by browser tests over the
 // loopback /__control/<method> endpoint.
 export type MockControl = {
+  // `id` omitted: the mock generates a contract-compliant id
+  // (`ses_00000001`), like the real server does.
   seed(input: {
-    id: string;
+    id?: string;
     directory: string;
     title?: string;
     parentID?: string | null;

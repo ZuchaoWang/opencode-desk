@@ -3,10 +3,11 @@
 // arguments and output, and every field the interface does not show are
 // dropped here, so nothing unexamined crosses to the browser.
 //
-// Ids that already satisfy the contract's patterns pass through untouched;
-// short native ids (the mock emits `msg_1`-style ids) are replaced by a
-// stable digest so every payload parses and repeated reads keep the same id.
-import { createHash } from "node:crypto";
+// Ids must already satisfy the contract's patterns and pass through
+// untouched. A non-compliant id is a server fault: the shaper throws so the
+// response fails loudly as 500 `internal` instead of carrying an id the
+// browser cannot send back. Provider error text is scrubbed before it is
+// copied into a payload.
 import {
   type ConversationSummary,
   type DeskForm,
@@ -17,6 +18,7 @@ import {
   SESSION_ID,
   type Subagent,
 } from "@desk/contract";
+import { redactForBrowser } from "../common/redact.js";
 import type {
   NativeForm,
   NativeFormField,
@@ -28,10 +30,6 @@ type AssistantMessage = Extract<NativeMessage, { type: "assistant" }>;
 type UserMessage = Extract<NativeMessage, { type: "user" }>;
 type IdleMessage = Extract<NativeMessage, { type: "idle" }>;
 type VisibleFormField = Exclude<NativeFormField, { type: "external" }>;
-
-function digest(prefix: "msg_" | "ses_", id: string): string {
-  return `${prefix}${createHash("sha256").update(id).digest("hex").slice(0, 16)}`;
-}
 
 // The catch-all native variant types `type` as `string`, so plain `===`
 // checks keep it in every narrowed branch and the record fields stay
@@ -50,11 +48,26 @@ function isIdle(message: NativeMessage): message is IdleMessage {
 
 // Message ids on the wire must satisfy the contract's MESSAGE_ID pattern.
 export function messageId(id: string): string {
-  return MESSAGE_ID.safeParse(id).success ? id : digest("msg_", id);
+  if (!MESSAGE_ID.safeParse(id).success) {
+    // The error names the kind only; the value never reaches a log.
+    throw new Error("invalid message id");
+  }
+  return id;
 }
 
+// Session ids on the wire must satisfy the contract's SESSION_ID pattern.
 export function sessionId(id: string): string {
-  return SESSION_ID.safeParse(id).success ? id : digest("ses_", id);
+  if (!SESSION_ID.safeParse(id).success) {
+    throw new Error("invalid session id");
+  }
+  return id;
+}
+
+// The provider's reason for a failure, scrubbed for the browser. Both the
+// assistant message and the notice carry it.
+function scrubError(error: { message: string } | null | undefined): string | null {
+  if (error === undefined || error === null) return null;
+  return redactForBrowser(error.message);
 }
 
 function shapeParts(message: AssistantMessage): MessagePart[] {
@@ -117,16 +130,16 @@ export function shapeMessages(
         createdAt: message.time.created,
         parts: shapeParts(message),
         state,
-        error: message.error?.message ?? null,
+        error: scrubError(message.error),
       });
       continue;
     }
     if (isIdle(message)) {
       messages.push({
-        id: message.id,
+        id: messageId(message.id),
         role: "notice",
         outcome: message.outcome,
-        error: message.error?.message ?? null,
+        error: scrubError(message.error),
         createdAt: message.time.created,
         source: "opencode",
       });

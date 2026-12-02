@@ -1,8 +1,8 @@
 // Tests for the conversation shapers: native OpenCode records in, contract
 // DTOs out. Every shaped payload is also parsed with the contract schema it
 // will be sent under, so nothing outside the browser contract can slip
-// through — including ids, which the mock emits in a shorter form than the
-// contract allows.
+// through — ids included: they must already satisfy the contract patterns
+// and pass through untouched.
 import {
   conversationSummarySchema,
   formSchema,
@@ -12,6 +12,8 @@ import {
 } from "@desk/contract";
 import { describe, expect, it } from "vitest";
 import {
+  messageId,
+  sessionId,
   shapeForms,
   shapeMessages,
   shapeSubagents,
@@ -55,7 +57,14 @@ const idle = (
   id: string,
   created: number,
   outcome: "succeeded" | "failed" | "interrupted",
-): NativeMessage => ({ id, type: "idle", time: { created }, outcome });
+  options: { error?: { type: string; message: string } } = {},
+): NativeMessage => ({
+  id,
+  type: "idle",
+  time: { created },
+  outcome,
+  ...(options.error === undefined ? {} : { error: options.error }),
+});
 
 const toolPart = (
   name: string,
@@ -197,19 +206,50 @@ describe("shapeMessages", () => {
     expect(notice).toMatchObject({ outcome: "failed", source: "opencode" });
   });
 
-  it("keeps contract-compliant ids and derives a stable id otherwise", () => {
+  it("keeps contract-compliant ids and refuses any other id", () => {
     const native = [
-      user("msg_7", "hi", 1),
-      assistant("msg_abcdef01", 2, [{ type: "text", text: "hey" }], {
+      user("msg_abcdef01", "hi", 1),
+      assistant("msg_bandcdef01", 2, [{ type: "text", text: "hey" }], {
         completed: 3,
         finish: "stop",
       }),
     ];
     const first = shapeMessages(native, { running: false });
-    const second = shapeMessages(native, { running: false });
-    expect(first.messages[0]?.id).toMatch(/^msg_[A-Za-z0-9]{8,64}$/);
-    expect(first.messages[0]?.id).toBe(second.messages[0]?.id);
-    expect(first.messages[1]?.id).toBe("msg_abcdef01");
+    expect(first.messages[0]?.id).toBe("msg_abcdef01");
+    expect(first.messages[1]?.id).toBe("msg_bandcdef01");
+    // A non-compliant id is a server fault: the shaper throws loudly, and
+    // the error names the kind but never carries the id itself.
+    const thrower = () => shapeMessages([user("msg_7", "hi", 1)], { running: false });
+    expect(thrower).toThrowError(/^invalid message id$/);
+    expect(() => messageId("msg_7")).toThrowError(/^invalid message id$/);
+    expect(messageId("msg_seed0001")).toBe("msg_seed0001");
+    expect(() => sessionId("ses_1")).toThrowError(/^invalid session id$/);
+    expect(() =>
+      shapeSummary({ id: "ses_short", time: { created: 1, updated: 2 } } as SessionInfo, new Set()),
+    ).toThrowError(/^invalid session id$/);
+  });
+
+  it("scrubs provider error text on assistant messages and notices", () => {
+    const native = [
+      user("msg_scrub001", "go", 1),
+      assistant("msg_scrub002", 2, [{ type: "text", text: "trying" }], {
+        completed: 3,
+        finish: "error",
+        error: {
+          type: "provider",
+          message: "request failed: https://api.vendor.test/v1?key=sk-abcdef123456789012",
+        },
+      }),
+      idle("msg_scrub003", 4, "failed", {
+        error: { type: "provider", message: "billing failure: sk-ant-api03-zzz99999999999" },
+      }),
+    ];
+    const { messages, incomplete } = shapeMessages(native, { running: false });
+    expect(incomplete).toBe(false);
+    const assistantMessage = messages.find((message) => message.role === "assistant");
+    expect(assistantMessage?.error).toBe("request failed: [link]");
+    const notice = messages.find((message) => message.role === "notice");
+    expect(notice?.error).toBe("billing failure: [redacted]");
   });
 
   it("types a user message out of the union for the compiler", () => {

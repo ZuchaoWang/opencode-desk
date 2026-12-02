@@ -17,7 +17,14 @@ import { OpenCodeError } from "../opencode/errors.js";
 import type { InboxUser, NativeMessage, SessionInfo } from "../opencode/shapes.js";
 import type { ProjectService } from "../projects/service.js";
 import { ReadinessTracker } from "./readiness.js";
-import { messageId, shapeForms, shapeMessages, shapeSubagents, shapeSummary } from "./shaping.js";
+import {
+  messageId,
+  sessionId,
+  shapeForms,
+  shapeMessages,
+  shapeSubagents,
+  shapeSummary,
+} from "./shaping.js";
 
 const PAGE_LIMIT = 100;
 const MAX_SESSIONS = 500;
@@ -121,6 +128,12 @@ export function createConversationService(options: {
     if (session.location.directory !== dir) {
       throw new DeskError(404, errorCodes.notFound, "this conversation does not exist");
     }
+    // A child session (a subagent run) is never a conversation: it shares
+    // its parent's directory, so the directory check above lets it through.
+    // Root sessions carry `parentID` absent or null.
+    if (typeof session.parentID === "string" && session.parentID !== "") {
+      throw new DeskError(404, errorCodes.notFound, "this conversation does not exist");
+    }
     return session;
   };
 
@@ -200,7 +213,7 @@ export function createConversationService(options: {
         (message): message is Extract<NativeMessage, { type: "user" }> => message.type === "user",
       );
       return {
-        id: session.id,
+        id: sessionId(session.id),
         title: session.title ?? "",
         state: running ? "running" : "idle",
         outcome: session.outcome ?? null,
@@ -247,7 +260,7 @@ export function createConversationService(options: {
         mapSendFailure(error);
       }
       invalidateList(user, projectId);
-      return { id: session.id };
+      return { id: sessionId(session.id) };
     },
 
     async send(user, projectId, chatId, input) {
