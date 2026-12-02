@@ -20,7 +20,7 @@ It does not cover:
 - Deployment internals. See [deploy.md](deploy.md).
 
 ```mermaid
-flowchart LR
+flowchart TD
     Browser["Web Browser<br/>Desktop / Mobile / PWA"]
 
     subgraph Docker["Docker Compose Deployment"]
@@ -37,7 +37,9 @@ flowchart LR
 
     subgraph Storage["Persistent Host Storage"]
         direction TB
-        Config["Configuration<br/>Accounts · LLM Keys<br/>Skills · MCP · Plugins"]
+        AppConfig["Application Configuration<br/>Accounts · Users · App Settings"]
+        OCConfig["OpenCode Configuration<br/>Models · Agents · Skills · MCP · Plugins"]
+        Keys["User Credentials<br/>Provider Keys, one set per user"]
         DB[("OpenCode Native Database")]
         Workspace["User Workspace<br/>(One per user)"]
         Project["Native OpenCode Project<br/>(Multiple per workspace)"]
@@ -46,15 +48,20 @@ flowchart LR
     end
 
     Browser <--> UI
-    Backend --> Config
+    Backend -->|reads and writes| AppConfig
+    Backend -->|provisions| OCConfig
+    Backend -->|reads| Keys
+    Backend -.->|keys at process start| OC
     Backend <--> Workspace
-    OC --> Config
+    OC -->|reads at start| OCConfig
     OC <--> DB
     OC <--> Workspace
     OC <--> External["LLM Providers / External Services"]
 ```
 
 The backend is the only component that reaches OpenCode. Browsers see HTTP and one event stream; the native API and the OpenCode server stay behind the application boundary.
+
+The backend is the only component that writes configuration. It reads and writes application configuration (accounts, users, settings) and provisions OpenCode configuration and per-user credentials as files. OpenCode reads those files when its process starts; it never sees application accounts or settings, and its own configuration API cannot replace this. OpenCode V2 exposes `GET /api/config` (read) and `PATCH /api/experimental/config`, which accepts only `shell`, so models, agents, skills, MCP servers, plugins, and provider keys can only be supplied as files or environment. The browser reaches none of it.
 
 ## 2. Components
 
@@ -81,7 +88,7 @@ It is stateless with respect to conversations. Restarting it loses nothing but l
 
 ### 2.3 OpenCode servers
 
-The agent engine. Each holds its own configuration, credentials, session storage, and event stream. They are unmodified OpenCode V2 releases.
+The agent engine. Each process receives its configuration and provider credentials from the backend when it starts, then reads its configuration files, and owns its session storage and event stream. They are unmodified OpenCode V2 releases.
 
 A single shared server is preferred for simplicity, but personal LLM credentials and per-user configuration cannot be isolated inside one process, so the design assumes **one OpenCode process per user**, started on demand. The trade-off is memory per active user; startup time, memory, and cross-process session listing are compatibility checks in §7.
 
@@ -92,7 +99,7 @@ OpenCode servers are never exposed to browsers. The backend is the only client.
 Four kinds, all outside the container's disposable filesystem:
 
 - **User workspaces** — project directories directly under one workspace root, each with its own Git repository; a project's name is its directory name.
-- **Configuration** — application settings, predefined accounts, and OpenCode configuration.
+- **Configuration** — application settings and predefined accounts, which only the backend reads, plus the OpenCode configuration that its servers read when they start.
 - **Credentials** — one directory per user, restrictive permissions, never in the repository.
 - **Preview cache** — derived artifacts, disposable, rebuilt on demand.
 
@@ -109,6 +116,7 @@ No state is stored twice. The rule for adding anything is that the owner below a
 | Project files and deliverables | Filesystem | User workspace |
 | Local version history | Git | `.git` inside each project |
 | Accounts and application settings | Backend, from configuration files | Deployment config mount |
+| OpenCode configuration | Backend writes, OpenCode reads at start | Deployment config mount |
 | Personal LLM keys | Backend, from per-user credential files | Credentials mount, restrictive permissions |
 | Preview artifacts | Backend | Preview cache, disposable |
 | Live connection and subscriptions | Backend | Memory only |

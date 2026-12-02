@@ -95,7 +95,7 @@ Rules that hold for the layout:
 
 ## 3. Configuration and administration
 
-Configuration is server-side, through files and native OpenCode mechanisms. The application provides no administration or key-management interface.
+Configuration is server-side, through files: the application reads its own configuration and provisions the OpenCode configuration and provider credentials that OpenCode reads when it starts. The application provides no administration or key-management interface.
 
 The deployment documentation must explain how to:
 
