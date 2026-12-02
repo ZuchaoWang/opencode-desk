@@ -103,6 +103,18 @@ export class OpenCodeClient {
     );
   }
 
+  // Child sessions of one parent (`parentID = chatId`); root listings always
+  // query `parentID=null`. Companion read for the subagent list.
+  async listChildren(parentId: string): Promise<SessionInfo[]> {
+    const params = new URLSearchParams({ parentID: parentId });
+    return (
+      await this.parsed(
+        sessionsPageSchema,
+        await this.readJson(await this.request(`/api/session?${params.toString()}`)),
+      )
+    ).data;
+  }
+
   async getMessage(sessionId: string, messageId: string): Promise<NativeMessage> {
     const response = await this.request(
       `/api/session/${encodeURIComponent(sessionId)}/message/${encodeURIComponent(messageId)}`,

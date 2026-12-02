@@ -15,14 +15,19 @@ import { buildApp } from "../../src/app.js";
 import { hashPassword } from "../../src/auth/passwords.js";
 import { randomSecret } from "../../src/auth/tokens.js";
 import { HTML_CSP } from "../../src/common/http.js";
+import { type MockOpenCode, startMockOpenCode } from "../../src/mock/index.js";
 
 let app: FastifyInstance;
 let homeRoot: string;
 let aliceToken: string;
 let bobToken: string;
+let mock: MockOpenCode;
 const config = {} as AppConfig;
 
 beforeAll(async () => {
+  // The conversation counts come from OpenCode's native session list, so the
+  // tests point their opencodeUrl at the deterministic mock.
+  mock = await startMockOpenCode();
   homeRoot = await mkdtemp(join(tmpdir(), "desk-project-routes-"));
   const passwordHash = await hashPassword("correct horse");
   Object.assign(
@@ -36,7 +41,7 @@ beforeAll(async () => {
           passwordHash,
           uid: 1001,
           gid: 2001,
-          opencodeUrl: "http://127.0.0.1:4096",
+          opencodeUrl: mock.url,
         },
         {
           username: "bob",
@@ -44,12 +49,16 @@ beforeAll(async () => {
           passwordHash,
           uid: 1002,
           gid: 2002,
-          opencodeUrl: "http://127.0.0.1:4097",
+          opencodeUrl: mock.url,
         },
       ],
     }),
   );
-  app = await buildApp({ config, tokenSecret: randomSecret(), passwords: {} });
+  app = await buildApp({
+    config,
+    tokenSecret: randomSecret(),
+    passwords: { "01": mock.password, "02": mock.password },
+  });
   const aliceLogin = await app.inject({
     method: "POST",
     url: "/api/auth/login",
@@ -69,6 +78,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app?.close();
+  await mock?.close();
   await rm(homeRoot, { recursive: true, force: true });
 });
 

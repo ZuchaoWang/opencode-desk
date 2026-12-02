@@ -5,6 +5,8 @@ import { ZodError } from "zod";
 import { authPlugin, meResponse } from "./auth/plugin.js";
 import { DeskError, formatZodError } from "./common/errors.js";
 import { applySecurityHeaders, jsonError } from "./common/http.js";
+import { conversationRoutes } from "./conversations/routes.js";
+import { type ConversationService, createConversationService } from "./conversations/service.js";
 import { projectRoutes } from "./projects/routes.js";
 import { createProjectService } from "./projects/service.js";
 
@@ -15,6 +17,9 @@ export interface BuildAppOptions {
   // Frontend build directory; unset in tests and until the frontend exists.
   staticDir?: string | undefined;
   logLevel?: string | undefined;
+  // Test seam: an externally built conversation service. Production builds
+  // one from the projects service and the control passwords.
+  conversations?: ConversationService;
 }
 
 // Client errors Fastify raises before a handler runs, mapped to the contract.
@@ -126,7 +131,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   app.get("/api/health", async () => ({ status: "ok" }));
   app.get("/api/me", async (request) => meResponse(request.user.config));
 
-  await app.register(projectRoutes, { projects: createProjectService() });
+  const projects = createProjectService();
+  const conversations =
+    options.conversations ?? createConversationService({ projects, passwords: options.passwords });
+  await app.register(projectRoutes, { projects, conversations });
+  await app.register(conversationRoutes, { conversations });
 
   if (staticDir !== undefined) {
     await app.register(fastifyStatic, {
