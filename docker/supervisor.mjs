@@ -44,6 +44,9 @@ function programsFromEnv() {
         `DESK_CONFIG=${process.env.DESK_CONFIG ?? "/etc/opencode-desk/config.json"}`,
         `DESK_OPENCODE_PASSWORDS=${JSON.stringify(passwords)}`,
         `DESK_LOG_LEVEL=${process.env.DESK_LOG_LEVEL ?? "info"}`,
+        // The image sets this ENV; the explicit env list below drops everything
+        // else, so the static frontend directory must be forwarded by name.
+        `DESK_STATIC_DIR=${process.env.DESK_STATIC_DIR ?? "/opt/opencode-desk/frontend/dist"}`,
         "node",
         `${APP}/backend/dist/main.js`,
       ],
@@ -75,6 +78,8 @@ function programsFromEnv() {
         `XDG_STATE_HOME=${home}/.local/state`,
         `XDG_CACHE_HOME=${home}/.cache`,
         `OPENCODE_PASSWORD=${password}`,
+        // The image ENV does not survive the supervisor's minimal child env.
+        "OPENCODE_DISABLE_AUTOUPDATE=1",
         "sh",
         "-c",
         `umask 002 && exec opencode serve --hostname 127.0.0.1 --port ${port}`,
