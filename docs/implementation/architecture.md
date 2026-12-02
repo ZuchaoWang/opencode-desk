@@ -91,7 +91,7 @@ OpenCode servers are never exposed to browsers. The backend is the only client.
 
 Four kinds, all outside the container's disposable filesystem:
 
-- **User workspaces** — project directories, each with its own Git repository.
+- **User workspaces** — project directories directly under one workspace root, each with its own Git repository; a project's name is its directory name.
 - **Configuration** — application settings, predefined accounts, and OpenCode configuration.
 - **Credentials** — one directory per user, restrictive permissions, never in the repository.
 - **Preview cache** — derived artifacts, disposable, rebuilt on demand.
@@ -192,6 +192,7 @@ Known limit: the workspace policy is enforced through OpenCode permission rules,
 Before the architecture is final:
 
 - Project identification, creation, and session association through locations.
+- Project rename migration: canonical update, moving root and child sessions, stale project records, and scheduled tasks.
 - Concurrent execution across independent projects.
 - Startup time, memory, and session listing with one server process per user.
 - Concurrent use of different provider keys, and per-user configuration inheritance.
