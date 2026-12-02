@@ -1,0 +1,21 @@
+{
+  "port": 8080,
+  "users": [
+    {
+      "username": "alice",
+      "id": "01",
+      "passwordHash": "REPLACE_WITH_scrypt_HASH_FROM_scripts/hash-password.sh",
+      "uid": 1001,
+      "gid": 2001,
+      "opencodeUrl": "http://127.0.0.1:4096"
+    },
+    {
+      "username": "bob",
+      "id": "02",
+      "passwordHash": "REPLACE_WITH_scrypt_HASH_FROM_scripts/hash-password.sh",
+      "uid": 1002,
+      "gid": 2002,
+      "opencodeUrl": "http://127.0.0.1:4097"
+    }
+  ]
+}

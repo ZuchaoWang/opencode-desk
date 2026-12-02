@@ -1,0 +1,179 @@
+#!/usr/bin/env node
+// Process supervisor for the OpenCode Desk container. Runs as root so it can
+// start each service under its own Linux account:
+//
+//   desk          the application backend (uid 1000)
+//   opencode-<id> one foreground `opencode serve` per user (uid <uid>)
+//
+// The per-server control passwords arrive in DESK_OPENCODE_PASSWORDS and are
+// passed to exactly one child each. They are never written to a file and are
+// redacted from anything a child prints.
+//
+// Restart policy: a program that exits within the startup window counts one
+// startup failure; after MAX_STARTUP_FAILURES consecutive startup failures it
+// is marked failed and not started again. A program that exits after the
+// startup window is always restarted. When the backend is marked failed the
+// supervisor exits non-zero so Docker's restart policy restarts the container.
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline";
+
+const APP = "/opt/opencode-desk";
+const STARTUP_WINDOW_MS = 30_000;
+const MAX_STARTUP_FAILURES = 5;
+const RESTART_DELAY_MS = 1_000;
+const STOP_GRACE_MS = 10_000;
+
+const log = (message) => process.stdout.write(`[supervisor] ${message}\n`);
+
+function programsFromEnv() {
+  const users = JSON.parse(process.env.DESK_USERS_JSON ?? '{ "users": [] }');
+  const passwords = JSON.parse(process.env.DESK_OPENCODE_PASSWORDS ?? "{}");
+  const list = [
+    {
+      name: "desk",
+      critical: true,
+      command: "setpriv",
+      args: [
+        "--reuid=1000",
+        "--regid=1000",
+        "--init-groups",
+        "--inh-caps=-all",
+        "--",
+        "env",
+        "HOME=/home/desk",
+        `DESK_CONFIG=${process.env.DESK_CONFIG ?? "/etc/opencode-desk/config.json"}`,
+        `DESK_OPENCODE_PASSWORDS=${JSON.stringify(passwords)}`,
+        `DESK_LOG_LEVEL=${process.env.DESK_LOG_LEVEL ?? "info"}`,
+        "node",
+        `${APP}/backend/dist/main.js`,
+      ],
+    },
+  ];
+  for (const user of users.users) {
+    const password = passwords[user.id];
+    if (!password) {
+      log(`no control password for user ${user.id}; its OpenCode server is not started`);
+      continue;
+    }
+    const home = `/home/user-${user.id}`;
+    const url = new URL(user.opencodeUrl);
+    const port = url.port || "80";
+    list.push({
+      name: `opencode-${user.id}`,
+      critical: false,
+      command: "setpriv",
+      args: [
+        `--reuid=${user.uid}`,
+        `--regid=${user.uid}`,
+        "--init-groups",
+        "--inh-caps=-all",
+        "--",
+        "env",
+        `HOME=${home}`,
+        `XDG_CONFIG_HOME=${home}/.config`,
+        `XDG_DATA_HOME=${home}/.local/share`,
+        `XDG_STATE_HOME=${home}/.local/state`,
+        `XDG_CACHE_HOME=${home}/.cache`,
+        `OPENCODE_PASSWORD=${password}`,
+        "sh",
+        "-c",
+        `umask 002 && exec opencode serve --hostname 127.0.0.1 --port ${port}`,
+      ],
+    });
+  }
+  return list;
+}
+
+// Defensive: children should never print their environment, but a stray echo
+// of a password must not reach the container log either.
+const SECRET_PATTERNS = [/OPENCODE_PASSWORD=\S+/g, /DESK_OPENCODE_PASSWORDS=\S+/g];
+function redact(line) {
+  let out = line;
+  for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, (m) => `${m.split("=")[0]}=[redacted]`);
+  return out;
+}
+
+class Supervisor {
+  constructor() {
+    this.programs = programsFromEnv();
+    this.states = new Map();
+    this.stopping = false;
+  }
+
+  start() {
+    for (const program of this.programs) {
+      this.states.set(program.name, { startupFailures: 0, failed: false, child: null, startedAt: 0, timer: null });
+      this.#launch(program);
+    }
+    process.on("SIGTERM", () => this.shutdown());
+    process.on("SIGINT", () => this.shutdown());
+  }
+
+  #launch(program) {
+    const state = this.states.get(program.name);
+    if (this.stopping || state.failed) return;
+    state.timer = null;
+    log(`starting ${program.name}`);
+    const child = spawn(program.command, program.args, {
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" },
+    });
+    state.child = child;
+    state.startedAt = Date.now();
+    for (const stream of [child.stdout, child.stderr]) {
+      createInterface({ input: stream }).on("line", (line) => {
+        const out = stream === child.stdout ? process.stdout : process.stderr;
+        out.write(`[${program.name}] ${redact(line)}\n`);
+      });
+    }
+    child.on("error", (error) => log(`${program.name} could not be started: ${error.message}`));
+    child.on("exit", (code, signal) => this.#onExit(program, code, signal));
+  }
+
+  #onExit(program, code, signal) {
+    const state = this.states.get(program.name);
+    state.child = null;
+    if (this.stopping) return;
+    const withinStartupWindow = Date.now() - state.startedAt < STARTUP_WINDOW_MS;
+    if (withinStartupWindow) state.startupFailures += 1;
+    else state.startupFailures = 0;
+    const reason = signal ? `signal ${signal}` : `code ${code ?? "?"}`;
+    if (state.startupFailures >= MAX_STARTUP_FAILURES) {
+      state.failed = true;
+      log(`${program.name} failed ${state.startupFailures} times within ${STARTUP_WINDOW_MS / 1000}s of starting; giving up (${reason})`);
+      if (program.critical) process.exit(1);
+      return;
+    }
+    if (withinStartupWindow) {
+      log(`${program.name} exited during startup (${reason}); attempt ${state.startupFailures} of ${MAX_STARTUP_FAILURES}`);
+    } else {
+      log(`${program.name} exited (${reason}); restarting`);
+    }
+    state.timer = setTimeout(() => this.#launch(program), RESTART_DELAY_MS);
+  }
+
+  shutdown() {
+    if (this.stopping) return;
+    this.stopping = true;
+    log("stopping");
+    for (const state of this.states.values()) {
+      if (state.timer) clearTimeout(state.timer);
+      state.child?.kill("SIGTERM");
+    }
+    const deadline = Date.now() + STOP_GRACE_MS;
+    const tick = () => {
+      const alive = [...this.states.values()].filter((state) => state.child && state.child.exitCode === null);
+      if (alive.length === 0) {
+        log("stopped");
+        process.exit(0);
+      }
+      if (Date.now() > deadline) {
+        for (const state of alive) state.child?.kill("SIGKILL");
+      }
+      setTimeout(tick, 200);
+    };
+    tick();
+  }
+}
+
+new Supervisor().start();
