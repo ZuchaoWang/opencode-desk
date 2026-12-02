@@ -287,6 +287,14 @@ export const filesResponseSchema = z.object({
 });
 export type FilesResponse = z.infer<typeof filesResponseSchema>;
 
+// `mkdir` and `rename` answer with one entry.
+export const fileEntryResponseSchema = z.object({ entry: fileEntrySchema });
+export type FileEntryResponse = z.infer<typeof fileEntryResponseSchema>;
+
+// `upload` answers with every entry it wrote.
+export const filesUploadResponseSchema = z.object({ entries: z.array(fileEntrySchema) });
+export type FilesUploadResponse = z.infer<typeof filesUploadResponseSchema>;
+
 export const mkdirRequestSchema = z.object({
   path: z.string(),
   name: z.string().min(1).max(FILE_NAME_MAX_LENGTH),
