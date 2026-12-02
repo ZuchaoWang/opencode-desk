@@ -17,6 +17,7 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 | Choice | Why |
 |---|---|
 | React + Vite | Component model suits a chat UI with panels and streams; Vite gives a fast dev loop and a static build the backend can serve. |
+| Mantine | One component library for desktop and mobile: `AppShell`, `Drawer`, tabs, menus, forms, and notifications, with responsive props and a themeable visual system. One system avoids maintaining a desktop library plus a separate mobile one. The prototype defines structure and behaviour, not pixel-exact styling. |
 | Redux Toolkit, RTK Query | Shared state (auth, open conversation, live events, file tree) outlives components; RTK Query gives one place for fetch, cache, and response transforms. |
 | Hash routing | The build mounts under any prefix without server rewrite rules; deep links keep working. |
 | pdf.js | Renders PDFs and, after conversion, Office documents, without a server-rendered viewer. |

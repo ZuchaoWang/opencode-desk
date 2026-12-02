@@ -1,6 +1,6 @@
 # UI design
 
-Pages, navigation, and the behavior a user sees. This is the interface specification; the working reference is the prototype in [`frontend/design/`](../../frontend/design/index.html) (HTML, CSS, and JS in separate files).
+Pages, navigation, and the behavior a user sees. This is the interface specification; the working reference for structure and behavior is the prototype in [`frontend/design/`](../../frontend/design/index.html) (HTML, CSS, and JS in separate files). The implementation uses Mantine, so the visual result may differ from the prototype while preserving the pages, routes, and interactions described here.
 
 ## 1. Design principles
 
@@ -12,6 +12,7 @@ Pages, navigation, and the behavior a user sees. This is the interface specifica
 - One primary entry point for each action.
 - URL-driven navigation: the active project, conversation, and page are determined by the current route.
 - The agent works inside the project workspace and nowhere else.
+- Logical parity with the prototype, not pixel-level imitation: the same pages, routes, states, and interactions, presented with the component library's professional defaults and the project theme.
 
 ## 2. Layout
 
