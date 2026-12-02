@@ -49,18 +49,7 @@ The [deployment specification](docs/implementation/deploy.md) covers the persist
 
 ## Documentation
 
-| Document | Contents |
-|---|---|
-| [docs/index.md](docs/index.md) | Documentation map |
-| [docs/project/mission.md](docs/project/mission.md) | Problem, audience, approach, scope |
-| [docs/project/status.md](docs/project/status.md) | Current stage, decisions, next steps |
-| [docs/project/usage_scenarios.md](docs/project/usage_scenarios.md) | Situations the product must handle |
-| [docs/project/concepts.md](docs/project/concepts.md) | Vocabulary used across UI and design |
-| [docs/project/ui_design.md](docs/project/ui_design.md) | Pages, routes, interaction |
-| [docs/implementation/architecture.md](docs/implementation/architecture.md) | System components and state ownership |
-| [docs/implementation/tech_stack.md](docs/implementation/tech_stack.md) | Languages, frameworks, toolchain |
-| [docs/implementation/deploy.md](docs/implementation/deploy.md) | Container, storage, configuration, operations |
-| [AGENTS.md](AGENTS.md) | Instructions for coding agents |
+Start at [docs/index.md](docs/index.md) for the documentation map. Coding agents have their own instructions in [AGENTS.md](AGENTS.md).
 
 ## Status
 
