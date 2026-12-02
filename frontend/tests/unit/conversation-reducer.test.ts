@@ -1,0 +1,302 @@
+import type { Conversation, ConversationSummary, DeskMessage, FormField } from "@desk/contract";
+import { describe, expect, it } from "vitest";
+import { handleEvent } from "../../src/store/connection-slice";
+import {
+  conversationDeleted,
+  conversationReducer,
+  conversationUpdated,
+  formsUpdated,
+  initialConversationState,
+  isTurnEnd,
+  loaded,
+  messageUpdated,
+  opened,
+  reset,
+  subagentsUpdated,
+  textDelta,
+} from "../../src/store/conversation-slice";
+import { sessionExpired } from "../../src/store/session";
+
+const chatId = "ses_00000001";
+const assistantId = "msg_00000002";
+
+function userMessage(id: string, text: string): DeskMessage {
+  return { id, role: "user", text, createdAt: 1000 };
+}
+
+function assistantMessage(text: string): DeskMessage {
+  return {
+    id: assistantId,
+    role: "assistant",
+    createdAt: 2000,
+    parts: [{ type: "text", text }],
+    state: "streaming",
+    error: null,
+  };
+}
+
+function conversation(overrides: Partial<Conversation> = {}): Conversation {
+  return {
+    id: chatId,
+    title: "A conversation",
+    state: "running",
+    outcome: null,
+    startedAt: 2000,
+    messages: [userMessage("msg_00000001", "Hello"), assistantMessage("Hi")],
+    forms: [],
+    subagents: [],
+    pending: [],
+    ...overrides,
+  };
+}
+
+function summary(overrides: Partial<ConversationSummary> = {}): ConversationSummary {
+  return {
+    id: chatId,
+    title: "A conversation",
+    state: "running",
+    outcome: null,
+    updatedAt: 2000,
+    ...overrides,
+  };
+}
+
+function withConversation(): ReturnType<typeof conversationReducer> {
+  return conversationReducer(initialConversationState, loaded(conversation()));
+}
+
+function assistantParts(state: ReturnType<typeof conversationReducer>) {
+  const message = state.byId[chatId]?.messages[1];
+  if (message === undefined || message.role !== "assistant") {
+    throw new Error("expected the second message to be the assistant reply");
+  }
+  return message.parts;
+}
+
+const field: FormField = {
+  key: "topic",
+  type: "string",
+  title: "Topic",
+  description: null,
+  required: true,
+  options: null,
+  placeholder: null,
+  default: null,
+  minimum: null,
+  maximum: null,
+};
+
+describe("conversation reducer", () => {
+  it("loads a conversation and seeds its summary from the snapshot", () => {
+    const state = withConversation();
+    expect(state.byId[chatId]?.title).toBe("A conversation");
+    expect(state.summaries[chatId]).toMatchObject({ id: chatId, state: "running" });
+  });
+
+  it("tracks which conversation is open", () => {
+    const state = conversationReducer(withConversation(), opened(chatId));
+    expect(state.openId).toBe(chatId);
+    expect(conversationReducer(state, opened(null)).openId).toBeNull();
+  });
+
+  it("creates the streaming assistant message on the first text delta", () => {
+    const state = conversationReducer(
+      withConversation(),
+      textDelta({ conversationId: chatId, messageId: "msg_00000009", delta: "Hel" }),
+    );
+    const created = state.byId[chatId]?.messages.at(-1);
+    expect(created).toMatchObject({
+      id: "msg_00000009",
+      role: "assistant",
+      state: "streaming",
+      parts: [{ type: "text", text: "Hel" }],
+    });
+  });
+
+  it("appends deltas to the last text part", () => {
+    let state = withConversation();
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
+    );
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: "!" }),
+    );
+    expect(assistantParts(state)).toEqual([{ type: "text", text: "Hi there!" }]);
+  });
+
+  it("appends to the last text part even when a tool row follows it", () => {
+    const withTool = conversation({
+      messages: [
+        userMessage("msg_00000001", "Hello"),
+        {
+          id: assistantId,
+          role: "assistant",
+          createdAt: 2000,
+          parts: [
+            { type: "text", text: "Let me check." },
+            {
+              type: "tool",
+              id: "tool-1",
+              name: "Read file",
+              status: "running",
+              startedAt: 2100,
+              completedAt: null,
+            },
+          ],
+          state: "streaming",
+          error: null,
+        },
+      ],
+    });
+    let state = conversationReducer(initialConversationState, loaded(withTool));
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: "Done." }),
+    );
+    expect(assistantParts(state)).toEqual([
+      { type: "text", text: "Let me check.Done." },
+      {
+        type: "tool",
+        id: "tool-1",
+        name: "Read file",
+        status: "running",
+        startedAt: 2100,
+        completedAt: null,
+      },
+    ]);
+  });
+
+  it("ignores a delta for an unknown conversation", () => {
+    const state = conversationReducer(
+      withConversation(),
+      textDelta({ conversationId: "ses_00000099", messageId: "msg_00000009", delta: "x" }),
+    );
+    expect(state).toEqual(withConversation());
+  });
+
+  it("replaces a message by id and lets the snapshot win over accumulated deltas", () => {
+    let state = withConversation();
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
+    );
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: assistantMessage("Hi there, complete."),
+      }),
+    );
+    expect(state.byId[chatId]?.messages).toHaveLength(2);
+    expect(state.byId[chatId]?.messages[1]).toMatchObject({
+      parts: [{ type: "text", text: "Hi there, complete." }],
+    });
+  });
+
+  it("appends a message that the snapshot does not hold yet", () => {
+    const state = conversationReducer(
+      withConversation(),
+      messageUpdated({
+        conversationId: chatId,
+        message: userMessage("msg_00000010", "Queued"),
+      }),
+    );
+    expect(state.byId[chatId]?.messages.at(-1)?.id).toBe("msg_00000010");
+  });
+
+  it("updates forms and subagents", () => {
+    let state = conversationReducer(
+      withConversation(),
+      formsUpdated({
+        conversationId: chatId,
+        forms: [{ id: "form-1", title: "Ask", fields: [field] }],
+      }),
+    );
+    state = conversationReducer(
+      state,
+      subagentsUpdated({
+        conversationId: chatId,
+        subagents: [
+          {
+            id: "ses_00000003",
+            title: "Background review",
+            state: "running",
+            createdAt: 1000,
+            endedAt: null,
+          },
+        ],
+      }),
+    );
+    expect(state.byId[chatId]?.forms).toHaveLength(1);
+    expect(state.byId[chatId]?.subagents[0]?.title).toBe("Background review");
+  });
+
+  it("updates the summary and the open snapshot on conversation.updated", () => {
+    const state = conversationReducer(
+      withConversation(),
+      conversationUpdated(
+        summary({ title: "Renamed", state: "idle", outcome: "succeeded", updatedAt: 5000 }),
+      ),
+    );
+    expect(state.summaries[chatId]).toMatchObject({
+      title: "Renamed",
+      state: "idle",
+      outcome: "succeeded",
+    });
+    expect(state.byId[chatId]).toMatchObject({
+      title: "Renamed",
+      state: "idle",
+      outcome: "succeeded",
+    });
+    expect(state.byId[chatId]?.messages).toHaveLength(2);
+  });
+
+  it("removes a deleted conversation and leaves the open id empty", () => {
+    let state = conversationReducer(withConversation(), opened(chatId));
+    state = conversationReducer(state, conversationDeleted(chatId));
+    expect(state.byId[chatId]).toBeUndefined();
+    expect(state.summaries[chatId]).toBeUndefined();
+    expect(state.openId).toBeNull();
+  });
+
+  it("resets every conversation", () => {
+    const state = conversationReducer(withConversation(), reset());
+    expect(state).toEqual(initialConversationState);
+  });
+
+  it("clears conversation content when the session ends", () => {
+    let state = conversationReducer(withConversation(), opened(chatId));
+    state = conversationReducer(state, sessionExpired());
+    expect(state).toEqual(initialConversationState);
+  });
+
+  it("applies desk events through the shared handle action", () => {
+    const state = conversationReducer(
+      withConversation(),
+      handleEvent({
+        type: "text.delta",
+        conversationId: chatId,
+        messageId: assistantId,
+        delta: " from the stream",
+      }),
+    );
+    expect(assistantParts(state)).toEqual([{ type: "text", text: "Hi from the stream" }]);
+  });
+});
+
+describe("isTurnEnd", () => {
+  it("treats a transition from running to idle as the end of a turn", () => {
+    expect(isTurnEnd(summary({ state: "running" }), summary({ state: "idle" }))).toBe(true);
+  });
+
+  it("treats the first summary of a conversation as the end when it is idle", () => {
+    expect(isTurnEnd(undefined, summary({ state: "idle" }))).toBe(true);
+  });
+
+  it("ignores idle reminders and running updates", () => {
+    expect(isTurnEnd(summary({ state: "idle" }), summary({ state: "idle" }))).toBe(false);
+    expect(isTurnEnd(summary({ state: "running" }), summary({ state: "running" }))).toBe(false);
+  });
+});

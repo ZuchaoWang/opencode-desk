@@ -5,6 +5,7 @@ import { useTranslation } from "../hooks/use-language";
 import { ConversationPage } from "../pages/conversation/conversation-page";
 import { HomePage } from "../pages/home/home-page";
 import { LoginPage } from "../pages/login/login-page";
+import { NewChatPage } from "../pages/new-chat/new-chat-page";
 import { NewProjectPage } from "../pages/new-project/new-project-page";
 import { ProjectPage } from "../pages/project/project-page";
 import { SettingsPage } from "../pages/settings/settings-page";
@@ -51,23 +52,11 @@ export function AppRoutes() {
         <Route path="/" element={<HomePage />} />
         <Route path="/new-project" element={<NewProjectPage />} />
         <Route path="/projects/:projectId" element={<ProjectPage />} />
-        <Route path="/projects/:projectId/new-chat" element={<ConversationPage mode="new" />} />
-        <Route
-          path="/projects/:projectId/chats/:chatId"
-          element={<ConversationPage mode="chat" />}
-        />
-        <Route
-          path="/projects/:projectId/chats/:chatId/files"
-          element={<ConversationPage mode="chat" />}
-        />
-        <Route
-          path="/projects/:projectId/chats/:chatId/status"
-          element={<ConversationPage mode="chat" />}
-        />
-        <Route
-          path="/projects/:projectId/chats/:chatId/files/*"
-          element={<ConversationPage mode="chat" />}
-        />
+        <Route path="/projects/:projectId/new-chat" element={<NewChatPage />} />
+        <Route path="/projects/:projectId/chats/:chatId" element={<ConversationPage />} />
+        <Route path="/projects/:projectId/chats/:chatId/files" element={<ConversationPage />} />
+        <Route path="/projects/:projectId/chats/:chatId/status" element={<ConversationPage />} />
+        <Route path="/projects/:projectId/chats/:chatId/files/*" element={<ConversationPage />} />
         <Route path="/settings" element={<SettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
