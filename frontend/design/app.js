@@ -68,6 +68,8 @@
     'conversations': '个对话',
     'Send now': '立即发送',
     'Preview': '预览',
+    'Working': '正在工作',
+    'Today, 10:24 AM': '今天 10:24',
     'Steer': '尽快送达',
     'Queue': '排队中',
     'Stopped': '已停止',
@@ -332,10 +334,12 @@
     if (view.chat.sample) {
       thread.append(template('tpl-thread-sample'));
       const sample = thread;
-      sample.querySelector('[data-runtime]').textContent = view.chat.stopped ? t('Stopped') : 'Running · 8s';
-      sample.querySelector('[data-working]').innerHTML = view.chat.stopped
+      sample.querySelector('[data-runtime]').textContent = view.chat.stopped
         ? t('Stopped')
-        : '◌ &nbsp; Working · 1m 24s';
+        : `${t('Running')} · 8s`;
+      sample.querySelector('[data-working]').textContent = view.chat.stopped
+        ? t('Stopped')
+        : `◌  ${t('Working')} · 1m 24s`;
     }
 
     for (const message of view.chat.messages) thread.append(userBubble(message));
@@ -368,8 +372,14 @@
     if (view.project && view.project.id === SAMPLE_PROJECT_ID) {
       files.append(template('tpl-files-sample'));
       applyLanguage(files);
+      slide = 1;
+      const label = files.querySelector('[data-slide]');
+      if (label) label.textContent = slideLabel();
+      currentPath = files.querySelector('.filerow.selected')?.dataset.path ?? 'output/diabetes_review.pptx';
       return;
     }
+
+    currentPath = '';
 
     const project = view.project;
     const header = el('div', 'foldertitle');
@@ -657,7 +667,10 @@
     upload: () => $('#upload')?.click(),
     'chat-menu': () => toast(t('Conversation options — prototype')),
     download: () => toast(`${t('Download')} — ${currentPath.split('/').pop()}`),
-    'preview-file': () => showPanel('files'),
+    'preview-file': (node) => {
+      showPanel('files');
+      openFile(node.dataset.path ?? 'output/diabetes_review.pptx');
+    },
     'open-file': (node) => openFile(node.dataset.path),
     'toggle-folder': (node) => toggleFolder(node.dataset.folder, node),
     'slide-prev': () => moveSlide(-1),
@@ -720,10 +733,14 @@
   }
 
   let slide = 1;
+  function slideLabel() {
+    return lang === 'zh' ? `第 ${slide} 页，共 12 页` : `Slide ${slide} of 12`;
+  }
+
   function moveSlide(delta) {
     slide = Math.max(1, Math.min(12, slide + delta));
     const label = $('[data-slide]');
-    if (label) label.textContent = `${lang === 'zh' ? '第' : 'Slide'} ${slide} ${lang === 'zh' ? '页，共 12 页' : 'of 12'}`;
+    if (label) label.textContent = slideLabel();
   }
 
   async function copyPath(path) {
@@ -777,6 +794,9 @@
     app.classList.toggle('login-mode', route.kind === 'login');
     app.classList.remove('show-right');
     $('#sidebar').classList.remove('open');
+    $('#navChat').classList.add('on');
+    $('#navFiles').classList.remove('on');
+    $('#navStatus').classList.remove('on');
 
     applyLanguage(document);
     renderSidebar();
