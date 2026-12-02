@@ -129,6 +129,24 @@ Configuration is server-side, through files. The application reads `/etc/opencod
 
 The administrator seeds permission rules and provider, MCP, and plugin settings in each user's OpenCode configuration. The initial release has no shared policy or browser configuration editor. The settings are writable by the Linux account that runs OpenCode, so see the [security boundary](architecture.md#6-security-boundary) for what the rules can enforce.
 
+Seed this ordered rule set in `~/.config/opencode/opencode.json`:
+
+```jsonc
+"permissions": [
+  { "action": "external_directory", "resource": "*", "effect": "allow" },
+  { "action": "external_directory", "resource": "$HOME/*", "effect": "deny" },
+  { "action": "external_directory", "resource": "$HOME/workspace/*", "effect": "allow" },
+  { "action": "edit", "resource": "/*", "effect": "deny" },
+  { "action": "read", "resource": "*.env", "effect": "deny" },
+  { "action": "read", "resource": "*.env.*", "effect": "deny" },
+  { "action": "read", "resource": "*.env.example", "effect": "allow" }
+]
+```
+
+The last matching rule wins. Paths inside the conversation's project are matched relative to it, so the edit deny blocks absolute paths outside the project without blocking the project itself. Reads are allowed across the workspace, including other projects, while the private home outside the workspace is denied and system paths stay readable. The `.env` rules replace OpenCode's default `ask`, which would otherwise block a turn because the interface has no approval control.
+
+This confines file tools, not the account. A shell command runs with the account's authority, and a symlink inside the project can point outside it; both can write where an edit rule would deny the write. Treat the boundary as protection against an agent's mistakes, not as a sandbox.
+
 The application configuration does not contain LLM keys. An example `config.json`:
 
 ```json

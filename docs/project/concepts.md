@@ -30,7 +30,7 @@ flowchart LR
 
 Every user has exactly one Linux account, which owns their home and workspace and runs their OpenCode server; configuration and credentials in the home stay private. Every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. The application enforces that chain: it serves a user only their own workspace, projects, conversations, and files, and checks ownership on every request.
 
-Linux accounts and per-workspace groups separate users' files. Within a user's account, the OpenCode permission rules are intended to keep tool operations in the current project directory. The browser has no permission prompts. See the [security boundary](../implementation/architecture.md#6-security-boundary).
+Linux accounts and per-workspace groups separate users' files. Within a user's account, the seeded permission rules allow reads across that user's workspace and writes only inside the current project. The browser has no permission prompts. Shell commands and symlinks can still cross that boundary. See the [security boundary](../implementation/architecture.md#6-security-boundary).
 
 ## 2. Core vocabulary
 
@@ -56,7 +56,7 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
 | **Scheduled task** | An OpenCode automation triggered by time or an event. Desk shows the tasks associated with the current conversation. | Status |
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |
-| **Permission policy** | Rules intended to limit agent tool operations to the current project directory. | OpenCode configuration |
+| **Permission policy** | Seeded rules that allow reads and tool execution across the user's workspace, including other projects, and writes only inside the current project. Shell commands and symlinks can cross the boundary. | OpenCode configuration |
 | **Connection state** | Whether the browser receives live updates from Desk. Desk can separately report that the user's OpenCode server is unavailable. Neither state tells whether a turn ended. | Status |
 | **Preview** | A read-only view of a project file. The backend caches converted Office previews; the browser renders the result. | Workspace panel |
 | **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |

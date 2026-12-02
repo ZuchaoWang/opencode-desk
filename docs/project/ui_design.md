@@ -213,7 +213,7 @@ If a turn fails and is not retried, the transcript reports the failure. The user
 
 Question forms come from the agent and are rendered natively; the turn waits for the answer.
 
-The administrator configures OpenCode to allow tool use within the current project directory and deny checked operations outside it. The browser shows no permission prompts. See the [security boundary](../implementation/architecture.md#6-security-boundary) for what the rules can enforce.
+The administrator seeds rules that let the agent read the user's workspace, including other projects, and write only inside the current project. The browser shows no permission prompts. Shell commands and symlinks can still cross that boundary; see the [security boundary](../implementation/architecture.md#6-security-boundary) for what the rules can enforce.
 
 ## 7. Workspace Panel
 
@@ -221,7 +221,7 @@ Two tabs: **Files** and **Status**. On desktop the panel sits beside the convers
 
 ### 7.1 Files
 
-The browser follows the open conversation's project directory.
+The browser follows the open conversation's project directory. The agent can read files in other projects, but the panel and its operations stay within the current one.
 
 | Operation | Supported |
 |---|---|

@@ -151,7 +151,7 @@ OpenCode Desk will use a pinned OpenCode V2 release through its [HTTP API](https
 | Events | Live updates |
 | Session event logs | Replay and recovery after disconnection |
 | Forms | Native agent questions |
-| Permissions | Verify how deployed rules affect agent tool use |
+| Permissions | Read the workspace, write the project; seeded rules and their limits |
 | Subagents | Child session discovery and status |
 | Automations | Scheduled task discovery and status |
 
@@ -164,7 +164,7 @@ Experimental endpoints are treated as version-dependent. Anything unvalidated is
 Users are separated by Linux accounts and workspace permissions; the permission policy is not a sandbox inside a user's own account.
 
 - Every request is authorized server-side against ownership; the browser never supplies a path or session it is trusted with.
-- File operations resolve paths inside the authorized project directory, with traversal and symlink escapes refused.
+- Backend file operations resolve paths inside the authorized project directory, with traversal and symlink escapes refused.
 - `desk` can traverse each home and manage its workspace through the per-user group. Private home directories are inaccessible to `desk` and to other OpenCode accounts. See [filesystem permissions](deploy.md#22-filesystem-permissions).
 - OpenCode configuration, credential files, and Git metadata are excluded from project file responses and previews.
 - A per-server control password authenticates the backend to OpenCode. It is generated at container start, passed to the backend and server through their environments, and is separate from the user's login and from any LLM key.
@@ -173,7 +173,9 @@ Users are separated by Linux accounts and workspace permissions; the permission 
 - Git and document conversion process project-controlled input. For user data, give each helper access only to the project it is processing and the temporary files it needs. Keep private home data, other workspaces, and service credentials out of reach. Git must not run hooks or other project-controlled commands with the backend's access.
 - The application ships a Content Security Policy that forbids inline and remote script. It is a required control because the session token lives in `localStorage` and is sent as a bearer header: any script that runs on the origin can read it.
 
-An agent runs with its user's filesystem permissions. OpenCode permission rules are intended to keep its tool operations in the current project. They live in editable per-user configuration, and project settings can affect the effective rules. On 2.4.3 an edit outside the project succeeded when no rules were configured; a seeded deny rule rejected it as a tool error without asking the browser. An operation outside those checks has the account's normal access, including its own home and credentials. Provider packages, plugins, and local MCP servers can also run code under that account. Linux permissions still separate other users' private data and workspaces. The backend is trusted across workspaces.
+An agent runs with its user's filesystem permissions. The [seeded rules](deploy.md#3-configuration-and-administration) allow reads and tool execution across the user's workspace, including other projects, and allow writes only inside the conversation's project. Paths inside the project are matched relative to it, so the edit deny on `/*` blocks writes outside without blocking the project. Reads of the private home outside the workspace are denied; system paths stay readable. The rules are per-user configuration and that account can edit them.
+
+The boundary is tool policy, not a sandbox. A shell command runs with the account's authority, and a symlink inside the project can point outside it; both can write where an edit rule would deny a file tool. The browser never shows an approval prompt, so seeded rules replace anything OpenCode would otherwise ask. Provider packages, plugins, and local MCP servers can also run code under that account. Linux permissions still separate other users' private data and workspaces. The backend is trusted across workspaces.
 
 ## 7. Compatibility to validate
 
@@ -192,12 +194,12 @@ Verified:
 - Session creation and prompting are idempotent for a client-supplied ID. An uncertain first Send can be retried without a duplicate.
 - Child sessions carry the parent ID, so subagents can be listed; they also appear in the plain session list and must be filtered out of conversation lists.
 - Per-turn diffs list changed files. The automation schema carries a project and an optional session, so a conversation can show its own scheduled tasks.
+- Seeded rules allow reads across the workspace and deny writes outside the active project. An absolute in-project write still succeeds; sibling and outside writes fail with a permission error and no prompt; `~/.config` reads are denied while system paths stay readable; subagents inherit the rule. Shell commands and symlinks can still cross the boundary.
 
 Still to check on the pinned release:
 
 - Automatic retries, and what Stop does to them and to running subagents.
 - Credential loading and reload, home and project configuration precedence, and effective provider, MCP, and plugin settings.
-- Permission behavior for shell commands and symlinks, and rules for reading outside the project.
 - Whether the session event log replays stored events, which the probe did not observe.
 - Startup readiness: a model list can be empty briefly after start.
 
