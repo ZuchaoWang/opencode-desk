@@ -1,0 +1,20 @@
+{
+  "name": "@desk/backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenCode Desk application backend.",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@desk/contract": "*",
+    "@fastify/multipart": "10.1.9",
+    "@fastify/static": "11.0.0",
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  }
+}

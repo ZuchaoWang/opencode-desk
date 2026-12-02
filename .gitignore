@@ -21,3 +21,7 @@ data/
 *.swp
 .idea/
 .vscode/
+
+# worktrees and agent scratch
+.worktrees/
+.superpowers/

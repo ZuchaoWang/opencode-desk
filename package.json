@@ -1,0 +1,35 @@
+{
+  "name": "opencode-desk",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Self-hosted web interface for OpenCode, for people who do not use a terminal.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "workspaces": [
+    "shared",
+    "backend",
+    "frontend"
+  ],
+  "scripts": {
+    "setup": "bash scripts/setup.sh",
+    "build": "bash scripts/build.sh",
+    "typecheck": "bash scripts/typecheck.sh",
+    "test": "bash scripts/test.sh",
+    "lint": "bash scripts/lint.sh",
+    "format": "bash scripts/format.sh",
+    "check": "bash scripts/check.sh",
+    "dev": "bash scripts/dev.sh",
+    "e2e": "bash scripts/e2e.sh"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.9",
+    "@playwright/test": "1.65.2",
+    "@types/node": "24.19.4",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}
