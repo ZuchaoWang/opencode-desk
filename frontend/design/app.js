@@ -485,8 +485,24 @@
   }
 
   function setSidebar(open) {
-    $('#sidebar').classList.toggle('open', open);
+    const sidebar = $('#sidebar');
+    const wasOpen = sidebar.classList.contains('open');
+
+    sidebar.classList.toggle('open', open);
     $('#scrim').hidden = !open;
+
+    for (const selector of ['.main', '.right', '.route-page', '.mobilebar']) {
+      const node = $(selector);
+      if (node) node.inert = open;
+    }
+
+    if (open && !wasOpen) {
+      sidebar.querySelector('a, button')?.focus();
+    } else if (!open && wasOpen && sidebar.contains(document.activeElement)) {
+      [...document.querySelectorAll('[data-action="toggle-sidebar"]')]
+        .find((node) => node.offsetParent)
+        ?.focus();
+    }
   }
 
   function showChat() {
