@@ -9,7 +9,8 @@
       "!**/.worktrees",
       "!**/.superpowers",
       "!**/*.md",
-      "!frontend/design"
+      "!frontend/design",
+      "!docs/implementation/*.openapi.json"
     ]
   },
   "formatter": {

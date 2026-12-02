@@ -1,6 +1,6 @@
-import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { type AppConfig, appConfigSchema, loginResponseSchema } from "@desk/contract";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -102,11 +102,13 @@ describe("static serving", () => {
   });
 
   it("answers unexpected failures with a 500 that leaks nothing, carrying the headers", async () => {
-    // An unreadable workspace makes the project listing fail unexpectedly:
-    // readdir raises EACCES, which no handler maps to a client error.
+    // A workspace path that is a regular file makes the project listing fail
+    // unexpectedly: readdir raises ENOTDIR, which no handler maps to a client
+    // error. (An unreadable directory would not do: root can read it anyway.)
     const workspace = join(homeRoot, "user-01", "workspace");
-    await mkdir(workspace, { recursive: true, mode: 0o755 });
-    await chmod(workspace, 0o000);
+    await mkdir(dirname(workspace), { recursive: true });
+    await rm(workspace, { recursive: true, force: true });
+    await writeFile(workspace, "not a directory");
     try {
       const response = await app.inject({
         method: "GET",
@@ -121,7 +123,7 @@ describe("static serving", () => {
       expect(response.headers["content-security-policy"]).toBe(HTML_CSP);
       expect(response.headers["x-content-type-options"]).toBe("nosniff");
     } finally {
-      await chmod(workspace, 0o755);
+      await rm(workspace, { force: true });
     }
   });
 
