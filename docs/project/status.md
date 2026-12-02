@@ -1,24 +1,23 @@
 # Status
 
-Current stage: **design and planning**. The design documents and a low-fidelity UI mockup exist. The planned deployment has yet to be built or tested end to end.
+Current stage: **implemented** against the pinned OpenCode 2.4.3. The frontend, backend, contract package, mock OpenCode server, end-to-end suite, visual captures, container image, and the packaged-deployment check all exist in the repository. The remaining work is review and release, not feature building.
 
 ## 1. What exists
 
 - The product definition: [mission](mission.md), [concepts](concepts.md), [usage scenarios](usage_scenarios.md), [UI design](ui_design.md).
-- The system outline: [architecture](../implementation/architecture.md), [deployment](../implementation/deploy.md), [tech stack](../implementation/tech_stack.md).
-- Repository scaffolding: `.nvmrc`, `.editorconfig`, `biome.json`, `.gitignore`.
-- An [interactive UI mockup](../../frontend/design/index.html) showing the main desktop and mobile flows with sample data. The [UI specification](ui_design.md) also covers states the mockup does not simulate.
-- A two-server probe of OpenCode 2.4.3: native projects, sessions, streaming, Stop, questions, permissions, and recovery. Results are in the [native integration checks](../implementation/architecture.md#71-native-integration).
+- The system as built: [architecture](../implementation/architecture.md) (with the verified 2.4.3 facts in §7.1), [API](../implementation/api.md), [deployment](../implementation/deploy.md), [tech stack](../implementation/tech_stack.md).
+- The application: `shared/` (the contract package), `backend/` (Fastify, the OpenCode adapter, the mock server), `frontend/` (React + Mantine), wired through the hooks, Git snapshots, and the startup catch-up.
+- Tests: unit and route tests (`scripts/check.sh`), the Playwright end-to-end suite on both viewports (`scripts/e2e.sh`), the canonical screenshot capture (`scripts/e2e-visual.sh`), and the packaged-deployment check (`scripts/test-deploy.sh`).
+- The container: `docker/` (Dockerfile, supervisor, entrypoint), `compose.yaml`, and `templates/` for the operator's configuration.
+- An [interactive UI mockup](../../frontend/design/index.html) that still documents the main desktop and mobile flows.
 
 ## 2. Next
 
 Ordered; each step may change the docs that follow it.
 
-1. **Select the OpenCode V2 candidate.** OpenCode 2.4.3 was probed on 2026-12-02. Record the chosen candidate's OpenAPI document.
-2. **Finish the [native integration checks](../implementation/architecture.md#71-native-integration)** on the disposable two-server setup. Record the release the Desk API contract will target.
-3. **Define the application API contract** around the behavior verified on that release.
-4. **Build the first end-to-end flow:** sign in, open a project, start a conversation, and stream a reply. Follow the [UI specification](ui_design.md) and use the mockup to check the flow.
-5. **Build the first runnable deployment:** package the application, run the [packaged deployment checks](../implementation/architecture.md#72-packaged-deployment), and verify upgrades through Docker Compose.
+1. **Whole-branch review.** The implementation was built task by task; review the tree as one product before release.
+2. **Acceptance check** of the running deployment on a clean host, using [architecture §7.2](../implementation/architecture.md#72-packaged-deployment) as the checklist.
+3. **Track the [compatibility items](../implementation/architecture.md#71-native-integration)** that 2.4.3 left open (retries, credential reload, event replay, queued messages across a crash) and re-verify everything in §7.1 whenever the OpenCode pin changes.
 
 ## 3. Decisions
 
@@ -54,8 +53,20 @@ Dated, project-level, with the reason. Update an entry rather than adding a cont
 - **2026-12-02 — Mobile navigation is Home-based, with no drawer.** On a narrow screen the sidebar is not an overlay: Home shows it as the page, Settings is reached only there, and the top-left button on the other pages returns to Home. Chat returns to the conversation from Files or Status, and Preview returns to Files. One way back to the project list replaces a second navigation layer.
 - **2026-12-02 — Files and Status are top-level tabs.** Status shows the primary agent and subagents. The conversation title and connection indicator stay in the header. On mobile the selected tab changes only the content between the header and bottom navigation.
 
+- **2026-12-02 — One container, one pinned `opencode serve` 2.4.3 per user.** The image carries `@opencode/cli@2.4.3`; every OpenCode behavior Desk relies on is verified against that release and re-checked when the pin moves. Rejected: floating latest, which would break the verified compatibility facts silently.
+- **2026-12-02 — The supervisor is a Node script.** `docker/supervisor.mjs` starts the backend as `desk` and one `opencode serve` per user under its own account, with generated per-user control passwords in their environments and bounded restarts. Rejected: supervisord plus shell glue, which spread the same logic across two languages for no gain.
+- **2026-12-02 — Git and LibreOffice run as `desk` with a scrubbed environment.** Both processes handle project-controlled input, so they get access only to the project being processed, an empty-ish environment (no provider keys, no browser profile), and a per-project `safe.directory` exception. See the [security boundary](../implementation/architecture.md#6-security-boundary).
+- **2026-12-02 — `shared/` is the contract package.** Zod schemas and the derived types live in one workspace package imported by the backend (to validate) and the frontend (to type). Rejected: hand-written types on either side, which drift.
+- **2026-12-02 — A body Fastify rejects is a client error.** Unparsable JSON answers 400 `invalid_request`, an unsupported content type 415 `unsupported`, and an over-limit body 413 `too_large`; none of them is a server fault. The limits and the exact codes are in [api.md](../implementation/api.md).
+- **2026-12-02 — `session.execution.<outcome>` is the turn-end signal.** 2.4.3 emits `succeeded | failed | interrupted` and no `session.idle` was observed, so Desk treats the execution outcome as the end of a turn and marks a crashed server's turn interrupted rather than guessing.
+- **2026-12-02 — Hidden project entries are never served and cannot be created.** Listings hide `.opencode`, `opencode.json`, and `opencode.jsonc`; their content is never served (404), creating or renaming them answers 403, and deleting stays allowed so a stray file an agent made can be removed. `.git` is refused outright everywhere.
+- **2026-12-02 — `/files/preview` serves PDF and converts Office; other kinds go through `/files/raw`.** One endpoint answers `application/pdf` for PDF and Office documents (via LibreOffice) so the browser renders both with pdf.js; Markdown, CSV, text, and images are rendered in the browser from `/files/raw` bytes under a sandboxed CSP.
+- **2026-12-02 — Client ids are generated before the first send, with the uncertain-outcome check.** The browser makes `ses_…`/`msg_…` ids before the first Send; on a lost answer (`502 uncertain`) it probes whether the message landed and lets the user retry with the same ids, so OpenCode's idempotency makes a duplicate impossible.
+- **2026-12-02 — Native session and message ids pass through unchanged and are never rewritten.** Desk does not mint substitute ids; a native id that fails the contract's shape fails the response loudly instead of being silently transformed.
+- **2026-12-02 — A child (subagent) session is never a conversation.** Every route that takes a `chatId` answers 404 for a session with a parent; subagents appear only in the Status panel of the conversation that owns them.
+- **2026-12-03 — A provider's error text is scrubbed before it reaches the browser.** One line at most (300 characters), links and token-like values removed. A best-effort mitigation for provider error bodies that could carry credentials; the interface shows a catalog sentence for the common codes.
+- **2026-12-03 — An expired token ends the event stream at the next heartbeat.** The stream closes, the browser's reconnect attempt answers 401, and the user is signed out; the interface never keeps a live stream on a dead session.
+
 ## 4. Open questions
 
-The [compatibility checks](../implementation/architecture.md#7-compatibility-to-validate) track what remains to be verified. The project-rename experiment above used OpenCode 2.4.3; it did not establish the deployment's release pin.
-
-The application API contract still needs to settle how project and conversation IDs map to native records and the limits and validation for project names and uploads. Conversation titles come from OpenCode, which generates one from the first message; the UI does not offer renaming.
+The [compatibility checks](../implementation/architecture.md#7-compatibility-to-validate) list what 2.4.3 did not answer: automatic retries, credential reload, event replay, and queued messages across a killed server. The API contract is settled; the route tables in [api.md](../implementation/api.md) match the code. Conversation titles come from OpenCode, which generates one from the first message; the UI does not offer renaming.

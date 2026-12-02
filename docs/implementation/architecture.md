@@ -196,6 +196,16 @@ Verified:
 - Per-turn diffs list changed files. The automation schema carries a project and an optional session; this release does not show a task list.
 - Seeded rules allow reads across the workspace and deny writes outside the active project. An absolute in-project write still succeeds; sibling and outside writes fail with a permission error and no prompt; `~/.config` reads are denied while system paths stay readable; subagents inherit the rule. Shell commands and symlinks can still cross the boundary.
 
+Endpoint-level facts verified on the same probe (2026-12-02, 2.4.3):
+
+- Readiness is a non-empty `GET /api/model`. The endpoint answers `200` with `[]` for the first seconds after start, so the readiness check polls until the catalog has at least one entry.
+- The project directory travels as a `location[directory]` deepObject query on session and message reads.
+- The event filter takes repeated `types` parameters. `/api/event` is global: one subscription covers every project, and each event carries `data.sessionID` and `location.directory`, so Desk filters by directory itself.
+- Session creation and prompting are idempotent on the client-supplied id.
+- A turn ends with `session.execution.succeeded`, `session.execution.failed`, or `session.execution.interrupted`; no `session.idle` event was observed.
+- `durable.seq` has gaps by design; Desk never relies on consecutive sequence numbers.
+- `POST /api/session/:id/prompt` answers with the user's own inbox item, which Desk returns to the browser as the send receipt.
+
 Still to check on the pinned release:
 
 - Automatic retries, and what Stop does to them and to running subagents.

@@ -1,10 +1,20 @@
 # OpenCode Desk
 
-A planned self-hosted web interface for [OpenCode](https://opencode.ai/), built for people who work with documents and data and do not use a terminal. Users organize conversations by project, ask an agent to do work, and review the resulting files in a desktop or mobile browser.
+A self-hosted web interface for [OpenCode](https://opencode.ai/), built for people who work with documents and data and do not use a terminal. Users organize conversations by project, ask an agent to do work, and review the resulting files in a desktop or mobile browser.
 
-The project is in **design and planning**. The [low-fidelity UI mockup](frontend/design/index.html) demonstrates the main desktop and mobile flows. The planned app will follow those flows and use Mantine for its visual design; see the [UI specification](docs/project/ui_design.md). The application and deployment scripts have yet to be built.
+The application is implemented: frontend, backend, mock OpenCode server, end-to-end suite, container image, and deployment checks. The [low-fidelity UI mockup](frontend/design/index.html) still demonstrates the main desktop and mobile flows the interface follows; Mantine provides the visual design; see the [UI specification](docs/project/ui_design.md).
 
-## Motivation
+## Run it
+
+```sh
+git clone <this repository>
+cd opencode-desk
+docker compose up -d --build
+```
+
+Before the first start, prepare the host side: copy [`templates/config.json`](templates/README.md) into `config/`, set the users and password hashes, create each user's `data/` home with the right owners, and add one bind mount per user to `compose.yaml`. The exact commands are in [templates/README.md](templates/README.md) and the [deployment guide](docs/implementation/deploy.md). Build the image on the target host (or a host with the same CPU features); the OpenCode binary is selected at build time. See [status](docs/project/status.md) for what is verified and what is still open.
+
+## Why
 
 OpenCode is a capable agent engine, but its terminal interface and its native web interface assume terminal habits, filesystem knowledge, and developer concepts. Researchers, analysts, students, and office professionals who simply want to delegate a task and review the result face an unnecessary barrier.
 
@@ -37,4 +47,4 @@ Start at [docs/index.md](docs/index.md) for the documentation map. Coding agents
 
 ## Status
 
-A release pin and full OpenCode compatibility check are still pending. See [status](docs/project/status.md) for decisions and next steps.
+Implemented against the pinned OpenCode 2.4.3. The remaining checks and open questions are tracked in [status](docs/project/status.md).

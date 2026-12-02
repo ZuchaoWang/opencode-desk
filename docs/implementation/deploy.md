@@ -2,7 +2,9 @@
 
 How the application is packaged, configured, and operated. One container, one Compose file, three host directories.
 
-> **Status: specification.** None of the artifacts described here exist yet — no Dockerfile, no `compose.yaml`, no `templates/`. This document defines what implementation must produce and how an operator will run it once it does.
+The artifacts described here exist: `docker/Dockerfile`, `docker/supervisor.mjs`, `compose.yaml`, and `templates/` are in the repository, and the packaged deployment is checked by `scripts/test-deploy.sh` (what it covers is recorded in [architecture §7.2](architecture.md#72-packaged-deployment)).
+
+> **Portability.** The Dockerfile's install step selects the OpenCode binary for the build host's platform and CPU features (on this host: x64, AVX2, glibc), and its `opencode --version` step verifies the binary there. Build the image on the target host, or on a host with the same CPU features; an image built for a different CPU generation can carry a binary the target cannot run.
 
 ## 1. Deployment model
 

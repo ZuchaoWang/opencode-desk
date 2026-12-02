@@ -1,39 +1,40 @@
 # Tech stack
 
-Planned application dependencies. Node's major version is recorded in `.nvmrc`. Record exact dependency versions when the application is scaffolded and the OpenCode pin after compatibility testing.
+The versions below are the ones the lockfile pins today; the lockfile is the source of truth. The OpenCode pin is `@opencode/cli@2.4.3` (the Dockerfile installs it; the compatibility facts are in [architecture §7.1](architecture.md#71-native-integration)).
 
 ## 1. Runtime and language
 
 | Choice | Version | Why |
 |---|---|---|
 | Node.js | 24 (`.nvmrc`) | One runtime for frontend tooling and the backend. |
-| TypeScript | 7 (native port) | Types across the browser and server boundary; one toolchain, no second dependency system. |
-| OpenCode | V2, exact release pending | Agent engine; see [compatibility checks](architecture.md#7-compatibility-to-validate). |
+| TypeScript | 7.0.2 (native port) | Types across the browser and server boundary; one toolchain, no second dependency system. |
+| OpenCode | `@opencode/cli@2.4.3` (pinned) | Agent engine; see [compatibility checks](architecture.md#7-compatibility-to-validate). |
 
 TypeScript everywhere is a deliberate reduction: a small self-hosted application with one maintainer gains nothing from a second ecosystem, and the frontend, backend, and shared API types stay in one language.
 
 ## 2. Frontend
 
-| Choice | Why |
-|---|---|
-| React + Vite | Component model suits a chat UI with panels and streams; Vite gives a fast dev loop and a static build the backend can serve. |
-| Mantine | Shared components and theme for the desktop shell, mobile navigation, tabs, menus, and forms. Start with Mantine's defaults and make any shared styling adjustments in one theme. |
-| Tabler Icons (`@tabler/icons-react`) | A consistent icon set listed in Mantine's icon guide. |
-| Redux Toolkit, RTK Query | Shared state (auth, open conversation, live events, file tree) outlives components; RTK Query gives one place for fetch, cache, and response transforms. |
-| Hash routing | The build mounts under any prefix without server rewrite rules; deep links keep working. |
-| pdf.js | Renders PDFs and, after conversion, Office documents, without a server-rendered viewer. |
-| Markdown renderer with math and tables, raw HTML off | Agent responses are Markdown; math and tables are common in research output. Raw HTML stays disabled and the result is sanitized with an allowlist, because agent output is untrusted. |
-| Biome | Lint and format in one tool; no ESLint + TypeScript API dependency. |
+| Choice | Version | Why |
+|---|---|---|
+| React + Vite | react 19.3.1, vite 8.4.1 | Component model suits a chat UI with panels and streams; Vite gives a fast dev loop and a static build the backend can serve. |
+| Mantine | 9.8.3 (+ hooks 9.8.3) | Shared components and theme for the desktop shell, mobile navigation, tabs, menus, and forms. Start with Mantine's defaults and make any shared styling adjustments in one theme. |
+| Tabler Icons (`@tabler/icons-react`) | 3.55.0 | A consistent icon set listed in Mantine's icon guide. |
+| Redux Toolkit, RTK Query | @reduxjs/toolkit 2.16.0, react-redux 9.3.1 | Shared state (auth, open conversation, live events, file tree) outlives components; RTK Query gives one place for fetch, cache, and response transforms. |
+| Hash routing (`react-router-dom`) | 7.18.7 | The build mounts under any prefix without server rewrite rules; deep links keep working. |
+| pdf.js (`pdfjs-dist`) | 6.5.438 | Renders PDFs and, after conversion, Office documents, without a server-rendered viewer. |
+| Markdown renderer with math and tables, raw HTML off | react-markdown 10.1.0, remark-gfm 4.0.1, remark-math 6.0.0, rehype-katex 7.0.1, katex 0.19.1, rehype-sanitize 6.0.0 | Agent responses are Markdown; math and tables are common in research output. Raw HTML stays disabled and the result is sanitized with an allowlist, because agent output is untrusted. |
+| Biome | 2.6.9 | Lint and format in one tool; no ESLint + TypeScript API dependency. |
 
 ## 3. Backend
 
-| Choice | Why |
-|---|---|
-| Fastify | Small, fast HTTP server with first-class streaming; enough for auth, proxying, SSE fan-out, and file I/O without a framework's overhead. |
-| Stateless signed session tokens | No session store or table; the browser keeps the token and sends it as a bearer header. The signing key lives in process memory, so a restart invalidates every token. |
-| Native `fetch` | Send authenticated requests to the user's OpenCode server and read its event stream. |
-| Node filesystem APIs | Resolve and perform file operations within the authenticated user's project directory. |
-| Git CLI | Commit boundaries, invoked per project and serialized. |
+| Choice | Version | Why |
+|---|---|---|
+| Fastify | 5.12.8 (+ @fastify/multipart 10.1.9, @fastify/static 11.0.0) | Small, fast HTTP server with first-class streaming; enough for auth, proxying, SSE fan-out, and file I/O without a framework's overhead. |
+| zod | 4.6.7 | The contract package's request/response schemas, shared with the frontend. |
+| Stateless signed session tokens | — | No session store or table; the browser keeps the token and sends it as a bearer header. The signing key lives in process memory, so a restart invalidates every token. |
+| Native `fetch` | — | Send authenticated requests to the user's OpenCode server and read its event stream. |
+| Node filesystem APIs | — | Resolve and perform file operations within the authenticated user's project directory. |
+| Git CLI | system git | Commit boundaries, invoked per project and serialized. |
 
 No ORM, no database driver, and no queue library: the architecture has none of those components.
 
@@ -56,10 +57,11 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 
 ## 6. Testing
 
-| Choice | Why |
-|---|---|
-| Playwright | End-to-end browser tests against a deterministic mock backend. Test the flows in the UI specification and compare screenshots against baselines from the implemented app. |
-| Mock OpenCode server | The integration surface is large and slow; tests assert against fixtures, and compatibility checks against a real pinned release stay a separate, explicit suite. |
+| Choice | Version | Why |
+|---|---|---|
+| Playwright | @playwright/test 1.65.2 | End-to-end browser tests against a deterministic mock backend. Test the flows in the UI specification and compare screenshots against baselines from the implemented app. |
+| Vitest | 5.1.2 | Unit and route tests. |
+| Mock OpenCode server | repo package | The integration surface is large and slow; tests assert against fixtures, and compatibility checks against a real pinned release stay a separate, explicit suite. |
 
 ## 7. Configuration files
 

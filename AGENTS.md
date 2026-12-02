@@ -20,7 +20,7 @@ Read [README.md](README.md) and [docs/index.md](docs/index.md) first. Before cha
 
 ## Current stage
 
-Documentation only. Do not create application code until the architecture and integration points are agreed. [docs/project/status.md](docs/project/status.md) lists what comes next.
+Implemented against the pinned OpenCode 2.4.3: the app, tests, container, and deployment checks exist. What comes next is whole-branch review and release preparation. [docs/project/status.md](docs/project/status.md) lists the current decisions and open items.
 
 ## Planned repository layout
 
@@ -40,7 +40,23 @@ The planned deployment keeps the checkout at `/opt/opencode-desk/app/`, with liv
 
 ## Commands
 
-None yet. When code exists, document install, dev, build, test, lint, and format commands here, and add scripts to `scripts/` rather than long command lines.
+All scripts run from the repository root and are additive-safe to re-run.
+
+| Command | What it does |
+|---|---|
+| `bash scripts/setup.sh` | Install dependencies from the lockfile (`npm ci`). |
+| `bash scripts/check.sh` | Lint (Biome), type-check, and unit/route tests — run before every commit. |
+| `bash scripts/build.sh` | Compile `shared/` and `backend/`, build `frontend/` into `frontend/dist/`. |
+| `bash scripts/lint.sh` | Biome check. |
+| `bash scripts/format.sh` | Fix formatting and safe lint findings with Biome. |
+| `bash scripts/typecheck.sh` | TypeScript project checks only. |
+| `bash scripts/test.sh` | Vitest unit and route tests. |
+| `bash scripts/e2e.sh [playwright args]` | Build, start two mock OpenCode servers plus the backend on a throwaway tree, run the Playwright end-to-end suite (desktop and mobile), tear everything down. |
+| `bash scripts/e2e-visual.sh` | The same stack; capture the canonical screenshots on both viewports into `test-output/e2e-visual/` with a `manifest.json`. |
+| `bash scripts/test-deploy.sh [--no-build]` | Build the image and run the packaged-deployment checks (needs `sudo -n docker`; set `BASE_IMAGE` for a registry mirror). |
+| `node backend/dist/cli/hash-password.js <password>` | Print a scrypt hash for `config.json`. |
+
+Playwright's HTML report lands in `frontend/playwright-report/` and test artifacts in `frontend/test-results/`; both are git-ignored.
 
 ## Conventions
 

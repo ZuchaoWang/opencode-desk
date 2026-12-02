@@ -97,7 +97,7 @@ A message joins the transcript when OpenCode delivers it to the agent, not when 
 
 ## 5. Files
 
-All paths are project-relative with `/` separators; the empty string is the project root. `.git`, `.opencode`, and `opencode.json`/`opencode.jsonc` are never listed and cannot be reached.
+All paths are project-relative with `/` separators; the empty string is the project root. `.git` is a reserved name and refused everywhere. `.opencode`, `opencode.json`, and `opencode.jsonc` are never listed; their content cannot be read (`raw` and `preview` answer 404 as if the file did not exist) and they cannot be created, written, or renamed (403), but they can be deleted, so a file an agent created there can still be removed.
 
 | Method and path | Request | Response |
 |---|---|---|
