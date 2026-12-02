@@ -1,0 +1,233 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
+import { catchUp, ensureRepo, snapshot } from "../../src/git/snapshot.js";
+
+// The same hardening flags the implementation uses; the tests must not depend
+// on the host's global Git configuration either.
+const FIXED_FLAGS = [
+  "-c",
+  "core.hooksPath=/dev/null",
+  "-c",
+  "commit.gpgsign=false",
+  "-c",
+  "gc.auto=0",
+  "-c",
+  "core.fsmonitor=false",
+  "-c",
+  "core.untrackedCache=false",
+];
+
+let workspace: string;
+
+beforeAll(async () => {
+  workspace = await mkdtemp(join(tmpdir(), "desk-git-workspace-"));
+});
+
+afterAll(async () => {
+  await rm(workspace, { recursive: true, force: true });
+});
+
+function git(cwd: string, args: string[]) {
+  return spawnSync("git", [...FIXED_FLAGS, ...args], {
+    cwd,
+    env: gitEnvironment(),
+    encoding: "utf8",
+  });
+}
+
+function commitCount(cwd: string): number {
+  const result = git(cwd, ["rev-list", "--count", "HEAD"]);
+  if (result.status !== 0) return 0;
+  return Number(String(result.stdout).trim());
+}
+
+let projectCounter = 0;
+
+async function newProject(files: Record<string, string> = {}): Promise<string> {
+  projectCounter += 1;
+  const dir = join(workspace, `project-${projectCounter}`);
+  await mkdir(dir);
+  for (const [name, content] of Object.entries(files)) {
+    const target = join(dir, name);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, content);
+  }
+  return dir;
+}
+
+async function projectWithSnapshot(files: Record<string, string>): Promise<string> {
+  const dir = await newProject(files);
+  expect(await snapshot(dir, "base")).toBe(true);
+  expect(commitCount(dir)).toBe(1);
+  return dir;
+}
+
+describe("ensureRepo", () => {
+  it("initializes a repository and writes the fixed configuration", async () => {
+    const dir = await newProject();
+    await ensureRepo(dir);
+    expect(statSync(join(dir, ".git")).isDirectory()).toBe(true);
+    expect(readFileSync(join(dir, ".git", "config"), "utf8")).toBe(GIT_CONFIG_CONTENT);
+    // Idempotent.
+    await ensureRepo(dir);
+    expect(readFileSync(join(dir, ".git", "config"), "utf8")).toBe(GIT_CONFIG_CONTENT);
+  });
+});
+
+describe("snapshot", () => {
+  it("creates the repository and one commit with the project files", async () => {
+    const dir = await newProject({ "a.txt": "one", "sub/b.txt": "two" });
+    expect(await snapshot(dir, "initial")).toBe(true);
+    expect(statSync(join(dir, ".git")).isDirectory()).toBe(true);
+    expect(readFileSync(join(dir, ".git", "config"), "utf8")).toBe(GIT_CONFIG_CONTENT);
+    expect(commitCount(dir)).toBe(1);
+    expect(String(git(dir, ["log", "-1", "--format=%s"]).stdout).trim()).toBe(
+      "Desk snapshot: initial",
+    );
+    expect(String(git(dir, ["log", "-1", "--format=%an|%ae|%cn|%ce"]).stdout).trim()).toBe(
+      "OpenCode Desk|desk@localhost|OpenCode Desk|desk@localhost",
+    );
+    const tracked = String(git(dir, ["ls-files"]).stdout)
+      .trim()
+      .split("\n")
+      .sort();
+    expect(tracked).toEqual(["a.txt", "sub/b.txt"]);
+  });
+
+  it("returns false when there is nothing to commit", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    expect(await snapshot(dir, "again")).toBe(false);
+    expect(commitCount(dir)).toBe(1);
+  });
+
+  it("does not run a planted pre-commit hook", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const marker = join(dir, "hook-marker");
+    await mkdir(join(dir, ".git", "hooks"), { recursive: true });
+    writeFileSync(join(dir, ".git", "hooks", "pre-commit"), `#!/bin/sh\ntouch '${marker}'\n`, {
+      mode: 0o755,
+    });
+    await writeFile(join(dir, "a.txt"), "two");
+
+    expect(await snapshot(dir, "after-hook")).toBe(true);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("rewrites a planted .git/config to the fixed content", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    writeFileSync(
+      join(dir, ".git", "config"),
+      "[core]\n\thooksPath = .git/hooks\n[alias]\n\tjunk = !touch planted\n",
+    );
+    await writeFile(join(dir, "a.txt"), "two");
+
+    expect(await snapshot(dir, "rewritten")).toBe(true);
+    const config = readFileSync(join(dir, ".git", "config"), "utf8");
+    expect(config).toBe(GIT_CONFIG_CONTENT);
+    expect(config).not.toContain("hooksPath = .git");
+  });
+
+  it("refuses a .git/config symlink instead of writing through it", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const outside = join(workspace, "config-target.txt");
+    writeFileSync(outside, "keep");
+    await rm(join(dir, ".git", "config"));
+    await symlink(outside, join(dir, ".git", "config"));
+    await writeFile(join(dir, "a.txt"), "two");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(await snapshot(dir, "symlinked-config")).toBe(false);
+    expect(readFileSync(outside, "utf8")).toBe("keep");
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("refuses a .git file that points elsewhere", async () => {
+    const external = await newProject();
+    await ensureRepo(external);
+    const dir = await newProject({ "a.txt": "one" });
+    writeFileSync(join(dir, ".git"), `gitdir: ${join(external, ".git")}\n`);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(await snapshot(dir, "pointer")).toBe(false);
+    expect(commitCount(external)).toBe(0);
+    expect(readFileSync(join(dir, ".git"), "utf8")).toContain("gitdir:");
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("refuses a .git symlink to another repository", async () => {
+    const external = await newProject();
+    await ensureRepo(external);
+    const dir = await newProject({ "a.txt": "one" });
+    await symlink(join(external, ".git"), join(dir, ".git"));
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    expect(await snapshot(dir, "symlink")).toBe(false);
+    expect(commitCount(external)).toBe(0);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("serializes concurrent snapshots and commits once per project", async () => {
+    const first = await newProject({ "a.txt": "one" });
+    const second = await newProject({ "b.txt": "two" });
+
+    // Two different projects snapshot concurrently, one commit each.
+    expect(await Promise.all([snapshot(first, "first"), snapshot(second, "second")])).toEqual([
+      true,
+      true,
+    ]);
+    expect(commitCount(first)).toBe(1);
+    expect(commitCount(second)).toBe(1);
+
+    // Three calls on the same dirty project: one commit, no error.
+    await writeFile(join(first, "a.txt"), "changed");
+    const results = await Promise.all([
+      snapshot(first, "one"),
+      snapshot(first, "two"),
+      snapshot(first, "three"),
+    ]);
+    expect(results.filter(Boolean)).toHaveLength(1);
+    expect(commitCount(first)).toBe(2);
+  });
+});
+
+describe("catchUp", () => {
+  it("snapshots only the projects with changes, once", async () => {
+    const catchUpWorkspace = await mkdtemp(join(tmpdir(), "desk-git-catchup-"));
+    try {
+      const dirty = join(catchUpWorkspace, "dirty");
+      await mkdir(dirty);
+      await writeFile(join(dirty, "a.txt"), "one");
+      await snapshot(dirty, "base");
+      await writeFile(join(dirty, "b.txt"), "new");
+
+      const clean = join(catchUpWorkspace, "clean");
+      await mkdir(clean);
+      await writeFile(join(clean, "a.txt"), "one");
+      await snapshot(clean, "base");
+
+      const fresh = join(catchUpWorkspace, "fresh");
+      await mkdir(fresh);
+      await writeFile(join(fresh, "a.txt"), "one");
+
+      const empty = join(catchUpWorkspace, "empty");
+      await mkdir(empty);
+
+      await catchUp(catchUpWorkspace);
+
+      expect(commitCount(dirty)).toBe(2);
+      expect(commitCount(clean)).toBe(1);
+      expect(commitCount(fresh)).toBe(1);
+      expect(existsSync(join(empty, ".git"))).toBe(false);
+    } finally {
+      await rm(catchUpWorkspace, { recursive: true, force: true });
+    }
+  });
+});

@@ -7,6 +7,9 @@ import { DeskError, formatZodError } from "./common/errors.js";
 import { applySecurityHeaders, jsonError } from "./common/http.js";
 import { conversationRoutes } from "./conversations/routes.js";
 import { type ConversationService, createConversationService } from "./conversations/service.js";
+import { type FileHooks, filesRoutes } from "./files/routes.js";
+import { createFileService } from "./files/service.js";
+import { previewRoutes } from "./previews/routes.js";
 import { projectRoutes } from "./projects/routes.js";
 import { createProjectService } from "./projects/service.js";
 
@@ -20,6 +23,8 @@ export interface BuildAppOptions {
   // Test seam: an externally built conversation service. Production builds
   // one from the projects service and the control passwords.
   conversations?: ConversationService;
+  // Replaces the default no-op write hook; tests pass a spy.
+  fileHooks?: FileHooks | undefined;
 }
 
 // Client errors Fastify raises before a handler runs, mapped to the contract.
@@ -134,8 +139,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const projects = createProjectService();
   const conversations =
     options.conversations ?? createConversationService({ projects, passwords: options.passwords });
+  const files = createFileService(projects);
+
   await app.register(projectRoutes, { projects, conversations });
   await app.register(conversationRoutes, { conversations });
+  await app.register(filesRoutes, {
+    files,
+    projects,
+    maxUploadBytes: options.config.maxUploadBytes,
+    // Task 10 wires the default hook to the events hub and Git snapshots.
+    hooks: options.fileHooks ?? { afterWrite: () => {} },
+  });
+  await app.register(previewRoutes, { projects, files, config: options.config });
 
   if (staticDir !== undefined) {
     await app.register(fastifyStatic, {
