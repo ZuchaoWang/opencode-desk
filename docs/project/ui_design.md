@@ -69,7 +69,7 @@ While a conversation or an unsaved New Chat is open, bottom navigation switches 
 
 Browser Back, Forward, refresh, and direct URL entry all work. Routes are client-side and resolved under a hash prefix (`/#/projects/…`), so the app mounts under any URL prefix without server rewrite rules.
 
-A signed-out request for a protected page goes to Login first; after signing in, the user returns to the requested page. With no destination, Login opens Home. Unknown or inaccessible project, conversation, and file IDs return to Home. The Files, Status, and File preview routes exist once a session exists; an unsaved New Chat shows the same views without a route (§4.5).
+A signed-out request for a protected page goes to Login first; after signing in, the app always opens Home, so the original destination is not resumed. Unknown or inaccessible project, conversation, and file IDs return to Home. The Files, Status, and File preview routes exist once a session exists; an unsaved New Chat shows the same views without a route (§4.5).
 
 ### 3.2 Flow
 
@@ -89,13 +89,13 @@ flowchart TD
   settings --> logout["Logout"]
 ```
 
-On desktop, Settings is available from the sidebar on every page. On mobile, the Settings entry exists only while Home is open; the diagram shows that path. The Login → Home edge is the no-destination path: a request for a protected page returns to that page after login.
+On desktop, Settings is available from the sidebar on every page. On mobile, the Settings entry exists only while Home is open; the diagram shows that path. The Login → Home edge is the sign-in path.
 
 ## 4. Pages
 
 ### 4.1 Login
 
-The only unauthenticated page. The user enters a username and password configured on the server. There is no registration, password reset, or profile. After login the app returns to the requested protected page, or opens Home when there is no destination. The session is kept in a server-side cookie.
+The only unauthenticated page. The user enters a username and password configured on the server. There is no registration, password reset, or profile. After login the app opens Home. The session is kept in a server-side cookie.
 
 ### 4.2 Home
 
@@ -105,7 +105,7 @@ No project or conversation is selected. Every project remains available in the s
 
 ### 4.3 New Project
 
-The primary entry is the New Project button in the sidebar; the URL is also valid directly. The user enters a name. The backend creates `<workspace>/<name>/` as a direct child of the user's workspace, initializes a local Git repository there, and navigates to the project overview.
+The primary entry is the New Project button in the sidebar; the URL is also valid directly once signed in. The user enters a name. The backend creates `<workspace>/<name>/` as a direct child of the user's workspace, initializes a local Git repository there, and navigates to the project overview.
 
 No conversation is created automatically.
 
@@ -117,7 +117,7 @@ There is no composer and no chat welcome prompt here. Projects cannot be renamed
 
 ### 4.5 New Chat
 
-The primary entry is the New Chat button on a project page; the URL is also valid directly. It shows an empty conversation interface bound to that project, with the file browser immediately available.
+The primary entry is the New Chat button on a project page; the URL is also valid directly once signed in. It shows an empty conversation interface bound to that project, with the file browser immediately available.
 
 Before the first message, Files, Status, and File preview open as views inside this page on mobile and in the workspace panel on desktop. They change no URL and create no session; Chat returns to the unsaved conversation.
 
