@@ -227,6 +227,18 @@ async function handleSessionRoutes(
   const sub = rest[1];
   switch (sub) {
     case "message": {
+      if (rest.length === 3) {
+        if (method !== "GET") break;
+        const messageId = rest[2];
+        if (messageId === undefined) break;
+        const message = session.messages.find((candidate) => candidate.id === messageId);
+        if (message === undefined) {
+          respondError(res, 404, "MessageNotFoundError", `no such message: ${messageId}`);
+          return;
+        }
+        respondJson(res, 200, { data: message });
+        return;
+      }
       const ascending = query.get("order") === "asc";
       const data = ascending ? [...session.messages] : [...session.messages].reverse();
       respondJson(res, 200, { data, cursor: { previous: null, next: null } });
