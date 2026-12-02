@@ -57,7 +57,7 @@ docker compose down
 Startup runs as root once, in this order:
 
 1. Read `/etc/opencode-desk/config.json`, mounted from `config/`.
-2. Create the `desk` account and group with fixed IDs if absent.
+2. Create the `desk` account and group with the image's fixed IDs (`1000:1000`) if absent.
 3. For each application user, create the workspace group (`gid` from `config.json`, for example `workspace-a`) and the locked Linux account with the configured UID and no login shell. Add the user and `desk` to the workspace group. Set the bind-mounted home to `0711`, keep `.config/`, `.local/`, and `.cache/` at `0700`, create `workspace/` at `2770` owned by the user with that workspace group and default ACLs, and add the default project. Existing data is left in place and ownership is reconciled. A UID or GID conflict is reported, not fixed by moving files.
 4. Generate a random control password for each server.
 5. Render the supervisor configuration and start the backend and one `opencode serve` per user, with `HOME` set to that user's home, its fixed port, and its control password in the environment. The backend receives the same passwords.
@@ -83,7 +83,7 @@ An example deployment, on the host:
 /opt/opencode-desk/
 ├── app/                  # cloned repository: compose.yaml, docker/, templates/
 ├── config/               # configuration files, read-only mounted into the container
-│   └── config.json       # application port, token lifetime, accounts, UIDs, home and server URLs
+│   └── config.json       # application port, accounts, UIDs, workspace groups, home and server URLs
 └── data/                 # one whole home per user, bind-mounted at /home/<user>
     └── <user>/
         ├── .config/opencode/       # personal configuration, permissions, providers, skills
@@ -111,7 +111,7 @@ Rules that hold for the layout:
 - `app/`, `config/`, and `data/` are the only host directories. Only `app/` is the Git checkout; `config/` and `data/` are live data, outside the repository and outside version control.
 - The repository's `templates/` holds the example `config.json` and a home skeleton; an operator copies them into `config/` and each `data/<user>/` and edits the copies.
 - The backend reads `/etc/opencode-desk/config.json` and receives the server control passwords through its environment. It never opens `.config/`, `.local/`, `.cache/`, an OpenCode configuration file, or a credential file.
-- `config/` on the host is `0750`, owned by `root` with group `desk` using the GID from `config.json`, and `config.json` is `0640`. The bind mount preserves that ownership, so `desk` can read the file while the user accounts cannot. The entrypoint reads it as root.
+- `config/` on the host is `0750`, owned by `root` with group `desk`, and `config.json` is `0640`. The image fixes `desk` at UID/GID `1000`; the bind mount preserves that ownership, so `desk` can read the file while the user accounts cannot. The entrypoint reads it as root.
 - `data/<user>/` (the home) is `0711`, owned by that user and their own group. It is traverse-only to `desk`: the backend can reach `workspace/` but cannot list the home. `.config/`, `.local/`, and `.cache/` are `0700`, owned by the user. `workspace/` is `2770`, owned by the user with group `workspace-<user>`, whose members are `desk` and that user, plus default ACLs for both, so files created by either side stay accessible to both. Other application users are not in that group.
 - UIDs, workspace GIDs, and the `desk` IDs come from `config.json` and are reused on every rebuild. Provisioning matches accounts and groups to the existing files; it does not renumber a home that is already owned.
 - The backend runs as `desk`, with primary group `desk` and supplementary membership in every `workspace-<user>` group. It can traverse every home and read and write every `workspace/` by design. It cannot read private configuration, credentials, or databases.
@@ -129,7 +129,7 @@ Configuration is server-side, through files. The application reads `/etc/opencod
 
 | Path in the container | Holds | Read by |
 |---|---|---|
-| `/etc/opencode-desk/config.json` | Application port, token lifetime, `desk` IDs, accounts, password hashes, UIDs, workspace group GIDs, home and workspace paths, OpenCode URLs | Entrypoint and backend |
+| `/etc/opencode-desk/config.json` | Application port, accounts, password hashes, UIDs, workspace group names and GIDs, home and workspace paths, OpenCode URLs | Entrypoint and backend |
 | `~/.config/opencode/` | Permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills | That user's OpenCode server |
 | `~/.local/share/opencode/` | Native database and credential store | That user's OpenCode server |
 
@@ -140,8 +140,6 @@ The application configuration does not contain LLM keys. An example `config.json
 ```json
 {
   "port": 8080,
-  "tokenLifetimeHours": 24,
-  "desk": { "uid": 1000, "gid": 1000 },
   "users": [
     {
       "username": "user-a",

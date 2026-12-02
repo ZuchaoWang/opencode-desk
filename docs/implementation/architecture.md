@@ -106,7 +106,7 @@ The only component with authority. Responsibilities:
 - **Live updates** — hold one upstream subscription per OpenCode server, filter events per user, and fan them out to that user's connected browsers.
 - **Files** — list, upload, download, rename, delete, and preview entries inside the user's project directories, never the project root, refusing traversal and symlink escapes.
 - **Versioning** — commit each project at meaningful boundaries, serialized per project, with each workspace marked safe for Git where ownership is shared.
-- **Sessions** — issue and validate a signed session token; keep no server-side session store and no user preferences.
+- **Sessions** — issue and validate a signed session token with a fixed 24-hour lifetime; keep no server-side session store and no user preferences.
 - **Routing** — map each user to that user's server port and authenticate with that server's control password. It does not start, stop, or supervise the servers.
 - **Health** — check each server endpoint and report connection state; process lifecycle belongs to the container supervisor.
 
@@ -134,7 +134,7 @@ The persistent kinds, all outside the container's disposable filesystem:
 
 - **User homes** — one whole home per user, bind-mounted from the host, holding OpenCode configuration, credentials, state, database, and `workspace/`. The home is traverse-only to `desk`; `.config/`, `.local/`, and `.cache/` are private to the user, and `workspace/` carries the group and ACL that let the backend manage files.
 - **Workspaces** — `~/workspace/` holds project directories directly below it, each with its own Git repository; a project's name is its directory name. Each workspace has its own group, and `desk` is a member of every one.
-- **Application configuration** — `/etc/opencode-desk/config.json`, bind-mounted read-only: application port, token lifetime, the `desk` IDs, and predefined accounts with their UID, workspace group GID, home, workspace, and server URL.
+- **Application configuration** — `/etc/opencode-desk/config.json`, bind-mounted read-only: application port and predefined accounts with their UID, workspace group name and GID, home, workspace, and server URL. The `desk` account has fixed IDs in the image; only the per-user IDs are configured.
 - **Server control passwords** — generated at container start, held in process environments, never written to disk.
 - **Preview cache** — derived artifacts under `/tmp/opencode-desk/previews/`, separated by user, disposable and rebuilt on demand.
 
