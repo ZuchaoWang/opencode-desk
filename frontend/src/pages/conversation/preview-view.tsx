@@ -1,0 +1,23 @@
+// The preview slot of the Files view: the small heading, the preview box, and
+// the back action. On mobile the box replaces the browser (the shell swaps the
+// panel for the conversation body); on desktop it sits below the tree.
+import { FilePreview } from "../../components_reusable/file-preview";
+import { useTranslation } from "../../hooks/use-language";
+import files from "../../styles/files.module.css";
+
+export interface PreviewViewProps {
+  projectId: string;
+  path: string;
+  onBack: () => void;
+}
+
+export function PreviewView({ projectId, path, onBack }: PreviewViewProps) {
+  const { t } = useTranslation();
+  const name = path.split("/").pop() ?? path;
+  return (
+    <section className={files.previewSection} aria-label={t("File preview")}>
+      <p className={files.previewLabel}>{t("File preview")}</p>
+      <FilePreview projectId={projectId} path={path} name={name} onBack={onBack} />
+    </section>
+  );
+}

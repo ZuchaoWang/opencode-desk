@@ -1,9 +1,15 @@
-import { ActionIcon, Text } from "@mantine/core";
+import { ActionIcon } from "@mantine/core";
 import { IconActivity, IconFolder, IconLayoutSidebarRightCollapse } from "@tabler/icons-react";
 import { useNavigate } from "react-router-dom";
 import { useTranslation } from "../hooks/use-language";
+import { FilesView } from "../pages/conversation/files-view";
 import { useAppDispatch, useAppSelector } from "../store";
-import { mobilePanelChanged, sidePanelClosed, sidePanelOpened } from "../store/ui-slice";
+import {
+  mobilePanelChanged,
+  newChatPreviewChanged,
+  sidePanelClosed,
+  sidePanelOpened,
+} from "../store/ui-slice";
 import styles from "../styles/side-panel.module.css";
 import type { AppRoute } from "../utils/path";
 import { filesPath, statusPath } from "../utils/path";
@@ -16,14 +22,15 @@ function resolveTab(route: AppRoute, storedPanel: string): "files" | "status" {
   return storedPanel === "status" ? "status" : "files";
 }
 
-// The right panel on desktop and the middle view on mobile. Task 8 fills the
-// Files browser and Task 7 the Status list; this shell owns the tabs, the
-// preview route position, and progressive disclosure.
+// The right panel on desktop and the middle view on mobile: the Files browser
+// with its preview, or the Status list. The tabs sit above the body; on
+// mobile the tabs hide and the panel replaces the conversation body.
 export function SidePanel({ route }: { route: AppRoute }) {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const navigate = useNavigate();
   const storedPanel = useAppSelector((state) => state.ui.sidePanel);
+  const newChatPreview = useAppSelector((state) => state.ui.newChatPreview);
 
   const activeTab = resolveTab(route, storedPanel);
 
@@ -40,10 +47,21 @@ export function SidePanel({ route }: { route: AppRoute }) {
     }
   };
 
-  const previewName =
-    route.kind === "conversation" && route.previewPath !== null
-      ? (route.previewPath.split("/").pop() ?? route.previewPath)
-      : null;
+  const isConversation = route.kind === "conversation";
+  const isNewChat = route.kind === "new-chat";
+  // A preview is open: named by the route on a conversation, by local state in
+  // New Chat, where no preview route exists.
+  const openPath =
+    isConversation && route.panel === "preview"
+      ? route.previewPath
+      : isNewChat
+        ? newChatPreview
+        : null;
+
+  const backToFiles = () => {
+    if (isConversation) navigate(filesPath(route.projectId, route.chatId));
+    else dispatch(newChatPreviewChanged(null));
+  };
 
   return (
     <aside className={styles.panel} aria-label={t("Conversation views")}>
@@ -90,20 +108,16 @@ export function SidePanel({ route }: { route: AppRoute }) {
         aria-labelledby={activeTab === "files" ? "side-tab-files" : "side-tab-status"}
       >
         {activeTab === "files" ? (
-          previewName === null ? (
-            <Text size="sm" c="dimmed">
-              {t("No files in this project yet.")}
-            </Text>
-          ) : (
-            <div className={styles.preview}>
-              <Text size="xs" c="dimmed">
-                {t("File preview")}
-              </Text>
-              <Text size="sm">{previewName}</Text>
-            </div>
-          )
+          isConversation || isNewChat ? (
+            <FilesView
+              projectId={route.projectId}
+              chatId={isConversation ? route.chatId : null}
+              openPath={openPath}
+              onBack={backToFiles}
+            />
+          ) : null
         ) : (
-          <StatusPanel chatId={route.kind === "conversation" ? route.chatId : null} />
+          <StatusPanel chatId={isConversation ? route.chatId : null} />
         )}
       </div>
     </aside>

@@ -3,7 +3,12 @@ import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "../hooks/use-language";
 import { useAppDispatch, useAppSelector } from "../store";
-import { type MobilePanel, mobilePanelChanged, sidePanelOpened } from "../store/ui-slice";
+import {
+  type MobilePanel,
+  mobilePanelChanged,
+  newChatPreviewChanged,
+  sidePanelOpened,
+} from "../store/ui-slice";
 import styles from "../styles/bottom-nav.module.css";
 import type { AppRoute } from "../utils/path";
 import { chatPath, filesPath, statusPath } from "../utils/path";
@@ -40,6 +45,9 @@ export function BottomNav({ route }: { route: AppRoute }) {
   const openPanel = (key: MobilePanel) => {
     dispatch(mobilePanelChanged(key));
     if (key !== "chat") dispatch(sidePanelOpened(key));
+    // A New Chat preview lives in local state; every navigation item closes it
+    // so Files always opens on the tree.
+    dispatch(newChatPreviewChanged(null));
   };
 
   return (
