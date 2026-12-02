@@ -233,7 +233,7 @@ export class MockState {
       type: "session.deleted",
       data: { sessionID: id },
       directory: session.directory,
-      durable: { aggregateID: id, seq: session.takeDurableSeq() },
+      durable: { aggregateID: id, seq: session.takeDurableSeq(), version: 1 },
     });
   }
 
@@ -282,7 +282,9 @@ export class MockState {
       type,
       data,
       directory: session.directory,
-      durable: durable ? { aggregateID: session.id, seq: session.takeDurableSeq() } : undefined,
+      durable: durable
+        ? { aggregateID: session.id, seq: session.takeDurableSeq(), version: 1 }
+        : undefined,
     });
   }
 
@@ -290,7 +292,7 @@ export class MockState {
     type: string;
     data: Record<string, unknown>;
     directory?: string | undefined;
-    durable?: { aggregateID: string; seq: number } | undefined;
+    durable?: { aggregateID: string; seq: number; version: number } | undefined;
   }): void {
     // Key order mirrors the observed native frames: id, created, type,
     // location, data, durable. Session events carry the session's directory;
