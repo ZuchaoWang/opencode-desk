@@ -109,7 +109,7 @@ No conversation is created automatically.
 
 The overview replaces the middle and right panels with one content area: project name, a **New Chat** button, a conversation search field, and the full conversation list.
 
-There is no composer and no chat welcome prompt here. The default project cannot be renamed or deleted.
+There is no composer and no chat welcome prompt here. Projects cannot be renamed in the initial release: the name is the folder name. Deletion is not offered, and the default project is permanent.
 
 ### 4.5 New Chat
 
@@ -155,7 +155,7 @@ Each expanded project shows at most **five** recent conversations. If more exist
 
 Clicking a project name opens its overview. Clicking a conversation opens it.
 
-There is no global New Chat button, no per-project creation shortcut in the sidebar, and no user profile.
+There is no global New Chat button, no per-project creation shortcut in the sidebar, no rename action, and no user profile.
 
 ## 6. Conversation
 
@@ -217,7 +217,7 @@ The browser follows the open conversation's project directory.
 | Upload files and images | Yes |
 | Download files | Yes |
 | Create directories | Yes |
-| Rename and delete | Yes |
+| Rename and delete | Files and subdirectories; never the project root |
 | Replace existing files | Yes |
 | Copy relative path to clipboard | Yes |
 | Read-only preview | Yes |

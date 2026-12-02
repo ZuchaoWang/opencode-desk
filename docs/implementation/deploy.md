@@ -89,6 +89,7 @@ Rules that hold for the layout:
 - The repository's `templates/` holds the example `app.json`, `users.json`, and `opencode.json`; an operator copies them into `config/` and edits the copies.
 - `state/opencode/` holds what makes a conversation restorable: OpenCode's durable session records. It is part of every backup.
 - A user's workspace root is never itself a Git repository; each project is one.
+- A project directory is fixed once created. The application never renames or deletes it, and neither does the file browser expose those actions for the project root.
 - `config/` and `credentials/` are never inside a workspace and are never served by the application.
 - Identically named projects of different users are different directories.
 

@@ -72,7 +72,7 @@ The only component with authority. Responsibilities:
 - **Separation** — bind each request to that user's workspace, projects, conversations, and OpenCode server. Reject anything outside it.
 - **Adaptation** — expose the small surface the interface needs, over OpenCode's native API. Shape native responses into what the UI renders and drop what it must not see.
 - **Live updates** — hold the upstream event subscriptions, filter them per user, and fan them out to that user's connected browsers.
-- **Files** — list, upload, download, rename, delete, and preview inside the user's project directories, refusing traversal and symlink escapes.
+- **Files** — list, upload, download, rename, delete, and preview entries inside the user's project directories, never the project root, refusing traversal and symlink escapes.
 - **Versioning** — commit each project at meaningful boundaries, serialized per project.
 - **Credentials** — store each user's provider keys server-side and supply them to that user's OpenCode process.
 - **Runtime** — start, health-check, and supervise the OpenCode servers it needs.

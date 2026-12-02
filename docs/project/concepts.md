@@ -29,8 +29,8 @@ The agent's permission policy is part of that boundary: it allows operations ins
 | Term | Meaning | Where it appears |
 |---|---|---|
 | **Workspace** | The permanent directory owner for one user; contains that user's projects and nothing else. | Filesystem, backend access checks |
-| **Project** | One directory directly under the user's workspace, and one native OpenCode project. Its directory name is the project name. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |
-| **Default project** | Permanent project every user starts with, for questions that belong nowhere in particular. Cannot be renamed or removed in the UI. | Left panel, first entry under the user |
+| **Project** | One directory directly under the user's workspace, and one native OpenCode project. Its directory name is the project name, and the application never renames it. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |
+| **Default project** | Permanent project every user starts with, for questions that belong nowhere in particular. Like every project, it cannot be renamed, and it cannot be removed. | Left panel, first entry under the user |
 | **Project page** | The overview of one project: its name, a *New chat* action, a conversation search field, and the full conversation list. | Middle content area, `/projects/:projectId` |
 | **Conversation** | One OpenCode session: an ordered exchange of user messages, agent responses, tool activity, questions, and control actions. Always belongs to exactly one project. | Center panel, left panel |
 | **Unsaved conversation** | The *New chat* view: a conversation interface bound to a project with no OpenCode session behind it. The first message creates the session. | Middle content area, `/projects/:projectId/new-chat` |
