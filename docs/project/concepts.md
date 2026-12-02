@@ -31,12 +31,15 @@ That is a boundary on what the application shows, not on what the operating syst
 | **Workspace** | The permanent directory owner for one user; contains that user's projects and nothing else. | Filesystem, backend access checks |
 | **Project** | One directory in a user's workspace and one native OpenCode project. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |
 | **Default project** | Permanent project every user starts with, for questions that belong nowhere in particular. Cannot be renamed or removed in the UI. | Left panel, first entry under the user |
+| **Project page** | The overview of one project: its name, a *New chat* action, a conversation search field, and the full conversation list. | Middle content area, `/projects/:projectId` |
 | **Conversation** | One OpenCode session: an ordered exchange of user messages, agent responses, tool activity, questions, and control actions. Always belongs to exactly one project. | Center panel, left panel |
+| **Unsaved conversation** | The *New chat* view: a conversation interface bound to a project with no OpenCode session behind it. The first message creates the session. | Middle content area, `/projects/:projectId/new-chat` |
 | **Message** | A user message or an agent response inside a conversation. User messages are plain text. | Center panel |
 | **Turn** | One execution of the agent, from a delivered message to idle. A turn may span many tool calls and several messages. | Status view, tool rows |
 | **Tool activity** | A condensed row for a tool call: tool name, status, duration. Arguments and output are never shown. | Center panel |
-| **Steering** | An instruction the agent takes during a running turn instead of waiting for it to end. The engine decides when; the interface does not offer it as a mode. | Internal; visible only as a pending message |
-| **Pending message** | A message the user has sent that the agent has not taken yet. Visible, cancellable, and never presented as a delivery choice. | Pending messages area |
+| **Steering** | What a normal send does while the agent runs: the agent takes the instruction at its next opportunity instead of waiting for the turn to end. The user does not choose it. | Composer, implicit |
+| **Queued message** | A message deliberately held back until the current execution finishes, through the composer's queue action or by switching a pending message. | Composer queue action, status panel |
+| **Pending message** | A message the user has sent that the agent has not taken yet. Visible, cancellable, and switchable between steering and queued. | Composer area, status panel |
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
 | **Scheduled task** | A time- or event-triggered action attached to a project or conversation. Native OpenCode term: *automation*. | Status view |
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |

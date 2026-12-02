@@ -122,7 +122,7 @@ Deliberate absences: no conversation database, no duplicate event log, no messag
 
 The browser posts text to the backend. The backend resolves the user, the conversation, and therefore the project and OpenCode process, then delivers the message with OpenCode's steer delivery mode: the engine applies it at its next opportunity while a turn is running, or starts a turn when idle.
 
-The interface presents one send action and never asks which path applies. A message the agent has not taken yet is shown as pending and can be cancelled; once taken it becomes an ordinary user message in the transcript. Running state comes from OpenCode, not from a timer or from whether a browser is connected.
+The interface presents one send action and never asks which path applies. A queue action in the composer is the one explicit alternative, and it waits for the current execution. A message the agent has not taken yet is shown as pending, where it can be switched or cancelled; once taken it becomes an ordinary user message in the transcript. Running state comes from OpenCode, not from a timer or from whether a browser is connected.
 
 ### 4.2 Live updates
 

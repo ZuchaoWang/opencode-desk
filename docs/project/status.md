@@ -7,6 +7,7 @@ Current stage: **design and planning**. No application code, no container, no va
 - The product definition: [mission](mission.md), [concepts](concepts.md), [usage scenarios](usage_scenarios.md), [UI design](ui_design.md).
 - The system outline: [architecture](../implementation/architecture.md), [deployment](../implementation/deploy.md), [tech stack](../implementation/tech_stack.md).
 - Repository scaffolding: `.nvmrc`, `.editorconfig`, `biome.json`, `.gitignore`.
+- A UI prototype at `frontend/design/` (HTML, CSS, and JS in separate files) covering the canonical pages and states: home, project overview, conversation, new chat, settings, mobile views.
 
 ## 2. Next
 
@@ -14,7 +15,7 @@ Ordered; each step may change the docs that follow it.
 
 1. **Pin an OpenCode V2 release.** Record the exact version and its OpenAPI document. Everything downstream depends on it.
 2. **Validate the compatibility list** in [architecture §7](../implementation/architecture.md). Some items decide the architecture, so they come before any UI work.
-3. **Draft the design mockups** for the canonical desktop and mobile states, under `frontend/design/`.
+3. **Review the UI prototype** in `frontend/design/` against the design specification, then keep it as the visual reference for implementation.
 4. **Define the application API contract** between frontend and backend, once the integration surface is known.
 5. **Build the backend skeleton**: login, one user, one project, create conversation, send message, stream a reply.
 6. **First runnable deployment**: Dockerfile, Compose file, persistent storage, and the OpenCode process inside the container.
@@ -32,11 +33,15 @@ Dated, project-level, with the reason. Update an entry rather than adding a cont
 - **2026-12-02 — Files are the only attachment channel.** Uploads go into the project directory and are referenced by relative path. This removes attachment storage, syntax, and cleanup rules.
 - **2026-12-02 — Server-side configuration only.** No settings UI for models, agents, skills, MCP servers, plugins, or personal API keys. Users do not manage their own credentials; the administrator does. Keeps the interface small and OpenCode's configuration in one place.
 - **2026-12-02 — Docs split per `aqr-doc-pattern`.** No single design document; architecture, deployment, stack, UI, and scenarios are separate files so each can be reviewed and updated on its own.
-- **2026-12-02 — One send, no delivery-mode choice.** Every message goes to OpenCode with its steer delivery mode: applied at the next opportunity during a running turn, or starting a turn when idle. The interface does not offer a queue action and does not explain the mechanism; a message the agent has not taken is simply pending. The backend does not infer "running" from timers or browser connections, because that would be a second, less accurate copy of state OpenCode already holds. Confirm the mode's behavior on the pinned release.
+- **2026-12-02 — Send steers by default; queue is secondary.** A normal send goes to OpenCode with its steer delivery mode: applied at the next opportunity during a running turn, or starting a turn when idle. The composer also offers a queue action that waits for the current execution, and pending messages can be switched or cancelled. The primary action needs no explanation. The backend does not infer "running" from timers or browser connections, because that would be a second, less accurate copy of state OpenCode already holds. Confirm both modes on the pinned release.
 - **2026-12-02 — Preview freshness follows the source file.** A preview is regenerated when the file's modification time or size differs from what was recorded at conversion, and an open preview refreshes after a file-change event. No time-to-live and no background scanner: project files change only when a user or an agent writes them, and both are known events.
 - **2026-12-02 — One commit per turn, not per step.** A turn commits once when it ends; explicit file operations commit on their own. Intermediate steps are churn, an agent may rewrite the same file several times in one turn, and the restore point a user wants is "the state when the agent stopped".
 - **2026-12-02 — A restart never resumes silently.** After a restart the interface re-reads the session and reports the outcome OpenCode recorded. If the turn did not finish, the interface says so and offers retry; it never claims or attempts resumption. Whether OpenCode can resume an interrupted turn is unvalidated, and a UI that guesses either way misleads.
 - **2026-12-02 — Project renaming is out of the initial release.** A project's name is its directory name. Native display metadata exists, but keeping it consistent with session association and file references needs checking, and the benefit is small.
+- **2026-12-02 — Projects are the navigation unit.** The sidebar has one New Project action and lists conversations per project; a conversation starts from its project page or from the New Chat view. A global New chat would force a project picker on every start, and the project is what determines the working directory. Five conversations stay visible per project, with Show more opening the overview.
+- **2026-12-02 — New chat creates no session until the first message.** An abandoned New chat view leaves nothing behind. Empty sessions in the list are noise the user cannot explain.
+- **2026-12-02 — Settings holds language and logout only.** Everything else is server-side, so a settings page with more would either duplicate OpenCode configuration or promise control the deployment does not grant.
+- **2026-12-02 — Language switching affects labels only.** Conversations, project names, and file names are user content and stay as written. Translating them would misrepresent what the agent sees on disk.
 - **2026-12-02 — PWA is installable, app shell only.** The app installs to a home screen and loads its shell from cache; there is no offline data and no offline execution, and mobile navigation stays the drawer plus full-view pattern from the UI design. Execution is server-side, and cached conversations would duplicate state.
 
 ## 4. Open questions

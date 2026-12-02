@@ -6,14 +6,14 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** A researcher has five PDFs and a rough question. They have never used OpenCode.
 - **Goal:** Get a written summary without learning a tool.
-- **Action:** Log in, create a project (which opens a new conversation in it), upload the PDFs from the workspace panel, and type "Summarize these papers and compare their methods." Tools are not configured by them; nothing is installed.
+- **Action:** Log in, create a project, open *New chat* from its project page, upload the PDFs from the workspace panel, and type "Summarize these papers and compare their methods." Tools are not configured by them; nothing is installed.
 - **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. Input files appear in the workspace panel, and the agent writes an output document into the project directory.
 
 ## 2. A quick question with no project
 
 - **Situation:** A user wants a one-off answer and does not care where it is stored.
 - **Goal:** Ask and read the reply immediately.
-- **Action:** Click *New chat* and type. The conversation lands in the default project.
+- **Action:** Open *Default* in the sidebar, press *New chat* on its project page, and type. The session is created by that first message.
 - **Result:** The conversation appears under *Default*, which cannot be renamed or deleted. No project dialog interrupts them.
 
 ## 3. A message while the agent is working
@@ -21,7 +21,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** The agent is halfway through a task and the user sees it working from the wrong section of a paper.
 - **Goal:** Get the correction in without managing the run.
 - **Action:** Type the correction and press Send. Nothing else.
-- **Result:** The message is accepted immediately and appears as pending until the agent picks it up, then joins the transcript as an ordinary message. The agent takes it at its next opportunity and adjusts the work. The user is never asked how the message will be delivered, and nothing about the running turn has to be understood or stopped.
+- **Result:** The message is accepted immediately and appears as pending until the agent picks it up, then joins the transcript as an ordinary message. The agent takes it at its next opportunity and adjusts the work. Nothing about the running turn has to be understood or stopped. If the user wants the instruction delivered after the current work instead, the queue action in the composer offers that as a secondary choice.
 
 ## 4. Taking a message back
 
@@ -99,3 +99,10 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Goal:** Upgrade without losing work.
 - **Action:** Pull the new source and run `docker compose up -d --build`.
 - **Result:** Configuration, accounts, credentials, conversations, project files, and local Git history are unchanged. Only the container is replaced.
+
+## 15. Changing the interface language
+
+- **Situation:** A user works more comfortably in Chinese than in English.
+- **Goal:** Read the interface in Chinese without changing anything about the work.
+- **Action:** Settings, then Language, then 简体中文.
+- **Result:** Labels, buttons, and messages switch immediately and stay that way after a reload. Existing conversations, project names, and file names remain exactly as written; nothing on disk changes.

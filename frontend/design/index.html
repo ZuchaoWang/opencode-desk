@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenCode Desk — Design prototype</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app" id="app" data-testid="app-shell">
+    <aside class="side" id="sidebar" data-testid="app-sidebar">
+      <a class="brand" href="#/" data-testid="app-brand">
+        <span class="mark">⌘</span> OpenCode Desk
+      </a>
+
+      <div class="project-heading">
+        <div class="small" data-i18n="Projects">Projects</div>
+        <button type="button" class="link-btn" data-action="new-project">＋ <span data-i18n="New project">New project</span></button>
+      </div>
+
+      <nav class="projects" id="sidebarProjects" data-testid="app-sidebar-projects" aria-label="Projects"></nav>
+
+      <div class="sidefoot">
+        <button type="button" id="settingsNav" data-action="settings">⚙ <span data-i18n="Settings">Settings</span></button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="top" data-testid="app-header">
+        <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation">☰</button>
+        <div class="titles">
+          <div class="crumb" id="crumb"></div>
+          <div class="heading" id="heading"></div>
+        </div>
+        <div class="online"><span class="dot"></span> <span data-i18n="Connected">Connected</span></div>
+        <button type="button" class="iconbtn" data-action="chat-menu" aria-label="Conversation menu" title="Conversation menu">•••</button>
+      </header>
+
+      <section class="scroll" id="scroll">
+        <div class="thread" id="thread" data-testid="chat-thread"></div>
+      </section>
+
+      <div class="composerwrap">
+        <form class="composer" id="composer" data-testid="chat-composer">
+          <textarea id="msg" rows="1" placeholder="Message OpenCode…" data-i18n-placeholder="Message OpenCode…"
+                    aria-label="Message"></textarea>
+          <div class="composebar">
+            <span class="muted" data-i18n="Text only · Upload files in workspace">Text only · Upload files in workspace</span>
+            <div class="actions">
+              <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop">■</button>
+              <button type="submit" class="send" id="sendBtn" aria-label="Send message">↑</button>
+              <button type="button" class="queue" data-action="queue" data-i18n-title="Queue message" title="Queue message"
+                      aria-label="Queue message">⌄</button>
+            </div>
+          </div>
+        </form>
+        <div class="hint" data-i18n="OpenCode can make mistakes. Review important results.">OpenCode can make mistakes. Review important results.</div>
+      </div>
+    </main>
+
+    <aside class="right" id="workspace" data-testid="workspace-panel">
+      <div class="righthead">
+        <div class="righttitle">
+          <span data-i18n="Workspace">Workspace</span>
+          <button type="button" class="mobilebtn" data-action="show-chat" aria-label="Close workspace">×</button>
+        </div>
+        <div class="tabs" role="tablist" aria-label="Workspace">
+          <button type="button" role="tab" id="tabFiles" aria-selected="true" aria-controls="files" data-action="panel-files"
+                  class="tab selected" data-i18n="Files">Files</button>
+          <button type="button" role="tab" id="tabStatus" aria-selected="false" aria-controls="status" data-action="panel-status"
+                  class="tab"><span data-i18n="Status">Status</span> <span class="dot"></span></button>
+        </div>
+      </div>
+      <section class="panel" id="files" role="tabpanel" aria-labelledby="tabFiles" data-testid="workspace-files"></section>
+      <section class="panel hidden" id="status" role="tabpanel" aria-labelledby="tabStatus" data-testid="workspace-status"></section>
+    </aside>
+
+    <nav class="mobilebar" data-testid="mobile-nav" aria-label="Conversation views">
+      <button type="button" id="navChat" class="on" data-action="show-chat"><b>◉</b> <span data-i18n="Chat">Chat</span></button>
+      <button type="button" id="navFiles" data-action="panel-files"><b>▱</b> <span data-i18n="Files">Files</span></button>
+      <button type="button" id="navStatus" data-action="panel-status"><b>◷</b> <span data-i18n="Status">Status</span></button>
+    </nav>
+
+    <section class="route-page" id="routePage" data-testid="app-page"></section>
+  </div>
+
+  <!-- Sample conversation, shown for the seeded "Prepare presentation" chat. -->
+  <template id="tpl-thread-sample">
+    <div class="date">Today, 10:24 AM</div>
+    <div class="user">Create a presentation summarizing recent advances in diabetes treatment, based on the papers in the references folder.</div>
+    <div class="agent">
+      <div class="avatar">✳</div>
+      <div class="response">
+        <div class="who">OpenCode</div>
+        <p>I'll review the papers, identify the most important clinical findings, and prepare a concise presentation for a research audience.</p>
+        <div class="activity">
+          <div class="tool"><span class="ok">✓</span> Read files <span>1.4s</span></div>
+          <div class="tool"><span class="ok">✓</span> Web search <span>4.2s</span></div>
+          <div class="tool"><span class="ok">✓</span> Literature review · Subagent <span>38s</span></div>
+        </div>
+        <p>The review is complete. I've organized the findings around treatment advances, clinical evidence, and remaining research questions. The initial slide deck is ready, and I'm checking the references and layout.</p>
+        <div class="result">
+          <div class="fileicon">PPTX</div>
+          <div><strong>diabetes_review.pptx</strong><div class="muted">output/ · 12 slides</div></div>
+          <button type="button" data-action="preview-file" data-path="output/diabetes_review.pptx">Preview ↗</button>
+        </div>
+        <div class="activity">
+          <div class="tool"><span class="spin">◌</span> Shell <span data-runtime>Running · 8s</span></div>
+        </div>
+        <div class="working" data-working>◌ &nbsp; Working · 1m 24s</div>
+      </div>
+    </div>
+  </template>
+
+  <!-- Sample file tree and preview for the seeded project. -->
+  <template id="tpl-files-sample">
+    <div class="foldertitle">
+      <span>▱ &nbsp; Diabetes research</span>
+      <button type="button" class="upload" data-action="upload">↑ <span data-i18n="Upload">Upload</span></button>
+      <input type="file" id="upload" multiple hidden>
+    </div>
+    <div class="tree">
+      <button type="button" class="filerow" data-action="toggle-folder" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
+      <button type="button" class="filerow indent" data-action="open-file" data-path="references/clinical-studies.pdf">▤ &nbsp; clinical-studies.pdf <span class="size">2.4 MB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-path="references/evidence.csv">▤ &nbsp; evidence.csv <span class="size">48 KB</span></button>
+      <button type="button" class="filerow" data-action="toggle-folder" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; output</button>
+      <button type="button" class="filerow indent selected" data-action="open-file" data-path="output/diabetes_review.pptx">▧ &nbsp; diabetes_review.pptx <span class="size">1.8 MB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-path="output/references.md">▤ &nbsp; references.md <span class="size">12 KB</span></button>
+      <button type="button" class="filerow" data-action="open-file" data-path="research-notes.md">▤ &nbsp; research-notes.md <span class="size">8 KB</span></button>
+    </div>
+    <div class="small tight" data-i18n="File preview">File preview</div>
+    <div class="preview">
+      <div class="previewhead"><span data-preview-name>diabetes_review.pptx</span> <span class="muted">↗</span></div>
+      <div class="slide">
+        <small>RESEARCH BRIEF · 2026</small>
+        <strong>Advances in<br>Diabetes Treatment</strong>
+        <small>Clinical evidence &amp; emerging therapies</small>
+      </div>
+      <div class="slidefoot">
+        <button type="button" data-action="slide-prev" aria-label="Previous slide">‹</button>
+        <span data-slide>Slide 1 of 12</span>
+        <button type="button" data-action="slide-next" aria-label="Next slide">›</button>
+      </div>
+    </div>
+    <div class="fileactions">
+      <button type="button" data-action="copy-path" data-path="output/diabetes_review.pptx">⧉ <span data-i18n="Copy path">Copy path</span></button>
+      <button type="button" data-action="download">↓ <span data-i18n="Download">Download</span></button>
+    </div>
+    <p class="muted spaced" data-i18n="Local version history is saved automatically.">Local version history is saved automatically.</p>
+  </template>
+
+  <!-- Sample status for the seeded conversation. -->
+  <template id="tpl-status-sample">
+    <div class="statusbox">
+      <h4 data-i18n="Primary agent">Primary agent</h4>
+      <div class="statusitem">
+        <span class="dot"></span>
+        <div><strong data-agent-state>Running</strong><div class="muted">Checking slide layout</div></div>
+        <span class="time" data-agent-time>1m 24s</span>
+      </div>
+      <span class="badge" data-i18n="Connected">Connected</span>
+    </div>
+    <div class="statusbox">
+      <h4 data-i18n="Subagents · 2">Subagents · 2</h4>
+      <div class="statusitem">
+        <span class="ok">✓</span>
+        <div><strong>Literature review</strong><div class="muted" data-i18n="Completed">Completed</div></div>
+        <span class="time">38s</span>
+      </div>
+      <div class="statusitem">
+        <span class="spin">◌</span>
+        <div><strong>Quality review</strong><div class="muted" data-i18n="Running">Running</div></div>
+        <span class="time">12s</span>
+      </div>
+    </div>
+    <div class="statusbox">
+      <h4 data-i18n="Scheduled tasks · 1">Scheduled tasks · 1</h4>
+      <div class="statusitem">
+        <span>◷</span>
+        <div><strong>Check new publications</strong><div class="muted">Daily · 09:00</div></div>
+        <span class="badge" data-i18n="Active">Active</span>
+      </div>
+    </div>
+    <div class="statusbox">
+      <h4 data-i18n="Pending messages">Pending messages</h4>
+      <div class="muted" data-pending-empty data-i18n="No pending messages">No pending messages</div>
+      <div data-pending-list></div>
+    </div>
+  </template>
+
+  <template id="tpl-status-idle">
+    <div class="statusbox">
+      <h4 data-i18n="Primary agent">Primary agent</h4>
+      <div class="statusitem"><span class="dot"></span><div><strong data-agent-state data-i18n="Idle">Idle</strong></div></div>
+      <span class="badge" data-i18n="Connected">Connected</span>
+    </div>
+    <div class="statusbox">
+      <h4 data-i18n="Pending messages">Pending messages</h4>
+      <div class="muted" data-pending-empty data-i18n="No pending messages">No pending messages</div>
+      <div data-pending-list></div>
+    </div>
+  </template>
+
+  <template id="tpl-draft">
+    <div class="empty-thread">
+      <h2 data-i18n="How can I help?">How can I help?</h2>
+      <p data-i18n="Start a conversation about your research or investigation.">Start a conversation about your research or investigation.</p>
+    </div>
+  </template>
+
+  <template id="tpl-home">
+    <header class="top">
+      <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation">☰</button>
+      <div class="titles"><div class="heading">OpenCode Desk</div></div>
+    </header>
+    <div class="welcome">
+      <div class="empty-thread">
+        <div class="welcome-icon">▱</div>
+        <h2 data-i18n="Select or create a project to continue">Select or create a project to continue</h2>
+        <p data-i18n="Choose a project from the sidebar to start working.">Choose a project from the sidebar to start working.</p>
+      </div>
+    </div>
+  </template>
+
+  <template id="tpl-project">
+    <header class="top">
+      <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation">☰</button>
+      <div class="titles">
+        <div class="crumb" data-i18n="Projects">Projects</div>
+        <div class="heading" data-i18n="Project overview">Project overview</div>
+      </div>
+    </header>
+    <div class="page-body">
+      <div class="page-topline">
+        <div>
+          <div class="crumb" data-i18n="Project">Project</div>
+          <h1 data-project-name></h1>
+          <div class="muted" data-project-count></div>
+        </div>
+        <button type="button" class="primary-btn" data-action="new-chat">＋ <span data-i18n="New chat">New chat</span></button>
+      </div>
+      <div class="project-summary" data-project-summary></div>
+      <h2 data-i18n="Conversations">Conversations</h2>
+      <input class="project-search" data-conversation-search placeholder="Search conversations…"
+             data-i18n-placeholder="Search conversations…" aria-label="Search conversations">
+      <div class="conversation-list" data-conversation-list></div>
+    </div>
+  </template>
+
+  <template id="tpl-new-project">
+    <header class="top">
+      <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation">☰</button>
+      <div class="titles"><div class="heading" data-i18n="New project">New project</div></div>
+    </header>
+    <div class="page-body">
+      <form class="form-card" id="newProjectForm" novalidate>
+        <h2 data-i18n="New project">New project</h2>
+        <p class="muted" data-i18n="Create a project in your personal workspace.">Create a project in your personal workspace.</p>
+        <label class="dialog-label" for="projectName" data-i18n="Project name">Project name</label>
+        <input class="project-input" id="projectName" name="projectName" maxlength="80" autocomplete="off"
+               placeholder="Enter project name…" data-i18n-placeholder="Enter project name…">
+        <div class="dialog-error" id="projectError" aria-live="polite"></div>
+        <p class="muted" data-i18n="A local Git repository will be initialized automatically.">A local Git repository will be initialized automatically.</p>
+        <div class="dialog-footer">
+          <button type="button" class="secondary" data-action="home" data-i18n="Cancel">Cancel</button>
+          <button type="submit" class="primary" id="createProject" disabled data-i18n="Create project">Create project</button>
+        </div>
+      </form>
+    </div>
+  </template>
+
+  <template id="tpl-settings">
+    <header class="top">
+      <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation">☰</button>
+      <div class="titles"><div class="heading" data-i18n="Settings">Settings</div></div>
+    </header>
+    <div class="page-body">
+      <h1 data-i18n="Settings">Settings</h1>
+      <div class="muted" data-i18n="Interface preferences">Interface preferences</div>
+      <div class="setting-row">
+        <div>
+          <strong data-i18n="Language">Language</strong>
+          <div class="muted" data-i18n="Choose the interface language.">Choose the interface language.</div>
+        </div>
+        <select id="languageSelect" aria-label="Language">
+          <option value="en">English</option>
+          <option value="zh">简体中文</option>
+        </select>
+      </div>
+      <p class="muted" data-i18n="Changes apply immediately.">Changes apply immediately.</p>
+      <div class="setting-row">
+        <div><strong data-i18n="Session">Session</strong></div>
+        <button type="button" class="logout-btn" data-action="logout" data-i18n="Log out">Log out</button>
+      </div>
+    </div>
+  </template>
+
+  <template id="tpl-login">
+    <div class="welcome">
+      <form class="form-card" id="loginForm">
+        <h2>OpenCode Desk</h2>
+        <label class="dialog-label" for="loginUser" data-i18n="Username">Username</label>
+        <input class="project-input" id="loginUser" autocomplete="username">
+        <label class="dialog-label" for="loginPass" data-i18n="Password">Password</label>
+        <input class="project-input" id="loginPass" type="password" autocomplete="current-password">
+        <div class="dialog-footer">
+          <button type="submit" class="primary" data-i18n="Log in">Log in</button>
+        </div>
+        <p class="muted" data-i18n="Prototype only — no authentication.">Prototype only — no authentication.</p>
+      </form>
+    </div>
+  </template>
+</body>
+</html>
