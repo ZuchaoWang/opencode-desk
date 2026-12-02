@@ -16,6 +16,7 @@ export class ReadinessTracker {
   private disposed = false;
   private readonly pollMs: number;
   private readonly onChange: ((state: OpencodeState) => void) | undefined;
+  private readonly listeners = new Set<(state: OpencodeState) => void>();
 
   constructor(
     private readonly client: OpenCodeClient,
@@ -29,6 +30,15 @@ export class ReadinessTracker {
 
   state(): OpencodeState {
     return this.current;
+  }
+
+  // Change notifications for consumers that attach after construction (the
+  // events hub). The listener is called on every change, like `onChange`.
+  subscribe(listener: (state: OpencodeState) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
   }
 
   // One live probe. Never rejects: every failure maps to a state.
@@ -49,6 +59,7 @@ export class ReadinessTracker {
     if (next !== this.current) {
       this.current = next;
       this.onChange?.(next);
+      for (const listener of this.listeners) listener(next);
     }
     if (next === "ready") {
       this.stopTimer();

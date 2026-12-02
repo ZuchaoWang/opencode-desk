@@ -182,13 +182,19 @@ export class OpenCodeClient {
 
   // One long-lived GET /api/event connection, yielding parsed native events.
   // The request timeout does not apply: the stream stays open until the server
-  // closes it. Throws before iterating when the response is not 200.
-  async *events(types: readonly string[]): AsyncGenerator<NativeEvent> {
+  // closes it. Throws before iterating when the response is not 200. A caller
+  // that must stop an idle stream passes an AbortSignal; without one the
+  // behavior is unchanged.
+  async *events(
+    types: readonly string[],
+    options: { signal?: AbortSignal } = {},
+  ): AsyncGenerator<NativeEvent> {
     const params = new URLSearchParams();
     for (const type of types) params.append("types", type);
     const suffix = types.length === 0 ? "" : `?${params.toString()}`;
     const response = await fetch(`${this.baseUrl}/api/event${suffix}`, {
       headers: { authorization: this.authorization },
+      ...(options.signal !== undefined ? { signal: options.signal } : {}),
     });
     if (!response.ok || response.body === null) {
       // Same error envelope as the JSON endpoints, so callers see the native tag.

@@ -53,7 +53,7 @@ export function messageId(id: string): string {
   return MESSAGE_ID.safeParse(id).success ? id : digest("msg_", id);
 }
 
-function sessionId(id: string): string {
+export function sessionId(id: string): string {
   return SESSION_ID.safeParse(id).success ? id : digest("ses_", id);
 }
 

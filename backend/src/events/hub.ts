@@ -1,0 +1,514 @@
+// The live events hub: one upstream subscription per user, shared by every
+// browser signed in as that user, and the mapping from native OpenCode events
+// to the Desk events of @desk/contract. Ids and payloads go through the
+// conversation shaping helpers, so events carry exactly the ids the browser
+// received from the conversation endpoints.
+//
+// One bad event never kills the stream: refetch failures and shape failures
+// are logged (event type only, never a payload) and the event is dropped.
+
+import { isAbsolute, relative } from "node:path";
+import { type DeskEvent, deskEventSchema, type TurnOutcome } from "@desk/contract";
+import type { UserContext } from "../common/config.js";
+import type { ReadinessTracker } from "../conversations/readiness.js";
+import {
+  messageId,
+  sessionId,
+  shapeForms,
+  shapeMessages,
+  shapeSubagents,
+  shapeSummary,
+} from "../conversations/shaping.js";
+import type { OpenCodeClient } from "../opencode/client.js";
+import type { NativeEvent, SessionInfo } from "../opencode/shapes.js";
+import { subscribeUpstream } from "./upstream.js";
+
+export interface EventsHooks {
+  onTurnEnd?: (user: UserContext, projectDir: string, outcome: TurnOutcome) => void;
+  onFileChanged?: (user: UserContext, projectDir: string | null, path: string | null) => void;
+}
+
+export interface EventsHubDeps {
+  clientFor(user: UserContext): OpenCodeClient;
+  readinessFor(user: UserContext): ReadinessTracker;
+  userFor(userId: string): UserContext | undefined;
+  // The project id (its directory name) when `directory` lies inside one of
+  // the user's projects, else null.
+  projectForDirectory(user: UserContext, directory: string): string | null;
+  // One warning per dropped event; the message carries the event type only.
+  log?: (message: string) => void;
+  // Test seams: observe connection transitions and shorten the backoff.
+  onUpstreamState?: (user: UserContext, connected: boolean) => void;
+  upstream?: { reconnectDelayMs?: (attempt: number) => number };
+}
+
+export type EventSubscription = AsyncGenerator<DeskEvent> & { close(): void };
+
+type SessionMeta = { parentID: string | null };
+
+type UserStream = {
+  user: UserContext;
+  client: OpenCodeClient;
+  tracker: ReadinessTracker;
+  unsubscribeReadiness: () => void;
+  upstream: { stop(): Promise<void> } | null;
+  subscribers: Set<Subscriber>;
+  // Native session ids whose turn is running. Filled by execution.started and
+  // the three terminal events; session.idle only clears a hint.
+  running: Set<string>;
+  // What the hub knows about a session: its parent (null for a conversation).
+  // Learned from events and from every session refetch.
+  sessions: Map<string, SessionMeta>;
+  // Last summary written per session and last subagent list per parent, so the
+  // idle/terminal pair of one turn never writes a duplicate event.
+  summaries: Map<string, string>;
+  subagents: Map<string, string>;
+  // Events of one user are handled in arrival order.
+  queue: Promise<void>;
+};
+
+const MAX_SUBSCRIBER_BYTES = 1024 * 1024;
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function textField(source: Record<string, unknown> | null, key: string): string | null {
+  const value = source?.[key];
+  return typeof value === "string" ? value : null;
+}
+
+// `true` for the workspace root itself and everything below it.
+function inside(workspace: string, directory: string): boolean {
+  const rel = relative(workspace, directory);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+// The contract asks for a project-relative path. OpenCode may report an
+// absolute one; a path outside the project is not named and becomes null.
+function projectRelative(projectDir: string | null, path: string | null): string | null {
+  if (path === null || !isAbsolute(path)) return path;
+  if (projectDir === null) return null;
+  const rel = relative(projectDir, path);
+  if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
+  return rel;
+}
+
+// One browser subscription. A consumer that stops reading is closed instead of
+// growing its buffer without bound; the browser reloads state when it returns.
+class Subscriber {
+  private readonly buffer: DeskEvent[] = [];
+  private waiter: (() => void) | null = null;
+  private closed = false;
+  private bytes = 0;
+
+  push(event: DeskEvent): void {
+    if (this.closed) return;
+    const size = JSON.stringify(event).length;
+    this.bytes += size;
+    this.buffer.push(event);
+    if (this.bytes > MAX_SUBSCRIBER_BYTES) {
+      this.buffer.length = 0;
+      this.bytes = 0;
+      this.closed = true;
+    }
+    this.wake();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.buffer.length = 0;
+    this.bytes = 0;
+    this.wake();
+  }
+
+  async take(): Promise<DeskEvent | null> {
+    for (;;) {
+      const event = this.buffer.shift();
+      if (event !== undefined) {
+        this.bytes -= JSON.stringify(event).length;
+        return event;
+      }
+      if (this.closed) return null;
+      await new Promise<void>((resolve) => {
+        this.waiter = resolve;
+      });
+    }
+  }
+
+  private wake(): void {
+    const waiter = this.waiter;
+    this.waiter = null;
+    waiter?.();
+  }
+}
+
+export class EventsHub {
+  // Wiring point for later tasks (Git snapshots); no-ops by default.
+  hooks: EventsHooks = {};
+
+  private readonly deps: EventsHubDeps;
+  private readonly log: (message: string) => void;
+  private readonly streams = new Map<string, UserStream>();
+  private closed = false;
+
+  constructor(deps: EventsHubDeps) {
+    this.deps = deps;
+    this.log = deps.log ?? ((message) => console.warn(message));
+  }
+
+  // One upstream per configured user, whether or not a browser is connected.
+  register(user: UserContext): void {
+    if (this.closed || this.streams.has(user.config.id)) return;
+    const canonical = this.deps.userFor(user.config.id) ?? user;
+    const tracker = this.deps.readinessFor(canonical);
+    const stream: UserStream = {
+      user: canonical,
+      client: this.deps.clientFor(canonical),
+      tracker,
+      unsubscribeReadiness: () => {},
+      upstream: null,
+      subscribers: new Set(),
+      running: new Set(),
+      sessions: new Map(),
+      summaries: new Map(),
+      subagents: new Map(),
+      queue: Promise.resolve(),
+    };
+    stream.unsubscribeReadiness = tracker.subscribe((state) => {
+      this.emit(stream, { type: "opencode.status", state });
+    });
+    stream.upstream = subscribeUpstream(
+      stream.client,
+      {
+        onEvent: (event) => this.enqueue(stream, event),
+        onStateChange: (connected) => {
+          this.deps.onUpstreamState?.(canonical, connected);
+          // The event stream connected: the model catalog may have filled in.
+          if (connected) void tracker.refresh();
+        },
+      },
+      {
+        ...(this.deps.upstream?.reconnectDelayMs !== undefined
+          ? { reconnectDelayMs: this.deps.upstream.reconnectDelayMs }
+          : {}),
+        log: this.log,
+      },
+    );
+    this.streams.set(user.config.id, stream);
+  }
+
+  // A browser's view of the user's events. The first event is the current
+  // OpenCode state, then every change until close().
+  subscribe(user: UserContext): EventSubscription {
+    this.register(user);
+    const stream = this.streams.get(user.config.id);
+    const subscriber = new Subscriber();
+    if (stream === undefined) {
+      subscriber.close();
+    } else {
+      stream.subscribers.add(subscriber);
+    }
+    const drain = async function* (): AsyncGenerator<DeskEvent> {
+      try {
+        if (stream !== undefined) {
+          const snapshot = deskEventSchema.safeParse({
+            type: "opencode.status",
+            state: stream.tracker.state(),
+          });
+          if (snapshot.success) subscriber.push(snapshot.data);
+        }
+        for (;;) {
+          const event = await subscriber.take();
+          if (event === null) return;
+          yield event;
+        }
+      } finally {
+        stream?.subscribers.delete(subscriber);
+        subscriber.close();
+      }
+    };
+    return Object.assign(drain(), { close: () => subscriber.close() });
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    const streams = [...this.streams.values()];
+    this.streams.clear();
+    for (const stream of streams) {
+      stream.unsubscribeReadiness();
+      for (const subscriber of stream.subscribers) subscriber.close();
+      stream.subscribers.clear();
+    }
+    await Promise.all(streams.map((stream) => stream.upstream?.stop() ?? Promise.resolve()));
+    // The app is shutting down; stop the shared readiness trackers so no poll
+    // timer survives it.
+    for (const stream of streams) stream.tracker.dispose();
+  }
+
+  private enqueue(stream: UserStream, event: NativeEvent): void {
+    stream.queue = stream.queue
+      .then(() => this.handle(stream, event))
+      .catch(() => {
+        // One failed refetch or shape must not end the stream.
+        this.log(`dropped a ${event.type} event after an error`);
+      });
+  }
+
+  private async handle(stream: UserStream, event: NativeEvent): Promise<void> {
+    if (this.closed) return;
+    const type = event.type;
+    if (type === "model.updated") {
+      await stream.tracker.refresh();
+      return;
+    }
+    if (type === "location.shutdown") return;
+    if (type === "filesystem.changed") {
+      this.handleFileChanged(stream, event);
+      return;
+    }
+
+    const data = record(event.data);
+    // The stream is global for the server: an event of a session outside this
+    // user's workspace belongs to nobody here and is ignored silently.
+    const directory = event.location?.directory;
+    const sessionID = textField(data, "sessionID");
+    if (sessionID !== null && typeof directory === "string") {
+      if (!inside(stream.user.workspace, directory)) return;
+    }
+
+    switch (type) {
+      case "session.created": {
+        if (sessionID === null) return;
+        const parentID = textField(data, "parentID");
+        if (parentID !== null) {
+          stream.sessions.set(sessionID, { parentID });
+          await this.emitSubagents(stream, parentID);
+          return;
+        }
+        await this.refreshSession(stream, sessionID);
+        return;
+      }
+      case "session.renamed":
+      case "session.moved": {
+        if (sessionID === null) return;
+        await this.refreshSession(stream, sessionID);
+        return;
+      }
+      case "session.deleted": {
+        if (sessionID === null) return;
+        const meta = stream.sessions.get(sessionID);
+        stream.running.delete(sessionID);
+        stream.sessions.delete(sessionID);
+        stream.summaries.delete(sessionID);
+        if (meta?.parentID != null) {
+          await this.emitSubagents(stream, meta.parentID);
+          return;
+        }
+        this.emit(stream, { type: "conversation.deleted", id: sessionId(sessionID) });
+        return;
+      }
+      case "session.execution.started": {
+        if (sessionID === null) return;
+        stream.running.add(sessionID);
+        await this.refreshSession(stream, sessionID);
+        return;
+      }
+      case "session.execution.succeeded":
+      case "session.execution.failed":
+      case "session.execution.interrupted": {
+        if (sessionID === null) return;
+        stream.running.delete(sessionID);
+        const session = await this.refreshSession(stream, sessionID);
+        if (session !== null) {
+          const outcome: TurnOutcome =
+            type === "session.execution.succeeded"
+              ? "succeeded"
+              : type === "session.execution.failed"
+                ? "failed"
+                : "interrupted";
+          this.turnEnded(stream, session, outcome);
+        }
+        return;
+      }
+      case "session.idle": {
+        if (sessionID === null) return;
+        // The terminal execution event owns the update; idle only clears the
+        // running hint (a server may emit either, or both).
+        stream.running.delete(sessionID);
+        await this.refreshSession(stream, sessionID);
+        return;
+      }
+      case "session.inbox.enqueued": {
+        if (sessionID === null) return;
+        // Pending changes are not part of a summary; the browser reloads the
+        // conversation, so the event is emitted even when nothing else moved.
+        await this.refreshSession(stream, sessionID, { force: true });
+        return;
+      }
+      case "session.text.delta": {
+        const assistantMessageID = textField(data, "assistantMessageID");
+        const delta = textField(data, "delta");
+        if (sessionID === null || assistantMessageID === null || delta === null) return;
+        if (await this.isChild(stream, sessionID)) return;
+        this.emit(stream, {
+          type: "text.delta",
+          conversationId: sessionId(sessionID),
+          messageId: messageId(assistantMessageID),
+          delta,
+        });
+        return;
+      }
+      case "session.text.started":
+      case "session.text.ended":
+      case "session.tool.called":
+      case "session.tool.success":
+      case "session.tool.failed":
+      case "session.step.ended": {
+        if (sessionID === null) return;
+        await this.emitMessage(stream, sessionID, textField(data, "assistantMessageID"));
+        return;
+      }
+      case "session.inbox.delivered": {
+        if (sessionID === null) return;
+        await this.emitMessage(stream, sessionID, textField(data, "inboxID"));
+        return;
+      }
+      case "form.created": {
+        const form = record(data?.form);
+        await this.emitForms(stream, textField(form, "sessionID"));
+        return;
+      }
+      case "form.replied":
+      case "form.cancelled": {
+        await this.emitForms(stream, sessionID);
+        return;
+      }
+      default:
+        // Unknown event types and success-only native events are ignored.
+        return;
+    }
+  }
+
+  // Refetch one session and write its summary, or its parent's subagent list
+  // when it is a child. A session that vanished between the event and this
+  // call (a 404) is dropped by the per-event catch.
+  private async refreshSession(
+    stream: UserStream,
+    nativeSessionID: string,
+    options: { force?: boolean } = {},
+  ): Promise<SessionInfo | null> {
+    const session = await stream.client.getSession(nativeSessionID);
+    const parentID = session.parentID ?? null;
+    stream.sessions.set(nativeSessionID, { parentID });
+    if (parentID !== null) {
+      await this.emitSubagents(stream, parentID);
+      return session;
+    }
+    const summary = shapeSummary(session, stream.running);
+    const serialized = JSON.stringify(summary);
+    if (options.force !== true && stream.summaries.get(nativeSessionID) === serialized) {
+      return session;
+    }
+    stream.summaries.set(nativeSessionID, serialized);
+    this.emit(stream, { type: "conversation.updated", conversation: summary });
+    return session;
+  }
+
+  // The children of one parent as the browser shows them. A child is never a
+  // conversation of its own.
+  private async emitSubagents(stream: UserStream, parentNativeID: string): Promise<void> {
+    const children = await stream.client.listChildren(parentNativeID);
+    for (const child of children) {
+      stream.sessions.set(child.id, { parentID: parentNativeID });
+    }
+    const subagents = shapeSubagents(children, stream.running);
+    const serialized = JSON.stringify(subagents);
+    if (stream.subagents.get(parentNativeID) === serialized) return;
+    stream.subagents.set(parentNativeID, serialized);
+    this.emit(stream, {
+      type: "subagents.updated",
+      conversationId: sessionId(parentNativeID),
+      subagents,
+    });
+  }
+
+  private async emitMessage(
+    stream: UserStream,
+    nativeSessionID: string,
+    nativeMessageID: string | null,
+  ): Promise<void> {
+    if (nativeMessageID === null) return;
+    if (await this.isChild(stream, nativeSessionID)) return;
+    // The mock has no single-message route; reading the page and finding the
+    // message works against both the mock and the real server.
+    const page = await stream.client.listMessages(nativeSessionID, "asc");
+    const native = page.data.find((message) => message.id === nativeMessageID);
+    if (native === undefined) return;
+    const shaped = shapeMessages([native], { running: stream.running.has(nativeSessionID) });
+    const message = shaped.messages[0];
+    if (message === undefined) return;
+    this.emit(stream, {
+      type: "message.updated",
+      conversationId: sessionId(nativeSessionID),
+      message,
+    });
+  }
+
+  private async emitForms(stream: UserStream, nativeSessionID: string | null): Promise<void> {
+    if (nativeSessionID === null) return;
+    if (await this.isChild(stream, nativeSessionID)) return;
+    const forms = await stream.client.listForms(nativeSessionID);
+    this.emit(stream, {
+      type: "forms.updated",
+      conversationId: sessionId(nativeSessionID),
+      forms: shapeForms(forms),
+    });
+  }
+
+  // Whether a native session is a child. Learned from events and refetches;
+  // an unknown session is fetched once.
+  private async isChild(stream: UserStream, nativeSessionID: string): Promise<boolean> {
+    const cached = stream.sessions.get(nativeSessionID);
+    if (cached !== undefined) return cached.parentID !== null;
+    const session = await stream.client.getSession(nativeSessionID);
+    const parentID = session.parentID ?? null;
+    stream.sessions.set(nativeSessionID, { parentID });
+    return parentID !== null;
+  }
+
+  private turnEnded(stream: UserStream, session: SessionInfo, outcome: TurnOutcome): void {
+    const user = this.deps.userFor(stream.user.config.id) ?? stream.user;
+    this.hooks.onTurnEnd?.(user, session.location.directory, outcome);
+  }
+
+  private handleFileChanged(stream: UserStream, event: NativeEvent): void {
+    const data = record(event.data);
+    const nativePath = textField(data, "file");
+    const directory = event.location?.directory;
+    const user = this.deps.userFor(stream.user.config.id) ?? stream.user;
+    const projectID =
+      typeof directory === "string" ? this.deps.projectForDirectory(user, directory) : null;
+    const projectDir = projectID === null ? null : user.projectDir(projectID);
+    this.hooks.onFileChanged?.(user, projectDir, nativePath);
+    if (projectID === null) return;
+    this.emit(stream, {
+      type: "files.changed",
+      project: projectID,
+      path: projectRelative(projectDir, nativePath),
+    });
+  }
+
+  private emit(stream: UserStream, event: DeskEvent): void {
+    const parsed = deskEventSchema.safeParse(event);
+    if (!parsed.success) {
+      // Never log the payload: it may carry user content.
+      this.log(`dropped a ${event.type} event that does not match the contract`);
+      return;
+    }
+    for (const subscriber of stream.subscribers) subscriber.push(parsed.data);
+  }
+}
