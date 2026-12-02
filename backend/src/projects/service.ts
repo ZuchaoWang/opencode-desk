@@ -7,9 +7,12 @@ import { DeskError } from "../common/errors.js";
 import { validateProjectName } from "./names.js";
 
 // Project access over the filesystem. OpenCode owns conversations, so the
-// conversation count stays 0 here; Task 3 fills it from the native session list.
+// service itself never counts them: the caller can supply a counter callback
+// (built on the conversation service's cached list) when it needs counts.
+export type ConversationCount = (projectId: string) => Promise<number>;
+
 export type ProjectService = {
-  list(user: UserContext): Promise<ProjectSummary[]>;
+  list(user: UserContext, conversationCount?: ConversationCount): Promise<ProjectSummary[]>;
   create(user: UserContext, name: string): Promise<ProjectSummary>;
   // Absolute project directory for a valid, existing project, else null.
   resolveDir(user: UserContext, projectId: string): string | null;
@@ -32,7 +35,7 @@ async function projectNames(user: UserContext): Promise<string[]> {
 
 export function createProjectService(): ProjectService {
   return {
-    async list(user) {
+    async list(user, conversationCount) {
       const names = await projectNames(user);
       if (!names.includes("default")) {
         // The permanent project exists in every workspace; create it on demand
@@ -40,7 +43,7 @@ export function createProjectService(): ProjectService {
         await mkdir(user.projectDir("default"), { recursive: true, mode: PROJECT_MODE });
         names.push("default");
       }
-      return names
+      const summaries = names
         .map(
           (name): ProjectSummary => ({
             id: name,
@@ -53,6 +56,13 @@ export function createProjectService(): ProjectService {
           if (a.permanent !== b.permanent) return a.permanent ? -1 : 1;
           return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
         });
+      if (conversationCount === undefined) return summaries;
+      return Promise.all(
+        summaries.map(async (project) => ({
+          ...project,
+          conversationCount: await conversationCount(project.id),
+        })),
+      );
     },
 
     async create(user, name) {
