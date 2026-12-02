@@ -541,10 +541,19 @@ export function enqueuePrompt(
   session.promptIndex.set(item.id, item);
   state.promptOwners.set(item.id, session.id);
   session.inbox.push(item);
+  // The event carries the slim item the native server emits (recorded
+  // Session.Inbox.Item: type, payload, delivery); the full item with id,
+  // sessionID and time is what the inbox and the prompt response return.
   state.emitFor(
     session,
     "session.inbox.enqueued",
-    { sessionID: session.id, inboxID: item.id, item },
+    {
+      sessionID: session.id,
+      inboxID: item.id,
+      // The event carries the slim recorded Session.Inbox.Item; the full
+      // record (id, sessionID, time) is what the prompt endpoint returns.
+      item: { type: item.type, payload: item.payload, delivery: item.delivery },
+    },
     true,
   );
   deliverNext(state, session);

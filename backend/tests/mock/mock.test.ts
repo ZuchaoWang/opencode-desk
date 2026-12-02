@@ -278,8 +278,15 @@ function sortedKeys(value: unknown): string[] {
 }
 
 // Asserts every captured frame against the recorded shapes: envelope keys,
-// exact data key set, durable presence/absence with version 1, and the
-// session directory location.
+// exact data key set, durable presence/absence with the recorded version (1,
+// or 2 for tool results and session deletion), and the session directory
+// location.
+const DURABLE_VERSION_2: ReadonlySet<string> = new Set([
+  "session.tool.success",
+  "session.tool.failed",
+  "session.deleted",
+]);
+
 function checkFrames(frames: NativeEvent[]): void {
   const seen = new Map<string, NativeEvent>();
   for (const frame of frames) {
@@ -308,7 +315,9 @@ function checkFrames(frames: NativeEvent[]): void {
         "version",
       ]);
       const durable = asRecord(frame.durable);
-      expect(durable.version, `durable.version of ${type}`).toBe(1);
+      expect(durable.version, `durable.version of ${type}`).toBe(
+        DURABLE_VERSION_2.has(type) ? 2 : 1,
+      );
       expect(typeof durable.seq, `durable.seq of ${type}`).toBe("number");
       const sessionID = asRecord(frame.data).sessionID;
       if (typeof sessionID === "string")
@@ -319,9 +328,9 @@ function checkFrames(frames: NativeEvent[]): void {
   }
   const enqueued = seen.get("session.inbox.enqueued");
   if (enqueued !== undefined) {
-    // Session.Inbox.User requires id, sessionID, time, type, payload, delivery.
+    // Session.Inbox.Item is exactly { type, payload, delivery }.
     const item = asRecord(asRecord(enqueued.data).item);
-    expect(sortedKeys(item)).toEqual(["delivery", "id", "payload", "sessionID", "time", "type"]);
+    expect(sortedKeys(item)).toEqual(["delivery", "payload", "type"]);
     expect(item.delivery === "steer" || item.delivery === "queue").toBe(true);
   }
 }
@@ -1254,160 +1263,6 @@ test("setBehavior works over HTTP with the durationMs form", async () => {
     expect(Object.keys(active)).toEqual(["ses_hang"]);
   });
   // and resolves to a succeeded turn afterwards
-  await eventually(async () => {
-    const messages = asArray(
-      asRecord((await api(mock, "GET", "/api/session/ses_hang/message?order=asc")).body).data,
-    );
-    expect(messages.at(-1)).toMatchObject({ type: "idle", outcome: "succeeded" });
-  });
-});
-
-test("steer delivery lands at the next step boundary inside the same turn", async () => {
-  const mock = await start();
-  const events = await EventStream.open(mock);
-  await api(mock, "POST", "/api/session", {
-    id: "ses_steer",
-    location: { directory: "/tmp/opencode-mock/steer" },
-  });
-  controlSession(mock, "ses_steer").script([
-    { type: "text", text: "before" },
-    { type: "wait", ms: 150 },
-    { type: "text", text: "after" },
-  ]);
-  await api(mock, "POST", "/api/session/ses_steer/prompt", { text: "first" });
-  // Park inside the wait step before steering.
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  const second = await api(mock, "POST", "/api/session/ses_steer/prompt", { text: "second" });
-  expect(second.status).toBe(200);
-  // steer is the default delivery
-  expect(asRecord(asRecord(second.body).data).delivery).toBe("steer");
-  const steeredId = asRecord(asRecord(second.body).data).id;
-  await events.waitFor("session.idle");
-  const messages = asArray(
-    asRecord((await api(mock, "GET", "/api/session/ses_steer/message?order=asc")).body).data,
-  );
-  // one idle record for the whole turn; the steered user message sits
-  // between the two assistant messages
-  expect(messages.filter((m) => asRecord(m).type === "idle")).toHaveLength(1);
-  expect(messages.map((m) => asRecord(m).type)).toEqual([
-    "user",
-    "assistant",
-    "user",
-    "assistant",
-    "idle",
-  ]);
-  const firstAssistant = asRecord(messages[1]);
-  expect(firstAssistant.finish).toBe("tool-calls");
-  expect(typeof asRecord(firstAssistant.time).completed).toBe("number");
-  expect(asRecord(messages[2])).toMatchObject({ type: "user", text: "second" });
-  const secondAssistant = asRecord(messages[3]);
-  expect(
-    asArray(secondAssistant.content)
-      .map((p) => asRecord(p).text)
-      .join(""),
-  ).toBe("after");
-  // inbox.delivered for the steered item precedes session.idle
-  const deliveredIndex = events.frames.findIndex(
-    (e) => e.type === "session.inbox.delivered" && asRecord(e.data).inboxID === steeredId,
-  );
-  const idleIndex = events.frames.findIndex((e) => e.type === "session.idle");
-  expect(deliveredIndex).toBeGreaterThan(-1);
-  expect(deliveredIndex).toBeLessThan(idleIndex);
-  await events.close();
-});
-
-test("queue delivery waits for the idle record and starts a second turn", async () => {
-  const mock = await start();
-  const events = await EventStream.open(mock);
-  await api(mock, "POST", "/api/session", {
-    id: "ses_q2",
-    location: { directory: "/tmp/opencode-mock/queue2" },
-  });
-  controlSession(mock, "ses_q2").script([
-    { type: "text", text: "before" },
-    { type: "wait", ms: 150 },
-    { type: "text", text: "after" },
-  ]);
-  await api(mock, "POST", "/api/session/ses_q2/prompt", { text: "first" });
-  await new Promise((resolve) => setTimeout(resolve, 40));
-  const second = await api(mock, "POST", "/api/session/ses_q2/prompt", {
-    text: "second",
-    delivery: "queue",
-  });
-  expect(asRecord(asRecord(second.body).data).delivery).toBe("queue");
-  const queuedId = asRecord(asRecord(second.body).data).id;
-  // still queued while the first turn is running
-  const inboxDuring = asArray(
-    asRecord((await api(mock, "GET", "/api/session/ses_q2/inbox")).body).data,
-  );
-  expect(inboxDuring).toHaveLength(1);
-  await events.waitFor("session.idle");
-  // the queued item is delivered only after the first idle record
-  const firstIdleIndex = events.frames.findIndex((e) => e.type === "session.idle");
-  const deliveredIndex = events.frames.findIndex(
-    (e) => e.type === "session.inbox.delivered" && asRecord(e.data).inboxID === queuedId,
-  );
-  expect(deliveredIndex).toBeGreaterThan(firstIdleIndex);
-  let messages: unknown[] = [];
-  await eventually(async () => {
-    messages = asArray(
-      asRecord((await api(mock, "GET", "/api/session/ses_q2/message?order=asc")).body).data,
-    );
-    expect(messages.filter((m) => asRecord(m).type === "idle")).toHaveLength(2);
-  });
-  expect(messages.map((m) => asRecord(m).type)).toEqual([
-    "user",
-    "assistant",
-    "idle",
-    "user",
-    "assistant",
-    "idle",
-  ]);
-  await events.close();
-});
-
-test("finish() lets the next queued turn run to completion", async () => {
-  const mock = await start();
-  await api(mock, "POST", "/api/session", {
-    id: "ses_fin2",
-    location: { directory: "/tmp/opencode-mock/finish2" },
-  });
-  controlSession(mock, "ses_fin2").script([{ type: "wait", ms: 400 }]);
-  await api(mock, "POST", "/api/session/ses_fin2/prompt", { text: "first" });
-  await api(mock, "POST", "/api/session/ses_fin2/prompt", { text: "second", delivery: "queue" });
-  controlSession(mock, "ses_fin2").finish("succeeded");
-  await eventually(async () => {
-    const messages = asArray(
-      asRecord((await api(mock, "GET", "/api/session/ses_fin2/message?order=asc")).body).data,
-    );
-    const idles = messages.filter((m) => asRecord(m).type === "idle");
-    expect(idles).toHaveLength(2);
-    for (const idle of idles) expect(asRecord(idle).outcome).toBe("succeeded");
-    const assistants = messages.filter((m) => asRecord(m).type === "assistant");
-    expect(assistants).toHaveLength(2);
-    for (const a of assistants) {
-      expect(typeof asRecord(asRecord(a).time).completed).toBe("number");
-    }
-  });
-  const active = asRecord(asRecord((await api(mock, "GET", "/api/session/active")).body).data);
-  expect(active).toEqual({});
-});
-
-test("setBehavior works over HTTP with the durationMs form", async () => {
-  const mock = await start();
-  await api(mock, "POST", "/api/session", {
-    id: "ses_hang",
-    location: { directory: "/tmp/opencode-mock/hang" },
-  });
-  expect(
-    await controlCall(mock, "setBehavior", { sessionId: "ses_hang", durationMs: 120 }),
-  ).toBeNull();
-  await api(mock, "POST", "/api/session/ses_hang/prompt", { text: "delayed" });
-  // running for the duration, then resolves into a succeeded turn
-  await eventually(async () => {
-    const active = asRecord(asRecord((await api(mock, "GET", "/api/session/active")).body).data);
-    expect(Object.keys(active)).toEqual(["ses_hang"]);
-  });
   await eventually(async () => {
     const messages = asArray(
       asRecord((await api(mock, "GET", "/api/session/ses_hang/message?order=asc")).body).data,
