@@ -494,6 +494,31 @@ test("SIMPLE_REPLY streams deltas into the transcript and ends with a succeeded 
   await events.close();
 });
 
+test("serves one stored message by id and rejects an unknown message id", async () => {
+  const mock = await start();
+  const events = await EventStream.open(mock);
+  await api(mock, "POST", "/api/session", {
+    id: "ses_one_msg",
+    location: { directory: "/tmp/opencode-mock/one-message" },
+  });
+  controlSession(mock, "ses_one_msg").script(SIMPLE_REPLY);
+  await api(mock, "POST", "/api/session/ses_one_msg/prompt", { text: "hello" });
+  await events.waitFor("session.idle");
+
+  const page = await api(mock, "GET", "/api/session/ses_one_msg/message?order=asc");
+  const user = asRecord(asArray(asRecord(page.body).data)[0]);
+  const one = await api(mock, "GET", `/api/session/ses_one_msg/message/${String(user.id)}`);
+  expect(one.status).toBe(200);
+  const message = nativeMessageSchema.parse(asRecord(one.body).data);
+  expect(message.id).toBe(user.id);
+  expect(message.type).toBe("user");
+
+  const missing = await api(mock, "GET", "/api/session/ses_one_msg/message/msg_doesnotexist");
+  expect(missing.status).toBe(404);
+  expect(asRecord(missing.body)._tag).toBe("MessageNotFoundError");
+  await events.close();
+});
+
 test("queues prompts during a turn and delivers them in order afterwards", async () => {
   const mock = await start();
   await api(mock, "POST", "/api/session", {
