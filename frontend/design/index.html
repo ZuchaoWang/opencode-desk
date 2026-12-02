@@ -20,7 +20,7 @@
         <button type="button" class="link-btn" data-action="new-project">＋ <span data-i18n="New project">New project</span></button>
       </div>
 
-      <nav class="projects" id="sidebarProjects" data-testid="app-sidebar-projects" aria-label="Projects"></nav>
+      <nav class="projects" id="sidebarProjects" data-testid="app-sidebar-projects" aria-label="Projects" data-i18n-aria="Projects"></nav>
 
       <div class="sidefoot">
         <button type="button" id="settingsNav" data-action="settings">⚙ <span data-i18n="Settings">Settings</span></button>
@@ -29,13 +29,13 @@
 
     <main class="main">
       <header class="top" data-testid="app-header">
-        <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation">☰</button>
+        <button type="button" class="mobilebtn" data-action="toggle-sidebar" aria-label="Toggle navigation" data-i18n-aria="Toggle navigation">☰</button>
         <div class="titles">
           <div class="crumb" id="crumb"></div>
           <div class="heading" id="heading"></div>
         </div>
         <div class="online"><span class="dot"></span> <span data-i18n="Connected">Connected</span></div>
-        <button type="button" class="iconbtn" data-action="chat-menu" aria-label="Conversation menu" title="Conversation menu">•••</button>
+        <button type="button" class="iconbtn" data-action="chat-menu" aria-label="Conversation menu" title="Conversation menu" data-i18n-aria="Conversation menu" data-i18n-title="Conversation menu">•••</button>
       </header>
 
       <section class="scroll" id="scroll">
@@ -45,14 +45,14 @@
       <div class="composerwrap">
         <form class="composer" id="composer" data-testid="chat-composer">
           <textarea id="msg" rows="1" placeholder="Message OpenCode…" data-i18n-placeholder="Message OpenCode…"
-                    aria-label="Message"></textarea>
+                    aria-label="Message" data-i18n-aria="Message"></textarea>
           <div class="composebar">
             <span class="muted" data-i18n="Text only · Upload files in workspace">Text only · Upload files in workspace</span>
             <div class="actions">
-              <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop">■</button>
-              <button type="submit" class="send" id="sendBtn" aria-label="Send message">↑</button>
+              <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop" data-i18n-aria="Stop">■</button>
+              <button type="submit" class="send" id="sendBtn" aria-label="Send message" data-i18n-aria="Send message">↑</button>
               <button type="button" class="queue" data-action="queue" data-i18n-title="Queue message" title="Queue message"
-                      aria-label="Queue message">⌄</button>
+                      aria-label="Queue message" data-i18n-aria="Queue message">⌄</button>
             </div>
           </div>
         </form>
@@ -64,9 +64,9 @@
       <div class="righthead">
         <div class="righttitle">
           <span data-i18n="Workspace">Workspace</span>
-          <button type="button" class="mobilebtn" data-action="show-chat" aria-label="Close workspace">×</button>
+          <button type="button" class="mobilebtn" data-action="show-chat" aria-label="Close workspace" data-i18n-aria="Close workspace">×</button>
         </div>
-        <div class="tabs" role="tablist" aria-label="Workspace">
+        <div class="tabs" role="tablist" aria-label="Workspace" data-i18n-aria="Workspace">
           <button type="button" role="tab" id="tabFiles" aria-selected="true" aria-controls="files" data-action="panel-files"
                   class="tab selected" data-i18n="Files">Files</button>
           <button type="button" role="tab" id="tabStatus" aria-selected="false" aria-controls="status" data-action="panel-status"
@@ -77,7 +77,7 @@
       <section class="panel hidden" id="status" role="tabpanel" aria-labelledby="tabStatus" data-testid="workspace-status"></section>
     </aside>
 
-    <nav class="mobilebar" data-testid="mobile-nav" aria-label="Conversation views">
+    <nav class="mobilebar" data-testid="mobile-nav" aria-label="Conversation views" data-i18n-aria="Conversation views">
       <button type="button" id="navChat" class="on" data-action="show-chat"><b>◉</b> <span data-i18n="Chat">Chat</span></button>
       <button type="button" id="navFiles" data-action="panel-files"><b>▱</b> <span data-i18n="Files">Files</span></button>
       <button type="button" id="navStatus" data-action="panel-status"><b>◷</b> <span data-i18n="Status">Status</span></button>
@@ -103,7 +103,7 @@
         <p>The review is complete. I've organized the findings around treatment advances, clinical evidence, and remaining research questions. The initial slide deck is ready, and I'm checking the references and layout.</p>
         <div class="result">
           <div class="fileicon">PPTX</div>
-          <div><strong>diabetes_review.pptx</strong><div class="muted">output/ · 12 slides</div></div>
+          <div><strong>diabetes_review.pptx</strong><div class="muted">output/ · <span data-i18n="12 slides">12 slides</span></div></div>
           <button type="button" data-action="preview-file" data-path="output/diabetes_review.pptx"><span data-i18n="Preview">Preview</span> ↗</button>
         </div>
         <div class="activity">
@@ -140,9 +140,9 @@
           <small>Clinical evidence &amp; emerging therapies</small>
         </div>
         <div class="slidefoot">
-          <button type="button" data-action="slide-prev" aria-label="Previous slide">‹</button>
+          <button type="button" data-action="slide-prev" aria-label="Previous slide" data-i18n-aria="Previous slide">‹</button>
           <span data-slide>Slide 1 of 12</span>
-          <button type="button" data-action="slide-next" aria-label="Next slide">›</button>
+          <button type="button" data-action="slide-next" aria-label="Next slide" data-i18n-aria="Next slide">›</button>
         </div>
       </div>
       <div class="preview-fallback hidden" data-preview-fallback></div>
@@ -182,7 +182,7 @@
       <h4 data-i18n="Scheduled tasks · 1">Scheduled tasks · 1</h4>
       <div class="statusitem">
         <span>◷</span>
-        <div><strong>Check new publications</strong><div class="muted">Daily · 09:00</div></div>
+        <div><strong>Check new publications</strong><div class="muted"><span data-i18n="Daily">Daily</span> · 09:00</div></div>
         <span class="badge" data-i18n="Active">Active</span>
       </div>
     </div>
@@ -247,7 +247,7 @@
       <div class="project-summary" data-project-summary></div>
       <h2 data-i18n="Conversations">Conversations</h2>
       <input class="project-search" data-conversation-search placeholder="Search conversations…"
-             data-i18n-placeholder="Search conversations…" aria-label="Search conversations">
+             data-i18n-placeholder="Search conversations…" aria-label="Search conversations" data-i18n-aria="Search conversations">
       <div class="conversation-list" data-conversation-list></div>
     </div>
   </template>
@@ -287,7 +287,7 @@
           <strong data-i18n="Language">Language</strong>
           <div class="muted" data-i18n="Choose the interface language.">Choose the interface language.</div>
         </div>
-        <select id="languageSelect" aria-label="Language">
+        <select id="languageSelect" aria-label="Language" data-i18n-aria="Language">
           <option value="en">English</option>
           <option value="zh">简体中文</option>
         </select>

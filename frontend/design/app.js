@@ -70,6 +70,18 @@
     'Preview': '预览',
     'Working': '正在工作',
     'Today, 10:24 AM': '今天 10:24',
+    '12 slides': '12 张幻灯片',
+    'Daily': '每日',
+    'Toggle navigation': '切换导航',
+    'Conversation menu': '对话菜单',
+    'Message': '消息',
+    'Send message': '发送消息',
+    'Stop': '停止',
+    'Close workspace': '关闭工作区',
+    'Conversation views': '对话视图',
+    'Previous slide': '上一页',
+    'Next slide': '下一页',
+    'Search conversations': '搜索对话',
     'Steer': '尽快送达',
     'Queue': '排队中',
     'Stopped': '已停止',
@@ -195,7 +207,11 @@
     root.querySelectorAll('[data-i18n-title]').forEach((node) => {
       node.title = t(node.dataset.i18nTitle);
     });
+    root.querySelectorAll('[data-i18n-aria]').forEach((node) => {
+      node.setAttribute('aria-label', t(node.dataset.i18nAria));
+    });
     document.documentElement.lang = lang;
+    document.title = lang === 'zh' ? 'OpenCode Desk — 设计原型' : 'OpenCode Desk — Design prototype';
   }
 
   // --- toast ---
@@ -252,7 +268,7 @@
       const toggle = el('button', 'project-toggle', project.expanded ? '⌄' : '›');
       toggle.type = 'button';
       toggle.setAttribute('aria-expanded', String(Boolean(project.expanded)));
-      toggle.setAttribute('aria-label', project.expanded ? 'Collapse project' : 'Expand project');
+      toggle.setAttribute('aria-label', t(project.expanded ? 'Collapse project' : 'Expand project'));
       toggle.addEventListener('click', () => {
         project.expanded = !project.expanded;
         saveProjects();
