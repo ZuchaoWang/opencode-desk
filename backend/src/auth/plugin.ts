@@ -48,7 +48,11 @@ class LoginRateLimiter {
   private recent(key: string): number[] {
     const cutoff = Date.now() - RATE_WINDOW_MS;
     const recent = (this.failures.get(key) ?? []).filter((at) => at > cutoff);
-    this.failures.set(key, recent);
+    if (recent.length === 0) {
+      this.failures.delete(key);
+    } else {
+      this.failures.set(key, recent);
+    }
     return recent;
   }
 

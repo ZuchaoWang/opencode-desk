@@ -179,9 +179,20 @@ export class OpenCodeClient {
       headers: { authorization: this.authorization },
     });
     if (!response.ok || response.body === null) {
+      // Same error envelope as the JSON endpoints, so callers see the native tag.
+      let tag: string | undefined;
+      let message: string | undefined;
+      try {
+        const body = (await response.json()) as Record<string, unknown>;
+        if (typeof body._tag === "string") tag = body._tag;
+        if (typeof body.message === "string") message = body.message;
+      } catch {
+        // A non-JSON error body is fine; the status identifies the failure.
+      }
       throw new OpenCodeError("http", {
         status: response.status,
-        message: `the OpenCode event stream answered with status ${response.status}`,
+        tag,
+        message: message ?? `the OpenCode event stream answered with status ${response.status}`,
       });
     }
     for await (const frame of parseSseStream(response.body)) {

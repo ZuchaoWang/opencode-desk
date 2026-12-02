@@ -62,6 +62,9 @@ beforeAll(async () => {
     payload: { username: "bob", password: "correct horse" },
   });
   bobToken = loginResponseSchema.parse(bobLogin.json()).token;
+  // The shared "Analysis" project exists before any test, so each `it`
+  // (including the case-conflict one) passes on its own.
+  await create("Analysis");
 });
 
 afterAll(async () => {
@@ -79,7 +82,7 @@ const create = (name: string): Promise<unknown> =>
 
 describe("project routes", () => {
   it("creates a project directory and lists the default project first", async () => {
-    const created = (await create("Analysis")) as {
+    const created = (await create("Review")) as {
       statusCode: number;
       json: () => unknown;
       headers: Record<string, unknown>;
@@ -87,13 +90,13 @@ describe("project routes", () => {
     expect(created.statusCode).toBe(201);
     const body = projectResponseSchema.parse(created.json());
     expect(body.project).toEqual({
-      id: "Analysis",
-      name: "Analysis",
+      id: "Review",
+      name: "Review",
       permanent: false,
       conversationCount: 0,
     });
     expect(body.conversations).toEqual([]);
-    expect(statSync(join(homeRoot, "user-01", "workspace", "Analysis")).isDirectory()).toBe(true);
+    expect(statSync(join(homeRoot, "user-01", "workspace", "Review")).isDirectory()).toBe(true);
     expect(created.headers["content-security-policy"]).toBe(HTML_CSP);
     expect(created.headers["x-content-type-options"]).toBe("nosniff");
 
@@ -104,7 +107,11 @@ describe("project routes", () => {
     });
     expect(list.statusCode).toBe(200);
     const projects = projectsResponseSchema.parse(list.json());
-    expect(projects.projects.map((project) => project.id)).toEqual(["default", "Analysis"]);
+    expect(projects.projects.map((project) => project.id)).toEqual([
+      "default",
+      "Analysis",
+      "Review",
+    ]);
     expect(projects.projects[0]).toMatchObject({ permanent: true });
   });
 
@@ -158,7 +165,7 @@ describe("project routes", () => {
     expect(projects.projects.map((project) => project.id)).toEqual(["default"]);
   });
 
-  it("refuses a body over 1 MiB with 413", async () => {
+  it("rejects a body over 1 MiB with 413", async () => {
     const response = await app.inject({
       method: "POST",
       url: "/api/projects",
@@ -167,5 +174,39 @@ describe("project routes", () => {
     });
     expect(response.statusCode).toBe(413);
     expect(response.json()).toMatchObject({ error: "too_large" });
+  });
+
+  it("rejects an unparseable JSON body with 400 and no internals", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { authorization: `Bearer ${aliceToken}`, "content-type": "application/json" },
+      payload: "{not json",
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: "invalid_request" });
+    // The parser's message can echo body fragments; the browser gets a generic one.
+    expect(response.json()).toEqual({
+      error: "invalid_request",
+      message: "the request is invalid",
+    });
+    expect(response.headers["content-security-policy"]).toBe(HTML_CSP);
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("rejects a non-JSON content type with 415", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { authorization: `Bearer ${aliceToken}`, "content-type": "text/plain" },
+      payload: "Analysis",
+    });
+    expect(response.statusCode).toBe(415);
+    expect(response.json()).toEqual({
+      error: "unsupported",
+      message: "the request content type is not supported",
+    });
+    expect(response.headers["content-security-policy"]).toBe(HTML_CSP);
+    expect(response.headers["x-content-type-options"]).toBe("nosniff");
   });
 });
