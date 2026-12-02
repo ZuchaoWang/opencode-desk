@@ -19,7 +19,7 @@ OpenCode Desk is in design and planning. These documents define what the product
 ## project/
 
 - [mission.md](project/mission.md) — what the project is for, who it serves, what is in and out of scope.
-- [status.md](project/status.md) — current stage, dated decisions, open questions, next tasks.
+- [status.md](project/status.md) — current stage, dated decisions, what is still to validate, next tasks.
 - [usage_scenarios.md](project/usage_scenarios.md) — concrete situations with goal, action, and observable result.
 - [concepts.md](project/concepts.md) — active vocabulary and where each term appears.
 - [ui_design.md](project/ui_design.md) — page hierarchy with routes, per-page goals, and user interaction.

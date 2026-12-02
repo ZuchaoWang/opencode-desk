@@ -53,7 +53,7 @@ Unknown IDs redirect to `/#/`. A conversation route without a valid project memb
 - Projects list with their conversations, grouped and collapsible. The default project is always present and offers no rename or delete action.
 - Per conversation: title, last-activity time, and a status marker when the agent is running, waiting on a question, or failed.
 - Search filters across conversation titles and project names.
-- Project actions: create, delete (with explicit confirmation naming the directory), and copy its path. Rename is deferred.
+- Project actions: create, delete (with explicit confirmation naming the directory), and copy its path. Rename is not available in the initial release.
 - Collapsible on desktop; a drawer on mobile, closed after a selection.
 - Remaining visible while a conversation is open: the current item stays highlighted.
 
@@ -95,7 +95,7 @@ Unknown IDs redirect to `/#/`. A conversation route without a valid project memb
 - Supported formats: PDF (paginated), Word, PowerPoint, Excel, CSV/TSV, Markdown, images, plain text.
 - Read-only always. A download action is present for every file, whether or not a preview exists.
 - Unsupported or failed formats show a clear message and the download action, never a blank frame.
-- A preview reflects the file at open time; if the file changes, the user is offered a reload.
+- A preview refreshes when its source file changes, without the user reopening it. If a refresh fails, the user gets a manual reload instead of a stale frame.
 
 ### 6.2 Status
 

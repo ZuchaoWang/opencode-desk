@@ -53,4 +53,4 @@ Start at [docs/index.md](docs/index.md) for the documentation map. Coding agents
 
 ## Status
 
-Design and planning. Compatibility with OpenCode V2 has not been validated yet; see [status](docs/project/status.md) for open questions and next steps.
+Design and planning. Compatibility with OpenCode V2 has not been validated yet; see [status](docs/project/status.md) for decisions and next steps.

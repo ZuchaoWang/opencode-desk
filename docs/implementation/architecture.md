@@ -83,7 +83,7 @@ It is stateless with respect to conversations. Restarting it loses nothing but l
 
 The agent engine. Each holds its own configuration, credentials, session storage, and event stream. They are unmodified OpenCode V2 releases.
 
-A single shared server is preferred for simplicity, but personal LLM credentials and per-user configuration cannot be isolated inside one process, so the design assumes **one OpenCode process per user**, started on demand. The trade-off is memory per active user and is listed for validation in [status](../project/status.md).
+A single shared server is preferred for simplicity, but personal LLM credentials and per-user configuration cannot be isolated inside one process, so the design assumes **one OpenCode process per user**, started on demand. The trade-off is memory per active user; startup time, memory, and cross-process session listing are compatibility checks in §7.
 
 OpenCode servers are never exposed to browsers. The backend is the only client.
 
@@ -142,7 +142,7 @@ Files are the only exchange channel: users reference them by relative path in or
 
 ### 4.4 Previews
 
-A preview is produced on request from a project file and cached on the server, tied to that file and its content. Staleness detection is still open — including the case where an agent rewrites a file while its preview is open — but two rules hold: a changed file produces a fresh rendering, and a preview is always identified with the file it came from. Previews never modify the source and never replace the download.
+A preview is produced on request from a project file and cached on the server. It is regenerated when the file's modification time or size differs from what was recorded when the preview was produced, and a preview open in the browser refreshes after a file-change event. Previews never modify the source and never replace the download.
 
 ### 4.5 Credentials
 
@@ -152,7 +152,7 @@ A user's keys are written to their own credential file and supplied to their Ope
 
 Execution continues in OpenCode regardless of the browser. On return, the interface reloads the conversation, pending questions, permission requests, pending messages, subagent state, scheduled tasks, and connection state from native records. Nothing in the browser is authoritative for what happened.
 
-This is design intent that the compatibility work must confirm. Recovery after a **browser disconnect** relies on replay and is expected to work. Recovery across a **server restart** is a different question: whether an interrupted turn resumes, fails, or reports as interrupted is up to OpenCode and is not yet established. The interface must state which one happened rather than implying the other.
+This is design intent that the compatibility work must confirm. Recovery after a browser disconnect relies on replay and is expected to work. After a server restart the interface re-reads the session and reports the outcome OpenCode recorded; if the turn did not finish, it says so and offers retry. It never claims or attempts resumption on its own. Whether OpenCode can resume an interrupted turn is a compatibility question, not a behavior the interface assumes.
 
 ## 5. Integration scope
 
@@ -197,6 +197,7 @@ Before the architecture is final:
 
 - Project identification, creation, and session association through locations.
 - Concurrent execution across independent projects.
+- Startup time, memory, and session listing with one server process per user.
 - Concurrent use of different provider keys, and per-user configuration inheritance.
 - Credential precedence and reload behavior, including process restarts.
 - Durable event replay and recovery of pending questions, permissions, and messages.
