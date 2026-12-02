@@ -67,7 +67,7 @@ The backend stores no conversation data or browser sessions. See [Disconnection 
 
 The supervisor starts one foreground [`opencode serve`](https://opencode.ai/docs/cli/web#standalone) process per user at container startup, under that user's Linux account. Each server has its own home, loopback port, and database and serves all of the user's projects and conversations. The backend authenticates with a per-server control password.
 
-Servers remain running when users are idle. The supervisor restarts failed processes; OpenCode determines the outcome of an interrupted turn. See [Disconnection and recovery](#46-disconnection-and-recovery).
+Servers remain running when users are idle. The supervisor restarts failed processes with bounded startup retries ([deployment](deploy.md#12-starting-and-stopping)). Restarting a server is expected; resuming the interrupted turn is not attempted. See [Disconnection and recovery](#46-disconnection-and-recovery).
 
 ### 2.4 Storage
 
@@ -134,7 +134,7 @@ The administrator provisions the user's provider credentials in that user's home
 
 - **Browser disconnect:** OpenCode keeps running. On reconnect, Desk reloads the transcript and available execution state, including pending questions and messages, retries, subagents, and scheduled tasks. Desk reports browser connectivity separately from OpenCode availability.
 - **Backend restart:** OpenCode keeps running. The backend generates a new token-signing key, so all users sign in again before reconnecting.
-- **OpenCode server restart:** An active turn may be interrupted. Desk reloads the affected session and shows the outcome OpenCode reports. Normal turns end with an idle record that carries `succeeded`, `failed`, or `interrupted`. After a killed server, 2.4.3 recorded no outcome and left the last assistant message incomplete, so Desk reports the turn as unfinished instead of inferring a result. Desk does not resend the prompt.
+- **OpenCode server restart:** An active turn may be interrupted. Restarting the server is expected and supervised; resuming the turn is not attempted. Normal turns end with an idle record that carries `succeeded`, `failed`, or `interrupted`. After a killed server, 2.4.3 recorded no outcome and left the last assistant message incomplete, so Desk marks the turn interrupted and does not infer a result. Desk does not resend the prompt, because repeating it could repeat file changes or external calls. The user sends again when ready. Until the server answers again with its model catalog loaded, Status reports it as unavailable and Send is not available.
 
 ## 5. Integration scope
 
@@ -201,13 +201,13 @@ Still to check on the pinned release:
 - Automatic retries, and what Stop does to them and to running subagents.
 - Credential loading and reload, home and project configuration precedence, and effective provider, MCP, and plugin settings.
 - Whether the session event log replays stored events, which the probe did not observe.
-- Startup readiness: a model list can be empty briefly after start.
+- Whether queued inbox messages survive a killed server. Stop preserves them; the crash case was not tested.
 
 ### 7.2 Packaged deployment
 
 - **Process and storage isolation:** Start two servers in one container under separate accounts. Check independent provider credentials, databases, and loopback ports. Confirm that each rejects the other's control password. Verify that service restarts reuse the correct passwords without exposing them in logs or in another service's environment. Measure startup time and idle memory per server; the probe measured roughly 300 MB resident per idle server.
 - **Provisioning and file access:** Recreate the container with existing homes. Confirm stable IDs and ownership, failed startup on conflicting mappings, both workspace writers' access, cross-user denials, and `desk`'s inability to read private home directories. Check that project uploads, previews, and commits work, that file requests reject path escapes, and that Git and the converter cannot access another project or private home data.
-- **End-to-end recovery:** Verify that work and Git snapshots continue with no browser connected. Verify browser reconnect, backend restart with catch-up snapshots, and recovery after an OpenCode restart during a turn. Check that an uncertain first Send does not produce a duplicate session or prompt.
+- **End-to-end recovery:** Verify that work and Git snapshots continue with no browser connected. Verify browser reconnect, backend restart with catch-up snapshots, and recovery after an OpenCode restart during a turn. Check that an uncertain first Send does not produce a duplicate session or prompt, and that a Send during the catalog warm-up is refused instead of failing or choosing the wrong model.
 
 ## 8. Decisions
 

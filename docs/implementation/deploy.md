@@ -60,7 +60,11 @@ The privileged entrypoint prepares the container before the supervisor starts th
 3. Generate one random control password per OpenCode server. The privileged supervisor retains the password map in memory for the life of the container. It passes the map only to the backend and sets `OPENCODE_PASSWORD` separately for each server. A service restart reuses its credentials; a container restart generates a new set. Keep passwords out of generated files and logs, including OpenCode startup output.
 4. Start the backend as `desk` and each foreground `opencode serve` as its own user, with the correct supplementary groups, home directory, user-specific XDG paths, and loopback port. Send application and server logs to stdout and stderr for Docker to collect.
 
-Shutdown stops the backend and the OpenCode servers. History, credentials, and project files remain in the mounted homes. Handling a turn interrupted by shutdown is a [compatibility check](architecture.md#7-compatibility-to-validate).
+The supervisor runs one program for the backend and one for each user's `opencode serve`. A program restarts on unexpected exit. A failure during startup is retried a limited number of times, then the supervisor marks the program failed and stops trying; a server that starts and then crashes is restarted again, so a persistent crash loop keeps cycling until an operator intervenes. Each server restarts independently, so one user's crash leaves the others running. The container uses Docker's restart policy.
+
+After a restart, the backend waits for the server's info endpoint and a loaded model catalog before accepting a Send. The catalog is briefly empty on a fresh start, and a message sent in that window would fail or pick the wrong model. Until the server answers, Status reports it as unavailable. [Architecture §4.6](architecture.md#46-disconnection-and-recovery) defines this behavior; verifying it in the packaged deployment is a [deployment check](architecture.md#72-packaged-deployment).
+
+Shutdown stops the backend and the OpenCode servers. History, credentials, and project files remain in the mounted homes. A turn interrupted by shutdown follows the same behavior as a crashed server.
 
 ## 2. Persistent storage
 
@@ -228,5 +232,5 @@ From there, users research, investigate, analyze, and produce documents without 
 - The backend never reads provider keys, OpenCode configuration, or the private directories inside a home. Only the user's own OpenCode process reads those.
 - There is no central OpenCode policy. Permission rules and provider, MCP, and plugin definitions live in each user's home and can be changed by that user.
 - Git and document conversion run inside the same container with access limited to the project and any temporary files they need, as described in the [security boundary](architecture.md#6-security-boundary). Converted previews are stored in the container-local preview directory.
-- Independent process startup, account provisioning, UID mapping, filesystem permissions, concurrent execution, and restart recovery are the first integration tests. They are not yet validated.
+- Independent process startup, account provisioning, UID mapping, filesystem permissions, concurrent execution, and restart recovery in the packaged deployment are the first integration tests. The OpenCode behavior behind restart recovery was probed on 2.4.3; provisioning and supervision are not validated.
 - The pinned OpenCode release is the boundary of supported behavior. A different release is unsupported until the compatibility list in [architecture §7](architecture.md) is re-checked.

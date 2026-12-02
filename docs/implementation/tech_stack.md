@@ -51,7 +51,7 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 |---|---|
 | `node:24-bookworm-slim` base | Same Node line as development; Debian packages for LibreOffice, Git, fonts, and account and ACL tools. The [base image](https://github.com/nodejs/docker-node/blob/main/24/bookworm-slim/Dockerfile) already assigns `1000:1000` to `node`. Repurpose that account and group as `desk` during the image build and disable interactive login. |
 | Docker Compose | One command to build and run; matches the deployment goal in [deploy.md](deploy.md). |
-| supervisord (or equivalent) | One backend process as `desk` and one `opencode serve` per user, each server under its own Linux account with `HOME` and a fixed port, with restart behavior and logs. |
+| supervisord (or equivalent) | One backend process as `desk` and one `opencode serve` per user, each server under its own Linux account with `HOME` and a fixed port, with bounded restarts and logs. |
 
 ## 6. Testing
 

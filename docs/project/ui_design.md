@@ -252,7 +252,13 @@ An overall view of the current conversation:
 - Retries in progress.
 - Pending questions and execution errors when applicable.
 
-Status distinguishes a browser reconnect from an unavailable OpenCode server. A lost connection does not mean the agent stopped. When the current turn state is unavailable, the interface does not infer a result; it reloads the history and current state when OpenCode is reachable again.
+Status separates three things: this browser's connection, the availability of the user's OpenCode server, and the state of the current turn.
+
+- **Server unavailable:** OpenCode does not answer. The transcript stays as last loaded, Send is unavailable, and the draft is kept. Desk retries the connection and reloads history and current state when the server answers.
+- **Server restarted:** a turn that was running when the process died is marked interrupted. Its last assistant message is marked incomplete, and no result is inferred. The user can send again.
+- **Browser reconnected:** the server kept running. Reload the transcript and current state; a reconnect does not mean the turn stopped.
+
+While the server is unavailable or still loading its models, Status reports it and the composer cannot send. Nothing is inferred from the outage.
 
 ## 8. Settings
 
