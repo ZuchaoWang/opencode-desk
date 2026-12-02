@@ -9,7 +9,7 @@ OpenCode Desk is a thin web application in front of one or more OpenCode servers
 It covers:
 
 - The browser interface and its live connection to the backend.
-- Authentication, ownership checks, and per-user isolation.
+- Authentication, ownership checks, and per-user separation.
 - Adapter behavior between the browser and OpenCode's native API.
 - Project files, previews, and local Git history.
 
@@ -69,7 +69,7 @@ Its contract with the backend is a small HTTP API plus one live event stream per
 The only component with authority. Responsibilities:
 
 - **Identity** — authenticate a predefined account, keep the user signed in, and resolve every request to a user.
-- **Isolation** — bind each request to that user's workspace, projects, conversations, and OpenCode server. Reject anything outside it.
+- **Separation** — bind each request to that user's workspace, projects, conversations, and OpenCode server. Reject anything outside it.
 - **Adaptation** — expose the small surface the interface needs, over OpenCode's native API. Shape native responses into what the UI renders and drop what it must not see.
 - **Live updates** — hold the upstream event subscriptions, filter them per user, and fan them out to that user's connected browsers.
 - **Files** — list, upload, download, rename, delete, and preview inside the user's project directories, refusing traversal and symlink escapes.

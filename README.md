@@ -23,7 +23,7 @@ OpenCode Desk takes the direct route: a purpose-built web application on top of 
 - Projects that map directly to OpenCode projects and plain directories on disk.
 - Files exchanged through the project directory, with document previews for PDF, Office, Markdown, tables, and images.
 - Background execution that survives a closed browser, with state recovered from OpenCode's own records.
-- Multiple predefined users, each with a private workspace and their own LLM API keys.
+- Multiple predefined users, each with their own workspace and LLM API keys.
 - Automatic local Git history per project, invisible to the user.
 - A reproducible single-container deployment with persistent host storage.
 
@@ -43,7 +43,7 @@ Neither the Dockerfile nor the Compose file exists yet; this is the target for t
 docker compose up -d --build
 ```
 
-No prebuilt image, registry, external database, or companion service is required.
+No prebuilt application image or registry is required; the build uses the base image and system packages from public sources. There is no external database and no companion service.
 
 The [deployment specification](docs/implementation/deploy.md) covers the persistent directory layout, ports, adding and changing user accounts, configuring providers and the default model, setting a user's API keys, installing skills, MCP servers, and plugins, HTTPS through a reverse proxy, and backup, restore, upgrade, and rollback. Configuration stays server-side; the web interface only manages a user's own API keys.
 

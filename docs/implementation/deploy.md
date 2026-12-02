@@ -19,7 +19,7 @@ flowchart TD
 - The container carries the whole application: frontend, backend, a pinned OpenCode V2 release, and the runtime dependencies.
 - A reverse proxy in front terminates HTTPS. The container's port is not published to the internet.
 - The OpenCode server inside the container is never exposed to browsers; only the backend reaches it.
-- No prebuilt image or registry is involved. The administrator builds from source.
+- No prebuilt application image or project-specific registry is involved. The build still pulls its base image and system packages from public sources, or takes them from the Docker cache when the host already has them.
 
 The deployment requires no external database, execution service, Open WebUI, or Open Terminal installation.
 
@@ -125,8 +125,9 @@ Third-party skills, MCP servers, plugins, and LLM services are not bundled or ma
 
 ## 5. Backup, restore, upgrade
 
-- **Backup** — stop the stack first (`docker compose stop`), then copy `config/`, `credentials/`, `state/`, `workspaces/`, and `cache/` if the preview cache is worth keeping. Copying from a running container can catch a Git commit or a session write halfway; `SIGSTOP`-style pausing is not a consistent snapshot either. If downtime is unacceptable, take a filesystem-level snapshot (LVM, ZFS, btrfs, or a volume snapshot) of the same paths and treat the snapshot as the unit. Local Git history is part of the copy, not a substitute for it.
-- **Restore** — restore the same directories to a deployment of the same application version, then start. Conversation state and files come back together because OpenCode's records and the workspaces are restored as one unit.
+- **Backup** — stop the stack first (`docker compose stop`), then copy `config/`, `credentials/`, `state/`, `workspaces/`, and `cache/` if the preview cache is worth keeping. Copying from a running container can catch a Git commit or a session write halfway; `SIGSTOP`-style pausing is not a consistent snapshot either. This is the only procedure this document guarantees. Local Git history is part of the copy, not a substitute for it.
+- **Live backup, if downtime is unacceptable** — snapshot every persistent path at the same instant, not one after another: a single snapshot covering them, or a coordinated snapshot across the volumes, with `state/` and `workspaces/` in the same set. Independent snapshots taken minutes apart will restore conversation records and project files from different points in time, which breaks the pairing described under *Restore*. Validate the snapshot and a test restore on the target storage before relying on it.
+- **Restore** — restore the same directories to a deployment of the same application version, then start. Conversation state and files come back together because OpenCode's records and the workspaces are restored as one unit. If they were captured at different times, treat the result as unverified: check that the latest conversations' files exist before handing it back to users.
 - **Upgrade** — pull the new source, rebuild, and start. Configuration, credentials, conversations, files, and history are untouched; only the container is replaced. If the pinned OpenCode release changes, expect a configuration migration step and follow the release notes.
 - **Rollback** — rebuild from the previous source revision. If OpenCode's own storage changed format, restore the pre-upgrade backup instead; do not mix a new data directory with an older release.
 

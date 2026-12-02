@@ -91,7 +91,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** A new colleague needs access with their own LLM key.
 - **Goal:** Add an account without exposing anyone else's data or credentials.
 - **Action:** The administrator adds the account on the server, restarts or reloads the service, and tells the user their credentials. The user logs in and enters their API key on the credential page.
-- **Result:** The user sees only their own projects, conversations, files, and key state. No other user's key is readable through the interface, and no key value is ever shown back.
+- **Result:** The user sees only their own projects, conversations, and files, and their own key state. The interface never returns a stored key, not even to its owner, and the credential page shows nothing for another user. This is an authorization boundary on what the application serves: agents of different users still share one operating-system identity, so a key file readable by the service account is not protected from another user's agent. The deployment therefore trusts its users; see [architecture §6](../implementation/architecture.md).
 
 ## 14. Administrator upgrades the deployment
 
