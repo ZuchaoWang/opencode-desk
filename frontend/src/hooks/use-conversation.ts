@@ -21,7 +21,7 @@ import { classifyPost, classifyProbe, type SendOutcome, type SendState } from ".
 export type FormAnswer = Record<string, string | number | boolean | string[]>;
 
 export interface SendNotice {
-  kind: "error" | "uncertain";
+  kind: "error" | "uncertain" | "info";
   message: string;
 }
 
@@ -90,6 +90,16 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
   // Client ids of a send that is not accepted yet; a retry reuses them so
   // OpenCode cannot create a second session or message.
   const attempt = useRef<Attempt | null>(null);
+  // The "sent while running" notice clears itself, like the design prototype's
+  // toast; the timer must not outlive the hook.
+  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearNoticeTimer = useCallback(() => {
+    if (noticeTimer.current !== null) {
+      clearTimeout(noticeTimer.current);
+      noticeTimer.current = null;
+    }
+  }, []);
+  useEffect(() => clearNoticeTimer, [clearNoticeTimer]);
 
   // The snapshot from the query seeds the slice; a refetch after a turn ends
   // replaces whatever the stream accumulated, so the stored record wins.
@@ -110,6 +120,7 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
     attempt.current = null;
     setSendState("idle");
     setNotice(null);
+    clearNoticeTimer();
   }, [chatId]);
 
   // An unknown or inaccessible conversation goes home, like an unknown project.
@@ -162,12 +173,16 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
       // The composer never sends a blank draft; a stray call leaves it alone.
       if (text.trim() === "") return { kind: "retry" };
 
+      // Whether a turn was running when the message was sent: the notice says
+      // the message applies at the agent's next step, not immediately.
+      const runningAtSend = summary?.state === "running";
       const ids = attempt.current ?? {
         sessionId: chatId ?? newClientId("ses"),
         messageId: newClientId("msg"),
       };
       attempt.current = ids;
       setNotice(null);
+      clearNoticeTimer();
       setSendState("sending");
 
       const base = conversationPath(projectId);
@@ -195,6 +210,11 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
           // The snapshot picks up the new queued message and the turn start
           // time, so the status panel ticks from the real start.
           dispatch(deskApi.util.invalidateTags([{ type: "Conversation", id: chatId }]));
+          if (runningAtSend) {
+            setNotice({ kind: "info", message: t("Sent — applied at the next step") });
+            clearNoticeTimer();
+            noticeTimer.current = setTimeout(() => setNotice(null), 2300);
+          }
         }
         return { kind: "accepted" };
       }
@@ -235,17 +255,20 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
         return { kind: "delivered" };
       }
 
+      const message = t("The result is uncertain. Check the conversation before sending again.");
       if (decision === "retry") {
         setSendState("idle");
+        // The probe found no message, but a dropped prompt can still land
+        // after the probe; the draft stays and the same guidance applies.
+        setNotice({ kind: "uncertain", message });
         return { kind: "retry" };
       }
 
-      const message = t("The result is uncertain. Check the conversation before sending again.");
       setSendState("uncertain");
       setNotice({ kind: "uncertain", message });
       return { kind: "unknown", message };
     },
-    [chatId, dispatch, navigate, projectId, request, t],
+    [chatId, clearNoticeTimer, dispatch, navigate, projectId, request, summary, t],
   );
 
   const stop = useCallback(async () => {

@@ -56,6 +56,20 @@ export function useEventStream(): EventStreamState {
     let active: AbortController | null = null;
     let connectedBefore = false;
 
+    // The browser knows about connectivity changes the stream cannot see: a
+    // laptop whose wifi dies keeps its TCP socket half-open, and heartbeats
+    // only prove life when they arrive. On offline, drop the socket so the
+    // badge says reconnecting at once; on online, cut the backoff and retry.
+    const dropOnOffline = () => {
+      dispatch(streamStateChanged("disconnected"));
+      active?.abort();
+    };
+    const retryOnOnline = () => {
+      wake?.();
+    };
+    window.addEventListener("offline", dropOnOffline);
+    window.addEventListener("online", retryOnOnline);
+
     const invalidateConversation = (chatId: string) => {
       dispatch(deskApi.util.invalidateTags([{ type: "Conversation", id: chatId }]));
     };
@@ -108,6 +122,13 @@ export function useEventStream(): EventStreamState {
 
     const run = async () => {
       while (!stopped) {
+        // While the browser reports no network, retries would only fail; hold
+        // the badge on Reconnecting until the online event wakes us.
+        if (!navigator.onLine) {
+          dispatch(streamStateChanged("disconnected"));
+          await sleep(250);
+          continue;
+        }
         dispatch(streamStateChanged("connecting"));
         const controller = new AbortController();
         active = controller;
@@ -172,6 +193,8 @@ export function useEventStream(): EventStreamState {
     return () => {
       stopped = true;
       active?.abort();
+      window.removeEventListener("offline", dropOnOffline);
+      window.removeEventListener("online", retryOnOnline);
       if (timer !== undefined) clearTimeout(timer);
       if (idleTimer !== undefined) clearInterval(idleTimer);
       wake?.();
