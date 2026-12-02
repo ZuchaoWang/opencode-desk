@@ -20,7 +20,9 @@ flowchart LR
     P -.- D
 ```
 
-Every user has exactly one workspace, every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. Nothing is shared across that chain: two users never see the same workspace, project, conversation, or file.
+Every user has exactly one workspace, every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. The application enforces that chain: it serves a user only their own workspace, projects, conversations, and files, and checks ownership on every request.
+
+That is a boundary on what the application shows, not on what the operating system allows. Agents run under a single service account in a single container, so an agent using ordinary tools can reach files outside its user's workspace. Separating what agents can read requires separate operating-system accounts or containers; the application does not promise it. See [architecture §6](../implementation/architecture.md).
 
 ## 2. Core vocabulary
 

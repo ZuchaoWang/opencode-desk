@@ -35,9 +35,9 @@ No model or agent selectors, no browser IDE, no terminal, no file editor, no cha
 
 ## Deployment
 
-The application ships as a Dockerfile plus a Docker Compose configuration. The image contains the frontend, the backend, a pinned OpenCode V2 release, Git, and document conversion dependencies. All persistent data lives in host-mounted directories.
+The planned deployment is a Dockerfile plus a Docker Compose configuration. The image will contain the frontend, the backend, a pinned OpenCode V2 release, Git, and document conversion dependencies. All persistent data lives in host-mounted directories.
 
-From the repository root:
+Neither the Dockerfile nor the Compose file exists yet; this is the target for the first release. Once they do, run from the repository root:
 
 ```bash
 docker compose up -d --build

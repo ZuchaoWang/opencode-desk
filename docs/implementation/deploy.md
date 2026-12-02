@@ -2,6 +2,8 @@
 
 How the application is packaged, configured, and operated. One container, one Compose file, persistent host directories.
 
+> **Status: specification.** None of the artifacts described here exist yet — no Dockerfile, no `compose.yaml`, no `templates/`. This document defines what implementation must produce and how an operator will run it once it does.
+
 ## 1. Deployment model
 
 The preferred deployment is a single Linux server running Docker with Compose:
@@ -21,7 +23,7 @@ flowchart TD
 
 The deployment requires no external database, execution service, Open WebUI, or Open Terminal installation.
 
-### 1.1 What the image contains
+### 1.1 What the image will contain
 
 - The frontend build and the application backend.
 - A compatible, pinned OpenCode V2 release.
@@ -32,7 +34,7 @@ The deployment requires no external database, execution service, Open WebUI, or 
 
 ### 1.2 Starting and stopping
 
-Run these from the repository root, where `compose.yaml` sits:
+Once the image exists, run these from the repository root, where `compose.yaml` will sit:
 
 ```bash
 docker compose up -d --build
@@ -123,14 +125,14 @@ Third-party skills, MCP servers, plugins, and LLM services are not bundled or ma
 
 ## 5. Backup, restore, upgrade
 
-- **Backup** — copy `config/`, `credentials/`, `state/`, `workspaces/`, and `cache/` if the preview cache is worth keeping, with the stack stopped or the container paused, so Git operations and session writes are not mid-flight. Local Git history is part of the copy, not a substitute for it.
+- **Backup** — stop the stack first (`docker compose stop`), then copy `config/`, `credentials/`, `state/`, `workspaces/`, and `cache/` if the preview cache is worth keeping. Copying from a running container can catch a Git commit or a session write halfway; `SIGSTOP`-style pausing is not a consistent snapshot either. If downtime is unacceptable, take a filesystem-level snapshot (LVM, ZFS, btrfs, or a volume snapshot) of the same paths and treat the snapshot as the unit. Local Git history is part of the copy, not a substitute for it.
 - **Restore** — restore the same directories to a deployment of the same application version, then start. Conversation state and files come back together because OpenCode's records and the workspaces are restored as one unit.
 - **Upgrade** — pull the new source, rebuild, and start. Configuration, credentials, conversations, files, and history are untouched; only the container is replaced. If the pinned OpenCode release changes, expect a configuration migration step and follow the release notes.
 - **Rollback** — rebuild from the previous source revision. If OpenCode's own storage changed format, restore the pre-upgrade backup instead; do not mix a new data directory with an older release.
 
 ## 6. Deliverables
 
-The repository provides:
+The repository will provide:
 
 1. **Application source** — frontend, backend, and the native OpenCode integration.
 2. **Dockerfile** — a reproducible definition of the application and its runtime environment.
