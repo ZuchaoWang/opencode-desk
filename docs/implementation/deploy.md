@@ -93,7 +93,7 @@ Rules that hold for the layout:
 - A project directory is fixed once created. The application never renames or deletes it, and neither does the file browser expose those actions for the project root.
 - `config/` and `credentials/` are never inside a workspace and are never served by the application.
 - A user's `.opencode/` belongs to that user's data: the operator seeds it from the template, then the user may change it. The application never writes it, and it is backed up with the workspace.
-- Executable definitions — providers, MCP servers, and plugins — live in the managed file and are shared by all users; per-user MCP or plugin definitions are out of scope. Managed definitions win on conflicting keys, but nonconflicting workspace settings are preserved, including model-level provider packages. Preferences and prompt content — model, agents, commands, and skills — live in the workspace.
+- Executable definitions — providers, MCP servers, and plugins — live in the managed file and are shared by all users; per-user MCP or plugin definitions are out of scope. The managed entries are shared, but runtime behavior is not identical per project: conflicting keys are overridden, while nonconflicting workspace and project settings, including model-level provider packages, are preserved. Preferences and prompt content — model, agents, commands, and skills — live in the workspace.
 - No user preferences are stored on the server. Language and the session token live in the browser.
 - Identically named projects of different users are different directories.
 

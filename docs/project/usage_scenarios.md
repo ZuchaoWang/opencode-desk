@@ -42,7 +42,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** The user asks the agent to edit a file in another folder on the server.
 - **Goal:** Understand why the agent stops.
 - **Action:** Read the refusal, then move or copy the file into the project and send the request again.
-- **Result:** Operations outside the workspace are denied without a permission prompt, and nothing outside the project changes. Once the file is inside the workspace the agent proceeds, and all of its work stays in the project directory.
+- **Result:** Operations outside the workspace that the tool policy checks are denied without a permission prompt, and nothing outside the project changes. Once the file is inside the workspace the agent proceeds, and all of its work stays in the project directory.
 
 ## 7. Leaving in the middle of a long task
 

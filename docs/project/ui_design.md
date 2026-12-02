@@ -11,7 +11,7 @@ Pages, navigation, and the behavior a user sees. This is the interface specifica
 - Responsive layouts for desktop and mobile browsers.
 - One primary entry point for each action.
 - URL-driven navigation: the active project, conversation, and page are determined by the current route.
-- The agent works inside the project workspace and nowhere else.
+- The agent works inside the project workspace; the deployment policy denies operations outside it, within the limit described in §6.5.
 - Logical parity with the prototype, not pixel-level imitation: the same pages, routes, states, and interactions, presented with the component library's professional defaults and the project theme.
 
 ## 2. Layout
@@ -208,7 +208,7 @@ If a turn fails and is not retried, the transcript reports the failure. The user
 
 Question forms come from the agent and are rendered natively; the turn waits for the answer.
 
-Permissions are predefined by the deployment. Inside the project workspace the agent may read, write, and run tools without asking. Outside it, operations are denied. Users never approve or reject an operation and are never shown a permission prompt. Permission policy is server-side configuration, not part of the interface.
+Permissions are predefined by the deployment. Inside the project workspace the agent may read, write, and run tools without asking. Outside it, operations that OpenCode's tool policy checks are denied. This is a deployment policy, not an operating-system sandbox; [architecture §6](../implementation/architecture.md) states the limit. Users never approve or reject an operation and are never shown a permission prompt. Permission policy is server-side configuration, not part of the interface.
 
 ## 7. Workspace Panel
 
