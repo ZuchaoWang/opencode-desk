@@ -58,12 +58,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     trustProxy: false,
     bodyLimit: 1024 * 1024,
   });
-  // The API accepts only JSON. Dropping Fastify's built-in text/plain parser
-  // makes a text/plain body an unsupported media type instead of a parsed
-  // string that would fail schema validation with a confusing message.
-  app.removeContentTypeParser(["text/plain"]);
-  // The API speaks JSON. Dropping Fastify's built-in text/plain parser makes
-  // any other content type a client error (415 unsupported media type).
+  // The API speaks JSON only. Dropping Fastify's built-in text/plain parser
+  // makes any non-JSON content type a client error (415 unsupported media
+  // type) instead of a parsed string that would fail schema validation with a
+  // confusing message.
   app.removeContentTypeParser(["text/plain"]);
 
   // Security headers on every response, including errors and static files.
