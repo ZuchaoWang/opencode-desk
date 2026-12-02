@@ -29,7 +29,7 @@ The agent's permission policy is part of that boundary: it allows operations ins
 | Term | Meaning | Where it appears |
 |---|---|---|
 | **Workspace** | The permanent directory owner for one user; contains that user's OpenCode configuration and projects. | Filesystem, backend access checks |
-| **OpenCode configuration** | Files that set models, agents, commands, skills, MCP servers, plugins, and limits for a user. The managed policy is root-owned; the rest lives in `<workspace>/.opencode`. Not part of the interface. | Filesystem, server configuration |
+| **OpenCode configuration** | Files that set models, agents, commands, skills, providers, MCP servers, plugins, and limits for a user. The root-owned managed policy holds permissions, policies, and the provider, MCP, and plugin definitions; models, agents, commands, and skills live in `<workspace>/.opencode`. Not part of the interface. | Filesystem, server configuration |
 | **Project** | One directory directly under the user's workspace, and one native OpenCode project. Its directory name is the project name, and the application never renames it. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |
 | **Default project** | Permanent project every user starts with, for questions that belong nowhere in particular. Like every project, it cannot be renamed, and it cannot be removed. | Left panel, first entry under the user |
 | **Project page** | The overview of one project: its name, a *New chat* action, a conversation search field, and the full conversation list. | Middle content area, `/projects/:projectId` |

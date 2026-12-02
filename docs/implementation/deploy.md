@@ -51,7 +51,7 @@ Everything a user would miss must live outside the container's disposable filesy
 
 - Application configuration and predefined user accounts.
 - The managed OpenCode policy.
-- Each user's `.opencode/` configuration, skills, plugins, and MCP servers.
+- Each user's `.opencode/` configuration and skills.
 - Personal LLM credentials.
 - OpenCode conversation history and persistent state.
 - User workspaces and project files.
@@ -76,7 +76,7 @@ An example deployment, on the host:
 │   └── opencode/         # OpenCode data: session records, message history, its own config state
 ├── workspaces/
 │   └── <user>/
-│       ├── .opencode/    # per-user OpenCode configuration, skills, and MCP servers
+│       ├── .opencode/    # per-user model, agents, commands, and skills
 │       ├── default/      # permanent default project, a Git repository
 │       └── <project>/    # one directory, one Git repository
 ├── cache/
@@ -93,6 +93,7 @@ Rules that hold for the layout:
 - A project directory is fixed once created. The application never renames or deletes it, and neither does the file browser expose those actions for the project root.
 - `config/` and `credentials/` are never inside a workspace and are never served by the application.
 - A user's `.opencode/` belongs to that user's data: the operator seeds it from the template, then the user may change it. The application never writes it, and it is backed up with the workspace.
+- Executable definitions — providers, MCP servers, and plugins — live in the managed file. Preferences and prompt content — model, agents, commands, and skills — live in the workspace.
 - No user preferences are stored on the server. Language and the session token live in the browser.
 - Identically named projects of different users are different directories.
 
@@ -105,13 +106,14 @@ The deployment documentation must explain how to:
 - Set the application port and the host paths used for persistent storage.
 - Add and remove user accounts.
 - Change a user's login credentials.
-- Configure LLM providers and the default model, in the managed policy and in a user's `.opencode/`.
+- Configure provider definitions and the provider allowlist in the managed policy.
+- Set the default model in a user's `.opencode/`.
 - Configure personal LLM API keys for a user.
-- Install and configure skills.
-- Install and configure MCP servers.
-- Install and configure OpenCode plugins.
+- Install and configure skills in a user's `.opencode/`.
+- Install and configure MCP servers and their allowlist in the managed policy.
+- Install and configure OpenCode plugins in the managed policy.
 - Configure agents, commands, compaction, and other per-user OpenCode settings in `.opencode/`.
-- Configure permissions, policies, and the provider, MCP, skill, and plugin allowlists in the managed file.
+- Configure permissions and hard-deny policies in the managed file.
 - Extend the container with additional execution dependencies.
 - Upgrade OpenCode and OpenCode Desk.
 - Back up and restore persistent data.
