@@ -117,6 +117,39 @@ test.describe("the file preview", () => {
     expect(download.suggestedFilename()).toBe(env.files.pdf);
   });
 
+  test("renaming the file whose preview is open closes the preview", async ({ page }) => {
+    const env = await deskEnv();
+    await page.getByText(env.files.pdf).click();
+    await expect(page.getByRole("img", { name: env.files.pdf })).toBeVisible({ timeout: 20_000 });
+    await expect(page).toHaveURL(/files\/report\.pdf$/);
+
+    const row = page.locator('[class*="row"]', { hasText: env.files.pdf });
+    await row.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("New name").fill("final-report.pdf");
+    await dialog.getByRole("button", { name: "Rename" }).click();
+
+    // The preview follows the rename in the URL and re-renders: the old
+    // path's bytes never show, under the old name or the new one.
+    await expect(page).toHaveURL(
+      new RegExp(`chats/${env.conversations.survey.id}/files/final-report\\.pdf$`),
+    );
+    await expect(page.getByRole("img", { name: env.files.pdf })).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "final-report.pdf" })).toBeVisible({
+      timeout: 20_000,
+    });
+    // Other specs read this fixture file by name, so the rename is undone;
+    // the preview follows it back.
+    const renamed = page.locator('[class*="row"]', { hasText: "final-report.pdf" });
+    await renamed.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const restore = page.getByRole("dialog");
+    await restore.getByLabel("New name").fill(env.files.pdf);
+    await restore.getByRole("button", { name: "Rename" }).click();
+    await expect(page).toHaveURL(/files\/report\.pdf$/);
+    await expect(page.getByRole("img", { name: env.files.pdf })).toBeVisible();
+  });
   test("deleting the file whose preview is open closes the preview", async ({ page }) => {
     const env = await deskEnv();
     await page.getByText(env.files.pdf).click();
