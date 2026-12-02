@@ -12,12 +12,21 @@ export interface ConversationState {
   byId: Record<string, Conversation>;
   summaries: Record<string, ConversationSummary>;
   openId: string | null;
+  // How many `files.changed` events arrived per project. The file browser and
+  // the open preview watch their project's count and refetch when it moves.
+  filesVersions: Record<string, number>;
+  // How many turn ends the stream reported (a `conversation.updated` whose
+  // summary goes idle). The file browser refetches on each one, because the
+  // agent may have written files during the turn.
+  turnEnds: number;
 }
 
 export const initialConversationState: ConversationState = {
   byId: {},
   summaries: {},
   openId: null,
+  filesVersions: {},
+  turnEnds: 0,
 };
 
 // The snapshot has no `updatedAt`; the newest message time is the closest
@@ -158,11 +167,26 @@ const conversationSlice = createSlice({
     builder.addCase(handleEvent, (state, action) => {
       const event = action.payload;
       switch (event.type) {
-        case "conversation.updated":
+        case "conversation.updated": {
+          const previous = state.summaries[event.conversation.id];
           applySummary(state, event.conversation);
+          // A turn this browser watched move running → idle means the agent
+          // finished writing; the file browser refetches. A first-time summary
+          // is snapshot catch-up, not a turn end.
+          if (
+            previous !== undefined &&
+            previous.state === "running" &&
+            event.conversation.state === "idle"
+          ) {
+            state.turnEnds += 1;
+          }
           break;
+        }
         case "conversation.deleted":
           removeConversation(state, event.id);
+          break;
+        case "files.changed":
+          state.filesVersions[event.project] = (state.filesVersions[event.project] ?? 0) + 1;
           break;
         case "message.updated":
           applyMessage(state, { conversationId: event.conversationId, message: event.message });

@@ -1,0 +1,347 @@
+/* The Files browser and the read-only preview: header row, tree, preview box,
+   and the actions under it. Mobile shows the preview alone when one is open,
+   with the back button — the conversation body is already replaced by the
+   panel through the app shell. */
+
+.files {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 0;
+}
+
+.folderTitle {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.projectName {
+  margin: 0;
+  overflow: hidden;
+  color: var(--desk-ink);
+  font-size: 13px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.folderActions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.treeButton {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid #d6e1d7;
+  border-radius: 7px;
+  background: var(--desk-bg);
+  color: var(--desk-ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.treeButton:disabled {
+  color: var(--desk-muted);
+  cursor: default;
+}
+
+.treeButton:hover:not(:disabled) {
+  background: var(--desk-bg-soft);
+}
+
+.tree {
+  flex: none;
+  margin-bottom: 16px;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  border-radius: 6px;
+}
+
+.row:hover {
+  background: var(--desk-bg-soft);
+}
+
+.row[data-selected] {
+  background: var(--desk-accent-soft);
+}
+
+.rowMain {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 4px 8px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desk-ink);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row[data-selected] .rowMain {
+  color: var(--desk-accent-deep);
+}
+
+.rowMain .rowIcon {
+  flex: none;
+  color: var(--desk-muted);
+}
+
+.row[data-selected] .rowMain .rowIcon {
+  color: var(--desk-accent-deep);
+}
+
+.rowName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  padding: 8px 4px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowSize {
+  flex: none;
+  margin-left: auto;
+  color: var(--desk-faint);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.rowMenu {
+  flex: none;
+}
+
+.rowMenuButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  margin-right: 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--desk-muted);
+  cursor: pointer;
+}
+
+.rowMenuButton:hover {
+  background: var(--desk-line-soft);
+  color: var(--desk-ink);
+}
+
+.rowChevron {
+  transition: transform 120ms ease;
+}
+
+.rowChevron[data-open] {
+  transform: rotate(90deg);
+}
+
+.dialogForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 12px;
+}
+
+.dialogError {
+  margin: 0;
+  color: #8f3226;
+  font-size: 12px;
+}
+
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.treeEmpty {
+  margin: 4px 0 10px;
+  color: var(--desk-muted);
+  font-size: 12.5px;
+}
+
+.treeError {
+  margin: 4px 0 10px;
+  color: #8f3226;
+  font-size: 12.5px;
+}
+
+.previewLabel {
+  margin: 0 0 6px;
+  color: var(--desk-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.previewSection {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+}
+
+.previewBox {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--desk-line);
+  border-radius: 10px;
+  background: var(--desk-bg);
+}
+
+.previewHead {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--desk-line-soft);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.previewBack {
+  display: none;
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+.previewName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.previewBody {
+  min-height: 80px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 12px;
+}
+
+.previewCanvas {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.pdfNav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.pdfNavLabel {
+  color: var(--desk-muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.previewImage {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.previewText {
+  margin: 0;
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.previewCsv {
+  display: block;
+  max-width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.previewCsv th,
+.previewCsv td {
+  padding: 5px 8px;
+  border: 1px solid var(--desk-line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.previewCsv th {
+  background: var(--desk-bg-soft);
+  font-weight: 650;
+}
+
+.previewMessage {
+  margin: 0;
+  color: var(--desk-muted);
+  font-size: 12.5px;
+}
+
+.previewMarkdown {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.previewActions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.note {
+  margin: 10px 0 0;
+  color: var(--desk-faint);
+  font-size: 11.5px;
+}
+
+.loader {
+  display: grid;
+  place-items: center;
+  min-height: 80px;
+}
+
+@media (max-width: 767px) {
+  /* Preview replaces the browser: tree, header, and note step aside; the back
+     button appears in the preview header. */
+  .files[data-preview-open] .folderTitle,
+  .files[data-preview-open] .tree,
+  .files[data-preview-open] .previewLabel,
+  .files[data-preview-open] .note {
+    display: none;
+  }
+
+  .files[data-preview-open] {
+    padding-top: 2px;
+  }
+
+  .files[data-preview-open] .previewBack {
+    display: inline-flex;
+  }
+}

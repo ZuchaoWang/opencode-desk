@@ -9,6 +9,11 @@ import type {
   ProjectResponse,
   projectsResponseSchema,
 } from "@desk/contract";
+import {
+  fileEntryResponseSchema,
+  filesResponseSchema,
+  filesUploadResponseSchema,
+} from "@desk/contract";
 import { type BaseQueryFn, createApi } from "@reduxjs/toolkit/query/react";
 import type { z } from "zod";
 import { clearStoredToken, sessionExpired } from "../store/session";
@@ -16,6 +21,9 @@ import { ApiError, apiFetch } from "./client";
 
 type ProjectsResponse = z.infer<typeof projectsResponseSchema>;
 type ConversationsResponse = z.infer<typeof conversationsResponseSchema>;
+type FilesResponse = z.infer<typeof filesResponseSchema>;
+type FileEntryResponse = z.infer<typeof fileEntryResponseSchema>;
+type FilesUploadResponse = z.infer<typeof filesUploadResponseSchema>;
 
 interface DeskRequest {
   url: string;
@@ -69,10 +77,51 @@ const baseQuery: BaseQueryFn<string | DeskRequest, unknown, DeskQueryError> = as
   }
 };
 
+const encodeProject = (projectId: string): string => encodeURIComponent(projectId);
+
+// Relative URLs for file bytes. The bearer header cannot travel on `<img>` or
+// a download navigation, so the browser fetches these through `apiFetchBlob`
+// and hands the blob to the DOM as an object URL.
+export function rawUrl(
+  projectId: string,
+  path: string,
+  options: { download?: boolean } = {},
+): string {
+  const download = options.download === true ? "&download=1" : "";
+  return `projects/${encodeProject(projectId)}/files/raw?path=${encodeURIComponent(path)}${download}`;
+}
+
+export function previewUrl(projectId: string, path: string): string {
+  return `projects/${encodeProject(projectId)}/files/preview?path=${encodeURIComponent(path)}`;
+}
+
+// The multipart body for an upload: one `files` field per chosen file, the
+// field name the backend reads.
+export function buildUploadForm(files: readonly File[]): FormData {
+  const form = new FormData();
+  for (const file of files) form.append("files", file, file.name);
+  return form;
+}
+
+// Uploads go through `apiFetch` directly: RTK Query does not stream uploads.
+// On 413 or 403 the thrown `ApiError` carries the catalog message.
+export async function uploadFiles(
+  projectId: string,
+  path: string,
+  files: readonly File[],
+  token: string | null,
+): Promise<FilesUploadResponse> {
+  const data = await apiFetch<unknown>(
+    `projects/${encodeProject(projectId)}/files/upload?path=${encodeURIComponent(path)}`,
+    { method: "POST", token, body: buildUploadForm(files) },
+  );
+  return filesUploadResponseSchema.parse(data);
+}
+
 export const deskApi = createApi({
   reducerPath: "deskApi",
   baseQuery,
-  tagTypes: ["Project", "Conversation"],
+  tagTypes: ["Project", "Conversation", "File"],
   endpoints: (build) => ({
     login: build.mutation<LoginResponse, { username: string; password: string }>({
       query: (credentials) => ({
@@ -92,7 +141,7 @@ export const deskApi = createApi({
       providesTags: [{ type: "Project", id: "LIST" }],
     }),
     project: build.query<ProjectResponse, string>({
-      query: (projectId) => `projects/${encodeURIComponent(projectId)}`,
+      query: (projectId) => `projects/${encodeProject(projectId)}`,
       providesTags: (_result, _error, projectId) => [{ type: "Project", id: projectId }],
     }),
     createProject: build.mutation<ProjectResponse, { name: string }>({
@@ -102,7 +151,7 @@ export const deskApi = createApi({
     conversations: build.query<ConversationsResponse, { projectId: string; q: string }>({
       query: ({ projectId, q }) => {
         const query = q === "" ? "" : `?q=${encodeURIComponent(q)}`;
-        return `projects/${encodeURIComponent(projectId)}/conversations${query}`;
+        return `projects/${encodeProject(projectId)}/conversations${query}`;
       },
       providesTags: (_result, _error, { projectId }) => [
         { type: "Conversation", id: `${projectId}:list` },
@@ -110,9 +159,48 @@ export const deskApi = createApi({
     }),
     conversation: build.query<Conversation, { projectId: string; chatId: string }>({
       query: ({ projectId, chatId }) =>
-        `projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(chatId)}`,
+        `projects/${encodeProject(projectId)}/conversations/${encodeURIComponent(chatId)}`,
       // A `conversation.updated` event for this id invalidation (Task 7).
       providesTags: (_result, _error, { chatId }) => [{ type: "Conversation", id: chatId }],
+    }),
+    // One directory listing. Every listing of a project shares the `File` tag,
+    // so one invalidation refetches all mounted directories.
+    files: build.query<FilesResponse, { projectId: string; path: string }>({
+      query: ({ projectId, path }) =>
+        `projects/${encodeProject(projectId)}/files?path=${encodeURIComponent(path)}`,
+      providesTags: (_result, _error, { projectId }) => [{ type: "File", id: projectId }],
+      transformResponse: (response) => filesResponseSchema.parse(response),
+    }),
+    createDirectory: build.mutation<
+      FileEntryResponse,
+      { projectId: string; path: string; name: string }
+    >({
+      query: ({ projectId, path, name }) => ({
+        url: `projects/${encodeProject(projectId)}/files/mkdir`,
+        method: "POST",
+        body: JSON.stringify({ path, name }),
+      }),
+      invalidatesTags: (_result, _error, { projectId }) => [{ type: "File", id: projectId }],
+      transformResponse: (response) => fileEntryResponseSchema.parse(response),
+    }),
+    renameEntry: build.mutation<
+      FileEntryResponse,
+      { projectId: string; path: string; name: string }
+    >({
+      query: ({ projectId, path, name }) => ({
+        url: `projects/${encodeProject(projectId)}/files/rename`,
+        method: "POST",
+        body: JSON.stringify({ path, name }),
+      }),
+      invalidatesTags: (_result, _error, { projectId }) => [{ type: "File", id: projectId }],
+      transformResponse: (response) => fileEntryResponseSchema.parse(response),
+    }),
+    deleteEntry: build.mutation<void, { projectId: string; path: string }>({
+      query: ({ projectId, path }) => ({
+        url: `projects/${encodeProject(projectId)}/files?path=${encodeURIComponent(path)}`,
+        method: "DELETE",
+      }),
+      invalidatesTags: (_result, _error, { projectId }) => [{ type: "File", id: projectId }],
     }),
   }),
 });
@@ -126,4 +214,8 @@ export const {
   useCreateProjectMutation,
   useConversationsQuery,
   useConversationQuery,
+  useFilesQuery,
+  useCreateDirectoryMutation,
+  useRenameEntryMutation,
+  useDeleteEntryMutation,
 } = deskApi;

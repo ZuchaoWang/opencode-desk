@@ -24,6 +24,9 @@ export interface UiState {
   // Mobile: whether the conversation body or the Files/Status panel is shown
   // for an unsaved New Chat. Conversation routes carry this in the URL.
   mobilePanel: MobilePanel;
+  // The file a New Chat preview shows, by project-relative path. New Chat has
+  // no preview route: the URL stays, and this state opens and closes instead.
+  newChatPreview: string | null;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
   panelWidth: number;
@@ -35,6 +38,7 @@ export const defaultUiState: UiState = {
   sidePanel: "files",
   sidePanelOpen: true,
   mobilePanel: "chat",
+  newChatPreview: null,
   sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
   sidebarCollapsed: false,
   panelWidth: PANEL_DEFAULT_WIDTH,
@@ -161,6 +165,9 @@ const uiSlice = createSlice({
     mobilePanelChanged(state, action: PayloadAction<MobilePanel>) {
       state.mobilePanel = action.payload;
     },
+    newChatPreviewChanged(state, action: PayloadAction<string | null>) {
+      state.newChatPreview = action.payload;
+    },
   },
 });
 
@@ -173,6 +180,7 @@ export const {
   sidePanelClosed,
   sidePanelToggled,
   mobilePanelChanged,
+  newChatPreviewChanged,
 } = uiSlice.actions;
 
 export const uiReducer = uiSlice.reducer;
