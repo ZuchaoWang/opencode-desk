@@ -57,8 +57,13 @@ COPY frontend/dist frontend/dist
 COPY docker docker
 
 # The pinned OpenCode release. Its npm package ships the native binary through
-# platform-specific optional dependencies.
+# platform-specific optional dependencies, and its postinstall script selects
+# the one for this host's CPU (AVX2 or baseline, glibc or musl) and checks that
+# it runs. npm 11 does not run the install script of a global package unless it
+# is allow-listed, so the script is run explicitly here; without it the
+# package's default binary is used, which fails to start on a host without AVX2.
 RUN npm install -g @opencode/cli@2.4.3 --no-audit --no-fund \
+  && node "$(npm root -g)/@opencode/cli/postinstall.mjs" \
   && npm cache clean --force \
   && opencode --version
 

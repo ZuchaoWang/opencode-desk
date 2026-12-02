@@ -89,7 +89,8 @@ function programsFromEnv() {
 const SECRET_PATTERNS = [/OPENCODE_PASSWORD=\S+/g, /DESK_OPENCODE_PASSWORDS=\S+/g];
 function redact(line) {
   let out = line;
-  for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, (m) => `${m.split("=")[0]}=[redacted]`);
+  for (const pattern of SECRET_PATTERNS)
+    out = out.replace(pattern, (m) => `${m.split("=")[0]}=[redacted]`);
   return out;
 }
 
@@ -102,7 +103,13 @@ class Supervisor {
 
   start() {
     for (const program of this.programs) {
-      this.states.set(program.name, { startupFailures: 0, failed: false, child: null, startedAt: 0, timer: null });
+      this.states.set(program.name, {
+        startupFailures: 0,
+        failed: false,
+        child: null,
+        startedAt: 0,
+        timer: null,
+      });
       this.#launch(program);
     }
     process.on("SIGTERM", () => this.shutdown());
@@ -140,12 +147,16 @@ class Supervisor {
     const reason = signal ? `signal ${signal}` : `code ${code ?? "?"}`;
     if (state.startupFailures >= MAX_STARTUP_FAILURES) {
       state.failed = true;
-      log(`${program.name} failed ${state.startupFailures} times within ${STARTUP_WINDOW_MS / 1000}s of starting; giving up (${reason})`);
+      log(
+        `${program.name} failed ${state.startupFailures} times within ${STARTUP_WINDOW_MS / 1000}s of starting; giving up (${reason})`,
+      );
       if (program.critical) process.exit(1);
       return;
     }
     if (withinStartupWindow) {
-      log(`${program.name} exited during startup (${reason}); attempt ${state.startupFailures} of ${MAX_STARTUP_FAILURES}`);
+      log(
+        `${program.name} exited during startup (${reason}); attempt ${state.startupFailures} of ${MAX_STARTUP_FAILURES}`,
+      );
     } else {
       log(`${program.name} exited (${reason}); restarting`);
     }
@@ -162,7 +173,9 @@ class Supervisor {
     }
     const deadline = Date.now() + STOP_GRACE_MS;
     const tick = () => {
-      const alive = [...this.states.values()].filter((state) => state.child && state.child.exitCode === null);
+      const alive = [...this.states.values()].filter(
+        (state) => state.child && state.child.exitCode === null,
+      );
       if (alive.length === 0) {
         log("stopped");
         process.exit(0);
