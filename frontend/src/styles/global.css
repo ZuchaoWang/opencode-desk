@@ -1,0 +1,63 @@
+/* Shared design tokens and the small reset Mantine does not provide.
+   Component styles live in CSS modules; this file stays token- and
+   element-level only. */
+:root {
+  --desk-ink: #26342e;
+  --desk-ink-soft: #58665d;
+  --desk-muted: #64736a;
+  --desk-faint: #6b796f;
+  --desk-line: #e4e8e2;
+  --desk-line-soft: #edf0eb;
+  --desk-bg: #ffffff;
+  --desk-bg-side: #f6f7f4;
+  --desk-bg-panel: #fbfcfa;
+  --desk-bg-soft: #edf1ec;
+  --desk-accent: #225543;
+  --desk-accent-deep: #214e40;
+  --desk-accent-soft: #e1ebe4;
+  --desk-ok: #43876e;
+  --desk-header-height: 64px;
+  --desk-font: system-ui, -apple-system, "Segoe UI", "Noto Sans", sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--desk-font);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--desk-ink);
+  background: var(--desk-bg);
+  -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid #34816b;
+  outline-offset: 2px;
+}

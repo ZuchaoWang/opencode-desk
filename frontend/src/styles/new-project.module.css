@@ -1,0 +1,47 @@
+.page {
+  width: min(560px, 100%);
+  margin: 0 auto;
+  padding: 40px 24px;
+}
+
+.card {
+  padding: 26px;
+  border: 1px solid var(--desk-line);
+  border-radius: 14px;
+  background: var(--desk-bg);
+}
+
+.title {
+  font-size: 25px;
+  letter-spacing: -0.02em;
+}
+
+.input {
+  margin-top: 10px;
+}
+
+.error {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.footer {
+  padding-top: 14px;
+  border-top: 1px solid var(--desk-line);
+}
+
+@media (max-width: 767px) {
+  .page {
+    padding: 20px 16px;
+  }
+
+  .card {
+    padding: 0;
+    border: 0;
+  }
+
+  .title {
+    font-size: 22px;
+  }
+}

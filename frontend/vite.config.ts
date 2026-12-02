@@ -18,7 +18,8 @@ export default defineConfig({
     strictPort: false,
     proxy: {
       // The development backend (scripts/dev.sh) serves the API on 8080.
-      api: {
+      // The key is a path prefix, so it must keep the leading slash.
+      "/api": {
         target: "http://127.0.0.1:8080",
         changeOrigin: false,
       },

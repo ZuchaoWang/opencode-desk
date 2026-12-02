@@ -1,0 +1,65 @@
+import { describe, expect, it } from "vitest";
+import { newClientId } from "../../src/utils/ids";
+import {
+  chatPath,
+  filesPath,
+  parseRelativePath,
+  previewPath,
+  projectPath,
+  statusPath,
+} from "../../src/utils/path";
+
+describe("project and conversation paths", () => {
+  it("builds the project path with the id encoded", () => {
+    expect(projectPath("default")).toBe("/projects/default");
+    expect(projectPath("Diabetes research")).toBe("/projects/Diabetes%20research");
+  });
+
+  it("builds conversation paths from encoded segments", () => {
+    expect(chatPath("Diabetes research", "ses_abc12345")).toBe(
+      "/projects/Diabetes%20research/chats/ses_abc12345",
+    );
+    expect(filesPath("p", "c")).toBe("/projects/p/chats/c/files");
+    expect(statusPath("p", "c")).toBe("/projects/p/chats/c/status");
+  });
+});
+
+describe("previewPath", () => {
+  it("encodes every relative path segment", () => {
+    expect(previewPath("p", "c", "a b/中.pdf")).toBe(
+      "/projects/p/chats/c/files/a%20b/%E4%B8%AD.pdf",
+    );
+  });
+
+  it("keeps path separators as separators", () => {
+    expect(previewPath("p", "c", "notes/today.md")).toBe(
+      "/projects/p/chats/c/files/notes/today.md",
+    );
+  });
+});
+
+describe("parseRelativePath", () => {
+  it("decodes percent-encoded segments", () => {
+    expect(parseRelativePath(["a%20b", "%E4%B8%AD.pdf"])).toEqual(["a b", "中.pdf"]);
+  });
+
+  it("keeps a segment that is not valid percent encoding", () => {
+    expect(parseRelativePath(["100%", "ok"])).toEqual(["100%", "ok"]);
+  });
+});
+
+describe("newClientId", () => {
+  it("uses the ses_ prefix for sessions and 22 id characters", () => {
+    const id = newClientId("ses");
+    expect(id).toMatch(/^ses_[A-Za-z0-9]{22}$/);
+  });
+
+  it("uses the msg_ prefix for messages", () => {
+    expect(newClientId("msg")).toMatch(/^msg_[A-Za-z0-9]{22}$/);
+  });
+
+  it("does not repeat ids", () => {
+    const ids = new Set(Array.from({ length: 200 }, () => newClientId("ses")));
+    expect(ids.size).toBe(200);
+  });
+});

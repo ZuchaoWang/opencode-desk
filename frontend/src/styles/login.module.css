@@ -1,0 +1,45 @@
+.page {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 24px;
+  background: var(--desk-bg);
+}
+
+.card {
+  width: min(390px, 100%);
+  padding: 28px;
+  border: 1px solid var(--desk-line);
+  border-radius: 16px;
+  background: var(--desk-bg);
+  box-shadow: 0 6px 28px #23392a0a;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+
+.title {
+  margin: 0;
+  font-size: 23px;
+  letter-spacing: -0.02em;
+}
+
+.subtitle {
+  margin: 0 0 20px;
+  color: var(--desk-muted);
+  font-size: 13px;
+}
+
+@media (max-width: 767px) {
+  .page {
+    padding: 18px;
+  }
+
+  .card {
+    padding: 22px;
+  }
+}
