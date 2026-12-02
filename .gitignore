@@ -14,9 +14,6 @@ coverage/
 !.env.example
 config/
 data/
-state/
-cache/
-logs/
 # templates/ is tracked: it holds the examples operators copy into config/
 
 # editor and OS noise

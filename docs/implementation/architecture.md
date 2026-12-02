@@ -31,9 +31,7 @@ flowchart TD
         end
 
         OC["OpenCode V2 Server<br/>One per user<br/>Separate Linux account"]
-        Policy["Shared OpenCode Policy<br/>/etc/opencode"]
         Backend <-->|V2 API / SSE| OC
-        OC -->|reads| Policy
     end
 
     subgraph Storage["Persistent Storage"]
@@ -60,7 +58,7 @@ The backend is the only component that reaches OpenCode. Browsers see HTTP and o
 | Linux accounts | One per application user, plus the backend service account |
 | Application configuration | Accounts, uids, home and workspace paths, server URLs, server passwords |
 | User homes | OpenCode configuration, credentials, database, and workspace |
-| OpenCode configuration and credentials | Per-user home; shared managed policy |
+| OpenCode configuration and credentials | Per-user home |
 | User workspaces | Projects, files, and local Git repositories |
 | OpenCode databases | One native database per user |
 | External services | LLM providers and remote tools |
@@ -75,7 +73,7 @@ Configuration is split by reader:
 | LLM API keys | OpenCode |
 | Model and agent configuration | OpenCode |
 | Skills, MCP servers, and plugins | OpenCode |
-| Managed permissions and policies | OpenCode |
+| Permission rules and provider, MCP, and plugin definitions | OpenCode |
 
 The container has N+1 unprivileged Linux accounts: `desk` for the web application, and one per application user. The `desk` account runs the backend. Each user account runs that user's `opencode serve` process. None has a password, a login shell, or sudo; users reach the system only through the web interface.
 
@@ -83,11 +81,11 @@ Each user's whole home is bind-mounted from the host and holds OpenCode configur
 
 The backend resolves every file path beneath `~/workspace`; it never reads `.config`, `.local`, or a credential file. A user's server hosts all of that user's projects and conversations. Each server has its own home, configuration, data, state, database, and port, and no database is shared.
 
-A shared policy in `/etc/opencode` is read by every server and is root-owned. Per-user configuration and credentials are read by the user's own process, never by the backend.
+Each server reads its own home configuration and credentials. The backend never reads them.
 
-OpenCode configuration is files the operator places. The managed policy carries the permission rules, the hard-deny policies, the provider, MCP, and plugin allowlists, and the definition of every allowed provider, MCP server, and plugin. Per-user preferences and prompt content — default model, agents, commands, and skills — live in `~/.config/opencode` inside that user's home, and a project may add its own `.opencode/` overrides. The managed file holds the hard-deny policies, which lower-priority configuration cannot override.
+OpenCode configuration is files the operator places in each user's home. `~/.config/opencode` carries the permission rules, the provider, MCP, and plugin definitions and allowlists, the default model, agents, commands, and skills; a project may add its own `.opencode/` overrides. The operator seeds it from the deployment template, and afterward it belongs to the user. There is no central policy in the initial release, so a user who edits the file can change the rules. The policy constrains the agent, not the account owner; the deployment trusts its users.
 
-Definitions stay in the managed file because the allowlists match names and paths, not the command or endpoint behind them: an allowed MCP name whose definition sits in a user or project file could be repointed at another command, and an allowed provider ID could be given another endpoint. Managed definitions win where a user or project file sets the same key. OpenCode preserves nonconflicting settings, so this pins the keys the managed file defines, not the whole effective configuration: a per-user or project `.opencode` can still add nonconflicting options, including provider model-level packages. The allowlists govern what OpenCode uses or loads: provider IDs, configured MCP names, and unversioned plugin package names or absolute paths; plugin lists accumulate across files. They do not pin plugin versions or constrain what a provider package executes. Per-user and project configuration are trusted-user data, and the effective provider, MCP, and plugin behavior is a validation item (§7). OpenCode V2 has no configuration write API for these settings (`GET /api/config` reads, and `PATCH /api/experimental/config` accepts only `shell`), and the browser reaches none of it.
+Provider, MCP, and plugin definitions sit in the same per-user file as the allowlists that name them. The allowlists govern what the agent can add while it runs: provider IDs, configured MCP names, and unversioned plugin package names or absolute paths; plugin lists accumulate across files. They do not pin plugin versions or constrain what a provider package executes, and without a higher-priority managed file they do not bind a user who edits the configuration. OpenCode preserves nonconflicting settings across files, so effective provider, MCP, and plugin behavior is a validation item (§7). OpenCode V2 has no configuration write API for these settings (`GET /api/config` reads, and `PATCH /api/experimental/config` accepts only `shell`), and the browser reaches none of it.
 
 ## 2. Components
 
@@ -123,9 +121,9 @@ Do not use `opencode --standalone`, whose server ends with the client that start
 
 All servers run continuously, so memory is spent per user whether or not that user is active. The alternative, starting a server on demand, adds a cold start to the first request and complicates supervision.
 
-Every server reads the same managed file, so managed limits and definitions are shared, while models, agents, commands, and skills come from each user's home or project overrides. A per-user managed definition is out of scope for the initial release. Shared entries do not make runtime behavior identical: nonconflicting per-user and project settings are preserved, so effective provider, MCP, and plugin behavior can differ per user or project and is a validation item.
+Each server reads its own home configuration, with project `.opencode/` overrides. Because there is no shared policy, two users can run different models, agents, skills, providers, MCP servers, plugins, and permissions. The operator seeds each home from the same template; divergence afterward is expected. Effective provider, MCP, and plugin behavior is a validation item.
 
-Within that file, `permissions` is an ordered rule list and agent rules are appended last, so a user-defined agent can still add rules. The `tool.use` policy denials are evaluated after permissions and saved approvals and cannot be lifted by lower-priority configuration, so they carry the hard boundary.
+Within that file, `permissions` is an ordered rule list and agent rules are appended last, so a user-defined agent can add rules. The `tool.use` policy denials are evaluated after permissions and saved approvals. They constrain the agent while the file says so.
 
 Restart recovery is the supervisor's job. Conversation state is durable, but whether a turn in flight at restart resumes is a version-specific compatibility check, not an assumed behavior.
 
@@ -136,9 +134,8 @@ The persistent kinds, all outside the container's disposable filesystem:
 - **User homes** — one whole home per user, bind-mounted from the host, holding OpenCode configuration, credentials, state, database, and `workspace/`. The home is traverse-only to `desk`; `.config/` and `.local/` are private to the user, and `workspace/` carries the group and ACL that let the backend manage files.
 - **Workspaces** — `~/workspace/` holds project directories directly below it, each with its own Git repository; a project's name is its directory name.
 - **Application configuration** — `/etc/opencode-desk/config.json`, bind-mounted read-only: application port, token lifetime, predefined accounts with their UID, home, workspace, and server URL.
-- **Server control passwords** — generated at provisioning, `0600` and readable only by `desk`.
-- **Shared managed policy** — the root-owned configuration in `/etc/opencode` that every server reads.
-- **Preview cache** — derived artifacts, disposable, rebuilt on demand.
+- **Server control passwords** — generated at container start, held in process environments, never written to disk.
+- **Preview cache** — derived artifacts under `/tmp/opencode-desk/previews/`, separated by user, disposable and rebuilt on demand.
 
 OpenCode's own session data lives in each user's home; it is the record of conversations. No database, configuration, credential store, or service state directory is shared between users.
 
@@ -153,12 +150,12 @@ No state is stored twice. The rule for adding anything is that the owner below a
 | Project files and deliverables | Filesystem | User workspace |
 | Local version history | Git | `.git` inside each project |
 | Accounts, uids, workspace paths, server URLs | Backend and entrypoint, from `/etc/opencode-desk/config.json` | Bind-mounted read-only |
-| Server control passwords | Entrypoint writes; backend reads | `state/`, `0600` desk |
-| Managed OpenCode policy and definitions | Operator, in the system configuration; OpenCode reads | `/etc/opencode`, root-owned |
+| Server control passwords | Entrypoint generates; backend and servers hold | Process environment, container lifetime only |
+| Permission rules and provider, MCP, and plugin definitions | Operator seeds; the user may change; OpenCode reads | `~/.config/opencode` in the user's home |
 | Per-user OpenCode configuration | User or operator; OpenCode reads | `~/.config/opencode` in the user's home |
 | Language and session token | Browser | `localStorage`, not durable server state |
 | Personal LLM keys | OpenCode, from the user's own credential store | `~/.local/share/opencode` |
-| Preview artifacts | Backend | Preview cache, disposable |
+| Preview artifacts | Backend | `/tmp/opencode-desk/previews/<user>/`, disposable |
 | Live connection and subscriptions | Backend | Memory only |
 | Open panel, open conversation, draft input | Browser | Memory, with the URL carrying the view |
 
@@ -229,15 +226,15 @@ Users are separated by Linux accounts and workspace permissions; the permission 
 - Every request is authorized server-side against ownership; the browser never supplies a path or session it is trusted with.
 - Paths are resolved inside the user's workspace, with traversal and symlink escapes refused.
 - Each home is traverse-only (`0711`), so `desk` can reach `workspace/` without listing the home. `.config/` and `.local/` are `0700`, so the backend and other users cannot read configuration, credentials, or databases. `workspace/` is `2770` with group `desk` and default ACLs.
-- Configuration and credential files are neither served nor previewable. The managed policy is root-owned and read-only to the service accounts.
-- A per-server control password authenticates the backend to OpenCode. It is separate from the user's login and from any LLM key, and readable only by the backend account.
+- Configuration and credential files are neither served nor previewable. The OpenCode configuration in a home is writable by that user and unreadable by the backend and other users.
+- A per-server control password authenticates the backend to OpenCode. It is generated at container start, passed to the backend and server through their environments, and is separate from the user's login and from any LLM key.
 - Native responses are filtered before reaching the browser; some OpenCode endpoints return secret values, so no response is passed through unexamined.
 - Agent output is untrusted: it is rendered as Markdown with raw HTML disabled, an allowlist sanitizer, and URLs restricted to `http` and `https` (`mailto` for links only). Document conversion is treated as untrusted input in the same way.
 - The application ships a Content Security Policy that forbids inline and remote script. It is a required control because the session token lives in `localStorage` and is sent as a bearer header: any script that runs on the origin can read it.
 
-Known limit: inside a user's own account, the agent has that account's filesystem rights. The permission policy is what keeps it inside the project; a shell that bypasses the policy can reach that user's own home and workspace. It cannot reach another user's private directories or workspace, because those are separate Linux accounts and the workspace group excludes other users. The backend is trusted across all workspaces by design, can traverse every home, and cannot read `.config/` or `.local/`. The container root and the host operator can read everything.
+Known limit: inside a user's own account, the agent has that account's filesystem rights. The permission policy is what keeps it inside the project; a shell that bypasses the policy can reach that user's own home and workspace, including the permission file and credentials. It cannot reach another user's private directories or workspace, because those are separate Linux accounts and the workspace group excludes other users. The backend is trusted across all workspaces by design, can traverse every home, and cannot read `.config/` or `.local/`. The container root and the host operator can read everything.
 
-The hard-deny policies still apply: `tool.use` denials run after permissions and saved approvals, and system policies outrank lower-priority statements. Managed definitions win on conflicting keys, but OpenCode preserves nonconflicting settings from home and project files; a per-user or project `.opencode` can add provider model-level packages or other options, and a model-level package runs code. The agent can therefore change models, agents, commands, and skills, and add nonconflicting runtime options. It cannot add a provider, MCP server, or plugin outside the allowlists, but the allowlists do not make the runtime safe. Validate the effective provider, MCP, and plugin configuration on the pinned release before claiming enforcement.
+The permission rules and allowlists live in the user's own configuration. `tool.use` denials run after permissions and saved approvals while that file says so. A user who edits the file can change the rules; the policy constrains the agent, not the account owner. A shell that bypasses the policy can also change the file. OpenCode preserves nonconflicting settings from home and project files; a project `.opencode` can add provider model-level packages or other options, and a model-level package runs code. The agent can therefore change models, agents, commands, and skills, and add nonconflicting runtime options. The allowlists do not make the runtime safe. Validate the effective permission, provider, MCP, and plugin configuration on the pinned release before claiming enforcement.
 
 ## 7. Compatibility to validate
 
@@ -251,7 +248,7 @@ Before the architecture is final:
 - Multiple servers in one container, each under its own Linux account with separate home, configuration, data, state, database, and port.
 - Fixed ports and per-server `OPENCODE_PASSWORD` authentication from the backend.
 - Supervisor start, restart, and log handling for per-user servers, and backend behavior while a server is down.
-- Entrypoint provisioning of Linux accounts with fixed UIDs, private directories inside each home, workspaces, and passwords, idempotent on restart and stable across container rebuilds.
+- Entrypoint provisioning of Linux accounts with fixed UIDs and private directories inside each home, idempotent on restart and stable across container rebuilds.
 - Home permissions (`0711` traverse, private `0700` directories) and workspace group ownership with default ACLs, so the backend reads and writes workspace files without access to `.config/` or `.local/`, including Git safe.directory behavior.
 - No shared database: sessions stay with the server that created them.
 - Restart recovery of a turn in flight under the supervisor.
@@ -263,10 +260,9 @@ Before the architecture is final:
 - Scheduled tasks scoped to a conversation.
 - Interactive questions, permission enforcement, and mid-turn instructions through the native API.
 - Path-based permission enforcement, including shell commands and symlinks.
-- Discovery and precedence of `~/.config/opencode`, project `.opencode/` files, and the managed system file.
-- Managed hard-deny policies that stay enforced when per-user or project configuration changes, including provider, MCP, and plugin allowlists.
+- Discovery and precedence of `~/.config/opencode` and project `.opencode/` files, and what a project override can change.
+- Permission rules seeded in per-user configuration, what the agent can change while a turn runs, and how a project override interacts with them.
 - Effective provider, MCP, and plugin configuration when per-user or project files add nonconflicting settings, including model-level provider packages.
-- A root-owned system configuration that the service accounts can read and cannot write.
 - Execution continuing after the last client disconnects.
 - What native responses expose that must be filtered.
 
@@ -282,7 +278,8 @@ Each decision records what was chosen, what was rejected, and why. The dated lis
 - **Foreground `opencode serve` under the container supervisor.** Rejected: `--standalone` (the server ends with its client), `opencode run` (one-shot, no shared session), the native service manager (competes with the container supervisor), and a shared database (two servers can resume each other's sessions).
 - **Whole home per user, workspace shared by ACL.** Rejected: a separate workspace mount beside the home (two mounts per user, easy to restore from different points in time) and a group-readable home (exposes configuration and keys). The home is traverse-only, private directories are `0700`, and only `workspace/` carries the group and ACL.
 - **Single container.** Rejected: separate application and database containers. There is no database, and the backend and one server per user belong in the same image so versions and Linux accounts are provisioned together.
-- **Server-side configuration.** Rejected: a settings UI for providers, agents, skills, and permissions. It would grow without bound, expose privileged state, and duplicate OpenCode's own configuration.
+- **Three host directories: `app/`, `config/`, `data/`.** Server control passwords are generated at container start, previews go to `/tmp`, and logs go to stdout and stderr. Rejected: persisted server passwords, a host preview cache, a host log volume, and a shared `/etc/opencode` policy. The cost of the last is that permission rules and allowlists are user-level and editable.
+- **Server-side configuration, per user.** Rejected: a settings UI for providers, agents, skills, and permissions. It would grow without bound, expose privileged state, and duplicate OpenCode's own configuration.
 
 ## 9. Constraints and gotchas
 
@@ -292,5 +289,7 @@ Each decision records what was chosen, what was rejected, and why. The dated lis
 - **Restart cost.** A per-user process restart re-reads configuration and re-registers its model catalog; turns may take longer immediately after a change. History survives because OpenCode stores it durably, but a turn in flight at restart is not guaranteed to resume, so restarting during execution risks the turn, not only its latency.
 - **Backend trust.** The backend can traverse every home and read every workspace by design; it must resolve every path beneath `~/workspace` and never open `.config/` or `.local/`. A bug that exposes one user's workspace to another is an authorization failure, not a sandbox escape.
 - **UID stability.** Bind-mounted files carry numeric owners. Provision each account with the UID from the application configuration and reuse it on rebuild, or files become unreadable to their user.
+- **No central policy.** A user can edit the permission rules and allowlists in their own configuration. The design relies on trusted users; it does not enforce a policy against the account owner.
+- **Generated passwords.** Server control passwords exist only in process environments. A backend restart without restarting the servers loses them, so the supervisor restarts both together.
 - **Git ownership.** Shared workspace ownership trips Git's safe.directory check; mark each workspace explicitly and keep file modes group-writable.
 - **Git is infrastructure.** Commits must never surprise a user by appearing in their file tree, must never include credentials or caches, and must never be attempted while another commit in the same project is running.

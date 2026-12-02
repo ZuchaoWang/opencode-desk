@@ -258,4 +258,4 @@ Two functions only:
 - **Language** — interface language, stored in the browser and applied on load. Switching changes interface labels; it does not translate existing conversations, project names, or file names.
 - **Session** — log out, discarding the stored session token.
 
-Accounts and login credentials are deployment configuration, and LLM API keys are provisioned for OpenCode in deployment files; they never appear in the interface. Models, agents, skills, MCP servers, plugins, and permission policy are configured outside the interface, in the managed OpenCode policy, the user's home configuration, or a project's OpenCode overrides.
+Accounts and login credentials are deployment configuration, and LLM API keys are provisioned for OpenCode in deployment files; they never appear in the interface. Models, agents, skills, MCP servers, plugins, and permission policy are configured outside the interface, in the user's home configuration or a project's OpenCode overrides.

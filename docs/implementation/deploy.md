@@ -1,6 +1,6 @@
 # Deployment
 
-How the application is packaged, configured, and operated. One container, one Compose file, persistent host directories.
+How the application is packaged, configured, and operated. One container, one Compose file, three host directories.
 
 > **Status: specification.** None of the artifacts described here exist yet — no Dockerfile, no `compose.yaml`, no `templates/`. This document defines what implementation must produce and how an operator will run it once it does.
 
@@ -29,6 +29,7 @@ flowchart TD
 - The container has N+1 unprivileged Linux accounts: `desk` runs the backend, and one account per application user runs that user's `opencode serve`. None has root.
 - Each user's home is bind-mounted whole from the host. It holds OpenCode configuration, credentials, state, database, workspace, and local Git history, so one mount preserves and restores all of it.
 - The backend runs as `desk` and is the only client of the servers. Servers listen on loopback and are never published.
+- Server control passwords are generated when the container starts and passed to the backend and each server. They are not written to disk.
 - A reverse proxy terminates HTTPS. Only the application port is published, bound to loopback or a private interface.
 - No prebuilt application image or project-specific registry is involved. The build still pulls its base image and system packages from public sources, or takes them from the Docker cache when the host already has them.
 
@@ -55,25 +56,24 @@ docker compose down
 
 Startup runs as root once, in this order:
 
-1. Read `/etc/opencode-desk/config.json`, mounted from `config/desk/`.
+1. Read `/etc/opencode-desk/config.json`, mounted from `config/`.
 2. Create the `desk` account and group with fixed IDs if absent.
-3. For each application user, create a locked Linux account with the configured UID and no login shell, set the bind-mounted home to `0711`, keep `.config/` and `.local/` at `0700`, create `workspace/` at `2770` with group `desk` and default ACLs, and add the default project. Existing data is left in place and ownership is reconciled. A UID conflict is reported, not fixed by moving files.
-4. Verify `/etc/opencode/opencode.json`, mounted from `config/opencode/`, is root-owned and readable.
-5. Generate a missing per-server control password in `state/`.
-6. Render the supervisor configuration and start the backend and one `opencode serve` per user, with `HOME` set to that user's home, its fixed port, and its control password.
+3. For each application user, create a locked Linux account with the configured UID and no login shell, set the bind-mounted home to `0711`, keep `.config/`, `.local/`, and `.cache/` at `0700`, create `workspace/` at `2770` with group `desk` and default ACLs, and add the default project. Existing data is left in place and ownership is reconciled. A UID conflict is reported, not fixed by moving files.
+4. Generate a random control password for each server.
+5. Render the supervisor configuration and start the backend and one `opencode serve` per user, with `HOME` set to that user's home, its fixed port, and its control password in the environment. The backend receives the same passwords.
+6. Direct application and server output to stdout and stderr; Docker captures it.
 
-Shutdown stops the supervisor, the backend, and every OpenCode server. Conversation history, credentials, and workspace files are durable across a restart. Whether a turn that was interrupted by a shutdown resumes, fails, or is reported as interrupted after the next start is not established yet; see [status](../project/status.md).
+Shutdown stops the supervisor, the backend, and every OpenCode server. Conversation history, credentials, and workspace files are durable across a restart; control passwords are not, and a new start generates new ones. Whether a turn that was interrupted by a shutdown resumes, fails, or is reported as interrupted after the next start is not established yet; see [status](../project/status.md).
 
 ## 2. Persistent storage
 
 Everything a user would miss must live outside the container's disposable filesystem:
 
-- Application configuration and the shared managed OpenCode policy.
-- One whole home per user, holding OpenCode configuration, credentials, state, database, and workspace.
+- Application configuration.
+- One whole home per user, holding OpenCode configuration, credentials, state, database, workspace, and native cache.
 - Project files, local Git repositories, and version history.
-- Per-server control passwords.
 
-Rebuilding, replacing, or upgrading the container preserves all of it. Anything not on a mount is treated as disposable, including build output, temporary conversion work, and logs beyond the retention the operator chooses.
+Rebuilding, replacing, or upgrading the container preserves all of it. Everything else is disposable: server control passwords are regenerated, previews are rebuilt, and logs live in Docker's logging driver.
 
 ### 2.1 Directory layout
 
@@ -83,69 +83,56 @@ An example deployment, on the host:
 /opt/opencode-desk/
 ├── app/                  # cloned repository: compose.yaml, docker/, templates/
 ├── config/
-│   ├── desk/
-│   │   └── config.json   # application port, token lifetime, accounts, UIDs, home and server URLs
-│   └── opencode/
-│       └── opencode.json # shared managed policy, mounted at /etc/opencode/opencode.json
-├── data/                 # one whole home per user, bind-mounted at /home/<user>
-│   └── <user>/
-│       ├── .config/opencode/       # personal OpenCode configuration and skills
-│       ├── .local/share/opencode/  # native database, session records, auth store
-│       ├── .local/state/opencode/  # service state
-│       └── workspace/              # projects and files
-│           ├── default/            # permanent default project, a Git repository
-│           └── <project>/          # one directory, one Git repository
-├── state/
-│   └── servers/          # per-server control passwords, 0600 desk
-│       └── <user>.password
-├── cache/
-│   └── previews/         # derived, disposable
-└── logs/
+│   └── config.json       # application port, token lifetime, accounts, UIDs, home and server URLs
+└── data/                 # one whole home per user, bind-mounted at /home/<user>
+    └── <user>/
+        ├── .config/opencode/       # personal configuration, permissions, providers, skills
+        ├── .local/share/opencode/  # native database, session records, auth store
+        ├── .local/state/opencode/  # native service state
+        ├── .cache/opencode/        # native cache, if generated
+        └── workspace/              # projects and files
+            ├── default/            # permanent default project, a Git repository
+            └── <project>/          # one directory, one Git repository
 ```
 
 The matching Compose mounts:
 
 ```yaml
 volumes:
-  - ./config/desk:/etc/opencode-desk:ro
-  - ./config/opencode:/etc/opencode:ro
+  - ./config:/etc/opencode-desk:ro
   - ./data/user-a:/home/user-a
   - ./data/user-b:/home/user-b
-  - ./state:/var/lib/opencode-desk
-  - ./cache:/var/cache/opencode-desk
-  - ./logs:/var/log/opencode-desk
 ```
 
-Add one `data/<user>:/home/<user>` line per provisioned user. The Dockerfile does not change when a user is added.
+The host file and the container path are the same file, not two copies: the administrator edits `/opt/opencode-desk/config/config.json` and the backend reads it at `/etc/opencode-desk/config.json` through the read-only mount. Add one `data/<user>:/home/<user>` line per provisioned user; the Dockerfile does not change when a user is added.
 
 Rules that hold for the layout:
 
-- Only `app/` is the Git checkout. `config/`, `data/`, `state/`, `cache/`, and `logs/` are live data, outside the repository and outside version control.
-- The repository's `templates/` holds the example `desk/config.json`, `opencode/opencode.json`, and a home skeleton; an operator copies them into `config/` and each `data/<user>/` and edits the copies. The managed policy is mounted read-only at `/etc/opencode/opencode.json`; the host file must be owned by root and not writable by the service accounts, so they can read it and cannot change it.
-- The backend reads `/etc/opencode-desk/config.json` and the server control passwords. It never opens `.config/`, `.local/`, an OpenCode configuration file, or a credential file.
-- `data/<user>/` (the home) is `0711`, owned by that user. It is traverse-only to `desk`: the backend can reach `workspace/` but cannot list the home. `.config/` and `.local/` are `0700`, owned by the user. `workspace/` is `2770`, owned by the user with group `desk`, plus default ACLs for the user and `desk`, so files created by either side stay accessible to both. Other application users are not in `desk`.
+- `app/`, `config/`, and `data/` are the only host directories. Only `app/` is the Git checkout; `config/` and `data/` are live data, outside the repository and outside version control.
+- The repository's `templates/` holds the example `config.json` and a home skeleton; an operator copies them into `config/` and each `data/<user>/` and edits the copies.
+- The backend reads `/etc/opencode-desk/config.json` and receives the server control passwords through its environment. It never opens `.config/`, `.local/`, `.cache/`, an OpenCode configuration file, or a credential file.
+- `data/<user>/` (the home) is `0711`, owned by that user. It is traverse-only to `desk`: the backend can reach `workspace/` but cannot list the home. `.config/`, `.local/`, and `.cache/` are `0700`, owned by the user. `workspace/` is `2770`, owned by the user with group `desk`, plus default ACLs for the user and `desk`, so files created by either side stay accessible to both. Other application users are not in `desk`.
 - UIDs and GIDs come from `config.json` and are reused on every rebuild. Provisioning matches the account to the existing files; it does not renumber a home that is already owned.
 - The backend runs as `desk`, in group `desk`. It can traverse every home and read and write every `workspace/` by design. It cannot read private configuration, credentials, or databases.
 - A user's workspace root is never itself a Git repository; each project is one. The backend marks each workspace as a safe Git directory for its account.
 - A project directory is fixed once created. The application never renames or deletes it, and neither does the file browser expose those actions for the project root.
-- Executable definitions — providers, MCP servers, and plugins — live in the managed file and are shared by all users; per-user MCP or plugin definitions are out of scope. Conflicting keys are overridden; nonconflicting per-user and project settings, including model-level provider packages, are preserved.
-- Preferences and prompt content — model, agents, commands, and skills — live in `data/<user>/.config/opencode/`, with optional project `.opencode/` overrides. The operator seeds them from the template; the user may change them.
-- Server control passwords are `0600`, owned by `desk`. They authenticate the backend to OpenCode and are separate from application login passwords and LLM keys.
+- Per-user OpenCode configuration — permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills — lives in `data/<user>/.config/opencode/`, with optional project `.opencode/` overrides. The operator seeds it from the template; the user may change it. There is no central OpenCode policy.
+- Server control passwords exist only in process environments for the life of the container. They authenticate the backend to OpenCode and are separate from application login passwords and LLM keys.
+- Previews are written to `/tmp/opencode-desk/previews/<user>/` inside the container, separated by user. They are disposable and cleared on restart.
 - No user preferences are stored by the backend. Language and the session token live in the browser.
 - Identically named projects of different users are different directories.
 
 ## 3. Configuration and administration
 
-Two configuration roots, with different owners and readers:
+Configuration is server-side, through files. The application reads `/etc/opencode-desk/config.json`; each OpenCode server reads its own home.
 
 | Path in the container | Holds | Read by |
 |---|---|---|
 | `/etc/opencode-desk/config.json` | Application port, token lifetime, accounts, password hashes, UIDs, home and workspace paths, OpenCode URLs | Entrypoint and backend |
-| `/etc/opencode/opencode.json` | Shared permission rules, hard-deny policies, provider, MCP, and plugin allowlists, and their definitions | Every OpenCode server |
-| `~/.config/opencode/` | Personal default model, agents, commands, and skills | That user's OpenCode server |
+| `~/.config/opencode/` | Permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills | That user's OpenCode server |
 | `~/.local/share/opencode/` | Native database and credential store | That user's OpenCode server |
 
-The shared policy is not optional for this product, even though OpenCode works without it. The predefined permission policy and the provider, MCP, and plugin allowlists have to be enforced centrally and must not be editable from a user or project file. [architecture §6](architecture.md) describes what that boundary does and does not cover.
+There is no shared OpenCode policy in the initial release. Each user's configuration is seeded from the deployment template and then belongs to that user. The predefined permission rules and the provider, MCP, and plugin definitions are written there. This is a deliberate simplification: a user who edits the file can change the rules, so the boundary depends on trusted users. [architecture §6](architecture.md) states what the policy does and does not enforce.
 
 The application configuration does not contain LLM keys. An example `config.json`:
 
@@ -173,12 +160,9 @@ The deployment documentation must explain how to:
 - Set the application port and the host paths used for persistent storage.
 - Add and remove application users, their Linux accounts, UIDs, homes, and server ports.
 - Change a user's application login credentials.
-- Configure provider definitions and the provider allowlist in the managed policy.
-- Set the default model, agents, commands, and skills in a user's `~/.config/opencode/`.
+- Seed a user's permissions, provider definitions, default model, agents, commands, and skills in `~/.config/opencode/`.
 - Provision a user's LLM credentials in their OpenCode auth store or a referenced file in their home.
-- Install and configure MCP servers and their allowlist in the managed policy.
-- Install and configure OpenCode plugins in the managed policy.
-- Configure permissions and hard-deny policies in the managed file.
+- Install and configure MCP servers and plugins in a user's `~/.config/opencode/`.
 - Restart one user's server without touching the others.
 - Extend the container with additional execution dependencies.
 - Upgrade OpenCode and OpenCode Desk.
@@ -187,15 +171,15 @@ The deployment documentation must explain how to:
 
 Adding a user is an administrator action:
 
-1. Add the account, password hash, UID, home, workspace, and server URL to `config/desk/config.json`.
+1. Add the account, password hash, UID, home, workspace, and server URL to `config/config.json`.
 2. Add the home bind mount to `compose.yaml`.
-3. Run the provisioning step (a container start, or the entrypoint's provision command). It creates the locked Linux account, sets home and workspace permissions and ACLs, adds the default project, and generates the server password.
+3. Run the provisioning step (a container start, or the entrypoint's provision command). It creates the locked Linux account, sets home and workspace permissions and ACLs, and adds the default project.
 4. Install that user's OpenCode configuration and credentials as that Linux account.
-5. Start or restart that user's `opencode serve` program in the supervisor.
+5. Restart the supervisor so that user's server starts.
 
 Removing a user disables the application account and stops the server. The home is retained for backup; deleting it is a separate, explicit operator action.
 
-OpenCode watches configuration files and reloads models, agents, commands, skills, MCP servers, and plugins when they change in place; a restart is not required. The application configuration is read at backend startup, so a change to it takes effect after the backend restarts. The managed policy is mounted read-only; a change to the host copy is visible in the container immediately, and a restart of the affected servers is the guaranteed way to apply it. A credential change takes effect after that user's server restarts.
+OpenCode watches configuration files and reloads models, agents, commands, skills, MCP servers, and plugins when they change in place; a restart is not required. The application configuration is read at backend startup, so a change to it takes effect after the backend restarts. A credential change takes effect after that user's server restarts.
 
 Application accounts are provisioned by the administrator: no public registration, no password reset, no profile editing, and no self-service account changes. Linux accounts are invisible to browser users: no password, no login shell, no SSH, and no sudo.
 
@@ -211,9 +195,9 @@ Third-party skills, MCP servers, plugins, and LLM services are not bundled or ma
 
 ## 5. Backup, restore, upgrade
 
-- **Backup** — stop the stack first (`docker compose stop`), then copy `config/`, `data/`, and `state/`, plus `cache/` and `logs/` if they are worth keeping. Each user's home is one directory, so its configuration, credentials, database, workspace, and Git history are copied together. Copying from a running container can catch a Git commit or a session write halfway; `SIGSTOP`-style pausing is not a consistent snapshot either. This is the only procedure this document guarantees.
-- **Live backup, if downtime is unacceptable** — snapshot every persistent path at the same instant, not one after another: a single snapshot covering them, or a coordinated snapshot across the volumes, with `config/`, `data/`, and `state/` in the same set. Independent snapshots taken minutes apart will restore conversation records and project files from different points in time. Validate the snapshot and a test restore on the target storage before relying on it.
-- **Restore** — restore the same directories to a deployment of the same application version, then start. The entrypoint reconciles Linux accounts and ownership; verify that each home belongs to the expected UID and that the workspace group and ACLs are intact. Conversation state and files come back together because each home is one unit. If they were captured at different times, treat the result as unverified: check that the latest conversations' files exist before handing it back to users.
+- **Backup** — stop the stack first (`docker compose stop`), then copy `config/` and `data/`. Each user's home is one directory, so its configuration, credentials, database, workspace, and Git history are copied together. Copying from a running container can catch a Git commit or a session write halfway; `SIGSTOP`-style pausing is not a consistent snapshot either. This is the only procedure this document guarantees.
+- **Live backup, if downtime is unacceptable** — snapshot `config/` and `data/` at the same instant, not one after another: a single snapshot covering them, or a coordinated snapshot across the volumes. Independent snapshots taken minutes apart will restore application accounts and user data from different points in time. Validate the snapshot and a test restore on the target storage before relying on it.
+- **Restore** — restore the same directories to a deployment of the same application version, then start. The entrypoint reconciles Linux accounts and ownership, and new server control passwords are generated. Verify that each home belongs to the expected UID and that the workspace group and ACLs are intact. Conversation state and files come back together because each home is one unit. If they were captured at different times, treat the result as unverified: check that the latest conversations' files exist before handing it back to users.
 - **Upgrade** — pull the new source, rebuild, and start. The entrypoint reuses existing Linux accounts, homes, UIDs, and databases. Configuration, credentials, conversations, files, and history are untouched; only the container is replaced. If the pinned OpenCode release changes, expect a configuration migration step and follow the release notes.
 - **Rollback** — rebuild from the previous source revision. If OpenCode's own storage changed format, restore the pre-upgrade backup instead; do not mix a new home or database with an older release.
 
@@ -224,8 +208,8 @@ The repository will provide:
 1. **Application source** — frontend, backend, and the native OpenCode integration.
 2. **Dockerfile** — a reproducible definition of the application and its runtime environment, including the supervisor and account tools.
 3. **Docker Compose configuration** — how to build, configure, and run it, including persistent storage and networking.
-4. **Entrypoint and supervisor configuration** — per-user Linux accounts with fixed UIDs, home and workspace permissions, server passwords, and one server program per user.
-5. **Configuration templates** — example application configuration, shared managed OpenCode policy, and personal home configuration.
+4. **Entrypoint and supervisor configuration** — per-user Linux accounts with fixed UIDs, home and workspace permissions, generated server passwords, and one server program per user.
+5. **Configuration templates** — example application configuration and personal OpenCode configuration.
 6. **Automated tests** — application behavior, account provisioning, filesystem permissions, and OpenCode API compatibility with multiple servers.
 7. **README** — the entry point for deployment, configuration, usage, and maintenance.
 
@@ -244,6 +228,7 @@ From there, users research, investigate, analyze, and produce documents without 
 - The container starts as root once to create Linux accounts, set ownership and ACLs, and render supervisor configuration. The backend then runs as `desk`; each OpenCode server runs as its application user. No application process runs as root.
 - Users are separated by Linux accounts, home permissions, and workspace permissions. The backend is trusted across all workspaces and cannot read the private directories inside a home.
 - The backend never reads provider keys, OpenCode configuration, or the private directories inside a home. Only the user's own OpenCode process reads those.
-- Document conversion runs as `desk` inside the container, reads workspaces through their group and ACLs, and treats every input as untrusted.
+- There is no central OpenCode policy. Permission rules and provider, MCP, and plugin definitions live in each user's home and can be changed by that user.
+- Document conversion runs as `desk` inside the container, reads workspaces through their group and ACLs, writes previews to a container-local temporary directory, and treats every input as untrusted.
 - Independent process startup, account provisioning, UID mapping, filesystem permissions, concurrent execution, and restart recovery are the first integration tests. They are not yet validated.
 - The pinned OpenCode release is the boundary of supported behavior. A different release is unsupported until the compatibility list in [architecture §7](architecture.md) is re-checked.
