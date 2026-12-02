@@ -37,6 +37,8 @@ No model or agent selectors, no browser IDE, no terminal, no file editor, no cha
 
 The application ships as a Dockerfile plus a Docker Compose configuration. The image contains the frontend, the backend, a pinned OpenCode V2 release, Git, and document conversion dependencies. All persistent data lives in host-mounted directories.
 
+From the repository root:
+
 ```bash
 docker compose up -d --build
 ```

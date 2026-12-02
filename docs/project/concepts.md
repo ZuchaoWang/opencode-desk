@@ -2,7 +2,27 @@
 
 Vocabulary used across the product, the UI, and the design documents. Where a UI term hides an OpenCode concept, both are given.
 
-## 1. Core vocabulary
+## 1. Organization
+
+```mermaid
+flowchart LR
+    A["OpenCode Desk"]
+    U["User<br/>(multiple)"]
+    W["Personal Workspace<br/>(one per user)"]
+    P["Native OpenCode Project<br/>(multiple per workspace)"]
+    C["Conversation<br/>(multiple per project)"]
+    F["Project Files &<br/>Local Git History"]
+    D["One permanent default<br/>project per workspace"]
+
+    A --> U --> W --> P
+    P --> C
+    P --> F
+    P -.- D
+```
+
+Every user has exactly one workspace, every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. Nothing is shared across that chain: two users never see the same workspace, project, conversation, or file.
+
+## 2. Core vocabulary
 
 | Term | Meaning | Where it appears |
 |---|---|---|
@@ -24,7 +44,7 @@ Vocabulary used across the product, the UI, and the design documents. Where a UI
 | **Preview** | A read-only rendering of a project file produced for the browser and cached on the server. | Workspace panel |
 | **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |
 
-## 2. Terms that differ from OpenCode
+## 3. Terms that differ from OpenCode
 
 - **Conversation vs session.** The UI says *conversation*; OpenCode says *session*. One conversation is one session. The UI never exposes session IDs.
 - **Project vs location.** OpenCode binds a session to a location, which is a directory and resolves to a project. The UI's *project* is that directory; the user does not see locations.
@@ -33,7 +53,7 @@ Vocabulary used across the product, the UI, and the design documents. Where a UI
 - **Status vs execution state.** "Running" is an execution fact from OpenCode. "Connected" is a transport fact about this browser. The two must never be conflated in the interface.
 - **Workspace panel vs user workspace.** The *workspace panel* is the right-hand panel that shows the open conversation's project files. The *user workspace* is the root directory holding all of one user's projects. Documents say "workspace panel" when they mean the UI.
 
-## 3. What "project-oriented" means
+## 4. What "project-oriented" means
 
 - A conversation always belongs to a project, so files always have a home.
 - The workspace panel follows the conversation's project without an extra selection step.
@@ -41,6 +61,6 @@ Vocabulary used across the product, the UI, and the design documents. Where a UI
 - Deleting a conversation leaves project files alone.
 - Two users may both have a project called `analysis`; they are unrelated directories.
 
-## 4. What the product does not expose
+## 5. What the product does not expose
 
 No models, agents, sessions, locations, tools, skills, MCP servers, permission rules, configuration files, Git operations, or provider credentials beyond the user's own key state. These exist in the system but are not part of the interface vocabulary.

@@ -43,7 +43,7 @@ Unknown IDs redirect to `/#/`. A conversation route without a valid project memb
 
 - Two fields and one button. No registration, password reset, profile, or account settings links.
 - A failed attempt reports failure without disclosing whether the account exists.
-- On success, land on `/#/`, which resolves to the last conversation or the default project.
+- On success, return to the page that was requested, so a shared deep link works for a signed-out user; with no target, land on `/#/`, which resolves to the last conversation or the default project.
 
 ## 4. Navigation panel
 

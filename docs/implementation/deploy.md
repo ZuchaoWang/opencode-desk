@@ -32,12 +32,16 @@ The deployment requires no external database, execution service, Open WebUI, or 
 
 ### 1.2 Starting and stopping
 
+Run these from the repository root, where `compose.yaml` sits:
+
 ```bash
 docker compose up -d --build
 docker compose down
 ```
 
-Startup prepares storage, verifies configuration, initializes the default project for each known user, then serves. Shutdown stops the application and its OpenCode servers; execution that is mid-turn is recovered from OpenCode's durable records on the next start.
+Startup prepares storage, verifies configuration, initializes the default project for each known user, then serves. Shutdown stops the application and its OpenCode servers.
+
+Conversation history is durable in OpenCode's data directory across a restart. Whether a turn that was interrupted by a shutdown resumes, fails, or is reported as interrupted after the next start is not established yet; see [status](../project/status.md).
 
 ## 2. Persistent storage
 
@@ -59,13 +63,15 @@ An example deployment, on the host:
 
 ```text
 /opt/opencode-desk/
-├── app/                  # cloned repository
-├── config/
+├── app/                  # cloned repository: compose.yaml, docker/, templates/
+├── config/               # live configuration, copied from templates/
 │   ├── app.json          # ports, paths, session settings
 │   ├── users.json        # predefined accounts and password hashes
 │   └── opencode.json     # shared OpenCode configuration
 ├── credentials/
 │   └── <user>/           # per-user provider keys, restrictive permissions
+├── state/
+│   └── opencode/         # OpenCode data: session records, message history, its own config state
 ├── workspaces/
 │   └── <user>/
 │       ├── default/      # permanent default project, a Git repository
@@ -77,6 +83,9 @@ An example deployment, on the host:
 
 Rules that hold for the layout:
 
+- Only `app/` is the Git checkout. `config/`, `credentials/`, `state/`, `workspaces/`, `cache/`, and `logs/` are live data, outside the repository and outside version control.
+- The repository's `templates/` holds the example `app.json`, `users.json`, and `opencode.json`; an operator copies them into `config/` and edits the copies.
+- `state/opencode/` holds what makes a conversation restorable: OpenCode's durable session records. It is part of every backup.
 - A user's workspace root is never itself a Git repository; each project is one.
 - `config/` and `credentials/` are never inside a workspace and are never served by the application.
 - Identically named projects of different users are different directories.
@@ -114,7 +123,7 @@ Third-party skills, MCP servers, plugins, and LLM services are not bundled or ma
 
 ## 5. Backup, restore, upgrade
 
-- **Backup** — copy `config/`, `credentials/`, `workspaces/`, and OpenCode's persistent data directory, with the stack stopped or the container paused, so Git operations and session writes are not mid-flight. Local Git history is part of the copy, not a substitute for it.
+- **Backup** — copy `config/`, `credentials/`, `state/`, `workspaces/`, and `cache/` if the preview cache is worth keeping, with the stack stopped or the container paused, so Git operations and session writes are not mid-flight. Local Git history is part of the copy, not a substitute for it.
 - **Restore** — restore the same directories to a deployment of the same application version, then start. Conversation state and files come back together because OpenCode's records and the workspaces are restored as one unit.
 - **Upgrade** — pull the new source, rebuild, and start. Configuration, credentials, conversations, files, and history are untouched; only the container is replaced. If the pinned OpenCode release changes, expect a configuration migration step and follow the release notes.
 - **Rollback** — rebuild from the previous source revision. If OpenCode's own storage changed format, restore the pre-upgrade backup instead; do not mix a new data directory with an older release.

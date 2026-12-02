@@ -20,13 +20,41 @@ It does not cover:
 - Deployment internals. See [deploy.md](deploy.md).
 
 ```mermaid
-flowchart TD
-  B["Browser: desktop, mobile, PWA"] -->|HTTP + one live stream| A["OpenCode Desk backend"]
-  A -->|native OpenCode V2 API| O["OpenCode server(s)"]
-  A -->|read, write, preview, commit| F["User workspaces"]
-  O -->|tools, shell, files| F
-  A --- C["config, credentials, preview cache, logs"]
+flowchart LR
+    Browser["Web Browser<br/>Desktop / Mobile / PWA"]
+
+    subgraph Docker["Docker Compose Deployment"]
+        direction TB
+        subgraph Desk["OpenCode Desk"]
+            direction TB
+            UI["Responsive Web Frontend"]
+            Backend["Application Backend<br/>Authentication · Access Control<br/>File Management · Preview · Git"]
+            UI <-->|HTTP / SSE| Backend
+        end
+        OC["OpenCode V2 Server<br/>One per user<br/>Agent Engine · Sessions · Events<br/>Subagents · Scheduled Tasks"]
+        Backend <-->|Native V2 API / SSE| OC
+    end
+
+    subgraph Storage["Persistent Host Storage"]
+        direction TB
+        Config["Configuration<br/>Accounts · LLM Keys<br/>Skills · MCP · Plugins"]
+        DB[("OpenCode Native Database")]
+        Workspace["User Workspace<br/>(One per user)"]
+        Project["Native OpenCode Project<br/>(Multiple per workspace)"]
+        Data["Project Files · Local Git Repository"]
+        Workspace --> Project --> Data
+    end
+
+    Browser <--> UI
+    Backend --> Config
+    Backend <--> Workspace
+    OC --> Config
+    OC <--> DB
+    OC <--> Workspace
+    OC <--> External["LLM Providers / External Services"]
 ```
+
+The backend is the only component that reaches OpenCode. Browsers see HTTP and one event stream; the native API and the OpenCode server stay behind the application boundary.
 
 ## 2. Components
 
@@ -114,7 +142,7 @@ Files are the only exchange channel: users reference them by relative path in or
 
 ### 4.4 Previews
 
-A preview is produced on request from a project file and cached under a key derived from the file's path and content. A changed file produces a new artifact; stale artifacts expire. Previews never modify the source and never replace the download.
+A preview is produced on request from a project file and cached on the server, tied to that file and its content. Staleness detection is still open — including the case where an agent rewrites a file while its preview is open — but two rules hold: a changed file produces a fresh rendering, and a preview is always identified with the file it came from. Previews never modify the source and never replace the download.
 
 ### 4.5 Credentials
 
@@ -123,6 +151,8 @@ A user's keys are written to their own credential file and supplied to their Ope
 ### 4.6 Disconnection and recovery
 
 Execution continues in OpenCode regardless of the browser. On return, the interface reloads the conversation, pending questions, permission requests, pending messages, subagent state, scheduled tasks, and connection state from native records. Nothing in the browser is authoritative for what happened.
+
+This is design intent that the compatibility work must confirm. Recovery after a **browser disconnect** relies on replay and is expected to work. Recovery across a **server restart** is a different question: whether an interrupted turn resumes, fails, or reports as interrupted is up to OpenCode and is not yet established. The interface must state which one happened rather than implying the other.
 
 ## 5. Integration scope
 
@@ -194,6 +224,6 @@ Each decision records what was chosen, what was rejected, and why. The dated lis
 - **Version drift.** OpenCode V2 moves quickly; experimental endpoints change. The release is pinned, and the compatibility list is re-checked when it moves.
 - **Secrets in native responses.** Some native endpoints include secret values by design. Filtering is a correctness requirement, not a nicety.
 - **Many browsers, one upstream.** Several tabs for one user must share the backend's subscription instead of opening their own upstream streams.
-- **Restart cost.** A per-user process restart re-reads configuration and re-registers its model catalog; turns may take longer immediately after a change. Sessions are durable, so this is a latency cost, not a data risk.
+- **Restart cost.** A per-user process restart re-reads configuration and re-registers its model catalog; turns may take longer immediately after a change. History survives because OpenCode stores it durably, but a turn in flight at restart is not guaranteed to resume, so restarting during execution risks the turn, not only its latency.
 - **Shared machine, shared agents.** Two users' agents may see each other's files if they run as the same operating-system user. The interface isolates views, not execution.
 - **Git is infrastructure.** Commits must never surprise a user by appearing in their file tree, must never include credentials or caches, and must never be attempted while another commit in the same project is running.

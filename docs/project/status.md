@@ -37,7 +37,8 @@ Dated, project-level, with the reason. Update an entry rather than adding a cont
 
 - **Shared versus per-user OpenCode process.** Chosen per-user, but not validated: session listing across many processes, startup time, and memory on a small host.
 - **Where steering and queueing are decided.** The interface presents one send button; whether the backend detects "agent running" itself or asks OpenCode is a design detail to settle with the API contract.
-- **Preview cache invalidation** when an agent rewrites a file while it is being previewed.
+- **Preview cache invalidation** when an agent rewrites a file while it is being previewed. A changed file must always produce a fresh rendering; how staleness is detected is unsettled.
+- **Behavior of an interrupted turn after a server restart.** History is durable, but whether the turn resumes, fails, or reports as interrupted must be established before the interface claims any of them. Distinct from recovery after a browser disconnect.
 - **Commit boundary for long turns**: one commit at the end of the turn, or one at the end of each file-writing step.
 - **PWA scope**: installability and offline shell only, or also a mobile-specific navigation model beyond the drawer.
 - **Project renaming.** Native project metadata supports a display name, but session association and file references must be checked first. Deferred, as planned.

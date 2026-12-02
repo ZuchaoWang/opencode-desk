@@ -8,15 +8,17 @@ test-output/
 playwright-report/
 coverage/
 
-# local configuration and secrets
+# live deployment data (see docs/implementation/deploy.md)
 .env
 .env.*
 !.env.example
 config/
 credentials/
+state/
 workspaces/
 cache/
 logs/
+# templates/ is tracked: it holds the examples operators copy into config/
 
 # editor and OS noise
 .DS_Store

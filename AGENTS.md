@@ -29,11 +29,13 @@ Not yet created. Documents describe this layout; follow it when implementation s
 frontend/            # web interface: source, design mockups, tests
 backend/             # application backend: auth, adapter, files, previews, Git
 scripts/             # repo-level setup and build scripts
-docker/              # Dockerfile, compose file, entrypoint
+docker/              # Dockerfile and entrypoint
+templates/           # example app, users, and OpenCode configuration
+compose.yaml         # at the repository root
 docs/                # documentation (this repo's current content)
-config/              # deployment-side: app, users, OpenCode configuration
-workspaces/          # deployment-side: per-user projects (not in the repo)
 ```
+
+`docker compose up -d --build` runs from the repository root, where `compose.yaml` sits. Live data does not live in the checkout: `config/`, `credentials/`, `state/`, `workspaces/`, `cache/`, and `logs/` are deployment paths outside the repository and are ignored by Git. The `templates/` directory holds the examples an operator copies there.
 
 ## Commands
 
