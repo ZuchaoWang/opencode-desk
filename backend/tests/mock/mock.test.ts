@@ -2,6 +2,8 @@
 // like the real client contract (Basic auth, JSON, SSE), and every emitted
 // message, form, and event is parsed with the schemas from
 // backend/src/opencode/shapes.ts so the mock cannot drift from OpenCode 2.4.3.
+
+import { MESSAGE_ID, SESSION_ID } from "@desk/contract";
 import { afterEach, expect, test } from "vitest";
 import {
   ASK_QUESTION,
@@ -1269,4 +1271,17 @@ test("setBehavior works over HTTP with the durationMs form", async () => {
     );
     expect(messages.at(-1)).toMatchObject({ type: "idle", outcome: "succeeded" });
   });
+});
+
+test("generated session and message ids satisfy the contract patterns", async () => {
+  const mock = await start();
+  // No id passed: the mock generates one, exactly like the real server, and
+  // it must parse with the contract's pattern so the backend can pass ids
+  // through verbatim.
+  const seeded = mock.control.seed({ directory: "/tmp/opencode-mock/gen" });
+  expect(SESSION_ID.parse(seeded.id)).toBe(seeded.id);
+  const posted = await api(mock, "POST", `/api/session/${seeded.id}/prompt`, { text: "hello" });
+  expect(posted.status).toBe(200);
+  const inbox = inboxUserSchema.parse(asRecord(posted.body).data);
+  expect(MESSAGE_ID.parse(inbox.id)).toBe(inbox.id);
 });
