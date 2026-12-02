@@ -8,29 +8,33 @@ Vocabulary used across the product, the UI, and the design documents. Where a UI
 flowchart LR
     A["OpenCode Desk"]
     U["User<br/>(multiple)"]
+    L["Linux account<br/>(one per user)"]
+    S["OpenCode server<br/>(one per user)"]
     W["Personal Workspace<br/>(one per user)"]
     P["Native OpenCode Project<br/>(multiple per workspace)"]
     C["Conversation<br/>(multiple per project)"]
     F["Project Files &<br/>Local Git History"]
     D["One permanent default<br/>project per workspace"]
 
-    A --> U --> W --> P
+    A --> U --> L --> S --> W --> P
     P --> C
     P --> F
     P -.- D
 ```
 
-Every user has exactly one workspace, every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. The application enforces that chain: it serves a user only their own workspace, projects, conversations, and files, and checks ownership on every request.
+Every user has exactly one Linux account, one OpenCode server, and one workspace. Every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. The application enforces that chain: it serves a user only their own workspace, projects, conversations, and files, and checks ownership on every request.
 
-The agent's permission policy is part of that boundary: it allows operations inside the project workspace and denies them outside it, so the interface never asks a user to approve an operation. The deployment does not add an operating-system sandbox between users: agents run under a single service account in a single container, so isolation against a policy bypass requires separate accounts or containers and is not promised. See [architecture §6](../implementation/architecture.md).
+The agent's permission policy is part of that boundary: it allows operations inside the project workspace and denies them outside it, so the interface never asks a user to approve an operation. Users are separated by Linux accounts and workspace permissions, so a policy bypass reaches only that user's own account, not another user's home or workspace. Inside an account the policy is not an operating-system sandbox. See [architecture §6](../implementation/architecture.md).
 
 ## 2. Core vocabulary
 
 | Term | Meaning | Where it appears |
 |---|---|---|
-| **Workspace** | The permanent directory owner for one user; contains that user's OpenCode configuration and projects. | Filesystem, backend access checks |
-| **OpenCode configuration** | Files that set models, agents, commands, skills, providers, MCP servers, plugins, and limits for a user. The root-owned managed policy holds permissions, policies, and the provider, MCP, and plugin definitions; models, agents, commands, and skills live in `<workspace>/.opencode`. OpenCode reads them; the backend never does. Not part of the interface. | Filesystem, server configuration |
-| **Credential store** | Per-user file or native OpenCode auth store holding provider keys. Read by that user's OpenCode process at startup; the backend never reads it. | Credentials mount |
+| **Linux account** | The unprivileged container account that runs one user's OpenCode server and owns that user's home. No password, no login shell, no sudo; invisible in the interface. | Container, process supervision |
+| **User home** | The account's private home: OpenCode configuration, credentials, state, and database. Readable only by that account. | Filesystem |
+| **Workspace** | The directory holding one user's projects. Shared with the backend for file management; holds no configuration or credentials. | Filesystem, backend access checks |
+| **OpenCode configuration** | Files that set models, agents, commands, skills, providers, MCP servers, plugins, and limits for a user. The root-owned managed policy holds permissions, policies, and the provider, MCP, and plugin definitions; models, agents, commands, and skills live in `~/.config/opencode` in the user's home, with optional project `.opencode/` overrides. OpenCode reads them; the backend never does. Not part of the interface. | Filesystem, server configuration |
+| **Credential store** | The user's native OpenCode auth store in their home, or a file their configuration references. Read by that user's OpenCode server at startup; the backend never reads it. | User home |
 | **Project** | One directory directly under the user's workspace, and one native OpenCode project. Its directory name is the project name, and the application never renames it. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |
 | **Default project** | Permanent project every user starts with, for questions that belong nowhere in particular. Like every project, it cannot be renamed, and it cannot be removed. | Left panel, first entry under the user |
 | **Project page** | The overview of one project: its name, a *New chat* action, a conversation search field, and the full conversation list. | Middle content area, `/projects/:projectId` |

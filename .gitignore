@@ -13,8 +13,8 @@ coverage/
 .env.*
 !.env.example
 config/
-credentials/
 state/
+homes/
 workspaces/
 cache/
 logs/

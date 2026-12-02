@@ -31,7 +31,7 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 | Fastify | Small, fast HTTP server with first-class streaming; enough for auth, proxying, SSE fan-out, and file I/O without a framework's overhead. |
 | Stateless signed session tokens | No session store or table; the browser keeps the token and sends it as a bearer header. The signing key lives in process memory, so a restart invalidates every token. |
 | Native `fetch` and one HTTP client | Talk to OpenCode's HTTP API and stream its events. |
-| Node child process management | Start, supervise, and restart one OpenCode process per user with its own configuration, data, and credential directories. |
+| Outbound HTTP to per-user servers | One client per user's server endpoint, authenticated with that server's control password. Process lifecycle stays with the supervisor. |
 | Node filesystem APIs | File operations inside user workspaces. |
 | Git CLI | Commit boundaries, invoked per project and serialized. |
 
@@ -52,7 +52,7 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 |---|---|
 | `node:24-bookworm-slim` base | Same Node line as development; Debian packages for LibreOffice, Git, and fonts. |
 | Docker Compose | One command to build and run; matches the deployment goal in [deploy.md](deploy.md). |
-| supervisord (or equivalent) | Two kinds of process in one container: the application and the OpenCode servers, with restart behavior and logs. |
+| supervisord (or equivalent) | One backend process and one `opencode serve` per user, each server under its own Linux account, with restart behavior and logs. |
 
 ## 6. Testing
 
@@ -71,4 +71,4 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 | `package.json` (when created) | Dependency versions, pinned. |
 | `.gitignore` | Build output, dependencies, local test results, secrets. |
 
-Deployment-side configuration (`config/`, `credentials/`) is described in [deploy.md](deploy.md) and is not part of the repository.
+Deployment-side configuration (`config/`), homes, and workspaces are described in [deploy.md](deploy.md) and are not part of the repository.
