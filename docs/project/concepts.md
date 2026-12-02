@@ -35,9 +35,8 @@ That is a boundary on what the application shows, not on what the operating syst
 | **Message** | A user message or an agent response inside a conversation. User messages are plain text. | Center panel |
 | **Turn** | One execution of the agent, from a delivered message to idle. A turn may span many tool calls and several messages. | Status view, tool rows |
 | **Tool activity** | A condensed row for a tool call: tool name, status, duration. Arguments and output are never shown. | Center panel |
-| **Steering** | An instruction delivered into a running turn, applied at the next step boundary. | Composer while running |
-| **Queued message** | An instruction accepted now and delivered after the current turn ends. | Pending messages area |
-| **Pending message** | A message not yet delivered to the agent; can be cancelled or changed between steering and queued. | Pending messages area |
+| **Steering** | An instruction the agent takes during a running turn instead of waiting for it to end. The engine decides when; the interface does not offer it as a mode. | Internal; visible only as a pending message |
+| **Pending message** | A message the user has sent that the agent has not taken yet. Visible, cancellable, and never presented as a delivery choice. | Pending messages area |
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
 | **Scheduled task** | A time- or event-triggered action attached to a project or conversation. Native OpenCode term: *automation*. | Status view |
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |

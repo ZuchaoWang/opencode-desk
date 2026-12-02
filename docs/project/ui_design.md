@@ -67,15 +67,15 @@ Unknown IDs redirect to `/#/`. A conversation route without a valid project memb
 - Question forms: rendered in the transcript where the agent asked, blocking the turn until answered or dismissed by the user.
 - Permission requests: rendered with what is being requested and approve/reject actions; stays visible until answered.
 - Errors: a short cause with a retry or resume action where one is available. No stack traces or transport details.
-- Pending and queued messages: a distinguishable strip above the composer, each with cancel, and the option to switch between steering and queued.
+- Pending messages: a strip above the composer for messages the agent has not taken yet, each cancellable. There is no choice of delivery mode.
 - Turn boundary: a subtle divider or duration summary, so the user can tell where a later instruction took effect.
 
 ### 5.1 Composer
 
 - Multiline text, Enter to send, Shift+Enter for a newline; the mobile keyboard never covers it.
-- One send action whose meaning follows the state: start a turn when idle, steer when running. The button label states which.
+- One send action, always available. While the agent is running the message is accepted and shown as pending; the label says nothing about how it will be delivered.
 - A stop action while running.
-- Secondary actions in an overflow: queue instead of steer, compact context, copy conversation link.
+- Secondary actions in an overflow: compact context, copy conversation link.
 - Refuses to send empty input, and reports why a send failed.
 
 ## 6. Workspace panel
@@ -104,7 +104,7 @@ Scope is the open conversation, not the application.
 - Primary agent state and elapsed time.
 - Subagents: description, state, duration. No child transcripts.
 - Scheduled tasks for the conversation: schedule, next run, state, and pause/resume actions where supported.
-- Pending and queued messages.
+- Pending messages not yet taken by the agent.
 - Pending questions and permission requests with a shortcut to them.
 - Connection status, worded as transport state, never as execution state.
 - Errors and retry state for the last turn.

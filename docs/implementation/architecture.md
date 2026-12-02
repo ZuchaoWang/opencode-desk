@@ -120,13 +120,9 @@ Deliberate absences: no conversation database, no duplicate event log, no messag
 
 ### 4.1 Sending a message
 
-The browser posts text to the backend. The backend resolves the user, the conversation, and therefore the project and OpenCode process, then delivers the message natively.
+The browser posts text to the backend. The backend resolves the user, the conversation, and therefore the project and OpenCode process, then delivers the message with OpenCode's steer delivery mode: the engine applies it at its next opportunity while a turn is running, or starts a turn when idle.
 
-- If the agent is idle, the message starts a turn.
-- If the agent is running, the message steers the current turn.
-- If the user chose queueing, the message waits for the turn to end.
-
-The interface presents one send action; the running/idle distinction is the backend's to resolve. Delivered and undelivered messages look different in the UI, and pending messages remain visible until the agent has them.
+The interface presents one send action and never asks which path applies. A message the agent has not taken yet is shown as pending and can be cancelled; once taken it becomes an ordinary user message in the transcript. Running state comes from OpenCode, not from a timer or from whether a browser is connected.
 
 ### 4.2 Live updates
 
@@ -163,7 +159,7 @@ OpenCode Desk uses a pinned OpenCode V2 release through its HTTP API and its ser
 | Locations and projects | Project identity and execution scope |
 | Sessions | Conversations |
 | Messages | History |
-| Prompt delivery | Messages, steering, queueing |
+| Prompt delivery | Messages and mid-turn instructions |
 | Inbox | Pending and undelivered input |
 | Execution control | Interrupt, resume, compaction |
 | Events | Live updates |
@@ -204,7 +200,7 @@ Before the architecture is final:
 - Availability of tool name, status, and timing for the condensed tool rows.
 - Subagent discovery, status, and control.
 - Scheduled tasks scoped to a conversation.
-- Interactive questions, permissions, steering, and queueing through the native API.
+- Interactive questions, permissions, and mid-turn instructions through the native API.
 - Execution continuing after the last client disconnects.
 - What native responses expose that must be filtered.
 

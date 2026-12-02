@@ -16,19 +16,19 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Action:** Click *New chat* and type. The conversation lands in the default project.
 - **Result:** The conversation appears under *Default*, which cannot be renamed or deleted. No project dialog interrupts them.
 
-## 3. Steering a running agent
+## 3. A message while the agent is working
 
-- **Situation:** The agent is halfway through a task and the user sees it is working from the wrong section of a paper.
-- **Goal:** Correct course without restarting the turn.
-- **Action:** Type a correction and press Send while the agent is running.
-- **Result:** The message is marked as steering, reaches the agent at the next step boundary, and the response reflects it. No separate mode has to be understood. A queued message would instead wait for the turn to end, and the two are visibly different.
+- **Situation:** The agent is halfway through a task and the user sees it working from the wrong section of a paper.
+- **Goal:** Get the correction in without managing the run.
+- **Action:** Type the correction and press Send. Nothing else.
+- **Result:** The message is accepted immediately and appears as pending until the agent picks it up, then joins the transcript as an ordinary message. The agent takes it at its next opportunity and adjusts the work. The user is never asked how the message will be delivered, and nothing about the running turn has to be understood or stopped.
 
-## 4. Queueing a follow-up
+## 4. Taking a message back
 
-- **Situation:** The user knows the next instruction but does not want to interrupt the current turn.
-- **Goal:** Hand over the next instruction now, apply it later.
-- **Action:** Use the queue action instead of Send.
-- **Result:** The message sits in a pending list, distinguishable from delivered messages, and can be cancelled or switched to steering before it is delivered.
+- **Situation:** The user sent an instruction while the agent was busy and wants to withdraw it before the agent acts on it.
+- **Goal:** Stop that message only, without interrupting the work already under way.
+- **Action:** Cancel it from the pending messages.
+- **Result:** The message never reaches the agent and is no longer listed. The current turn continues untouched.
 
 ## 5. Answering an agent question
 
@@ -56,7 +56,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** The user is away from the desk and wants to know whether the agent is stuck or waiting on them.
 - **Goal:** Check status in a few seconds.
 - **Action:** Open the conversation, then the status view.
-- **Result:** They see whether the agent is running and for how long, which subagents are active, which scheduled tasks exist, what is queued, and whether a question or permission is pending. Reading the message list is not required.
+- **Result:** They see whether the agent is running and for how long, which subagents are active, which scheduled tasks exist, which messages the agent has not taken yet, and whether a question or permission is pending. Reading the message list is not required.
 
 ## 9. Inspecting and downloading a deliverable
 
