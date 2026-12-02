@@ -324,14 +324,6 @@ a {
   white-space: nowrap;
 }
 
-.iconbtn {
-  font-size: 13px;
-  letter-spacing: 1px;
-  padding: 7px 9px;
-  border-radius: 7px;
-  color: var(--muted);
-}
-
 /* --- thread --- */
 
 .scroll {
@@ -505,7 +497,6 @@ a {
   gap: 7px;
 }
 
-.queue:disabled,
 .send:disabled {
   opacity: 0.35;
   cursor: default;
@@ -513,8 +504,7 @@ a {
 }
 
 .stop,
-.send,
-.queue {
+.send {
   width: 34px;
   height: 34px;
   border-radius: 50%;
@@ -535,11 +525,6 @@ a {
 
 .send:hover {
   background: var(--accent-hover);
-}
-
-.queue {
-  font-size: 15px;
-  color: #5d6f64;
 }
 
 .hint {
@@ -644,6 +629,13 @@ a {
   border-radius: 10px;
   overflow: hidden;
   background: #fff;
+}
+
+.preview-back {
+  display: none;
+  padding: 0 6px 0 0;
+  font-size: 16px;
+  color: var(--ink-soft);
 }
 
 .previewhead {
@@ -817,21 +809,6 @@ a {
 
 .statusitem strong {
   font-size: 13px;
-}
-
-.pending-actions {
-  display: flex;
-  gap: 6px;
-  margin-left: auto;
-}
-
-.pending-action {
-  border: 1px solid #dce4dc;
-  border-radius: 6px;
-  padding: 4px 8px;
-  font-size: 11px;
-  background: #fff;
-  white-space: nowrap;
 }
 
 .badge {
@@ -1188,6 +1165,17 @@ a {
   .righthead,
   .panel { padding: 18px; }
   .slide { max-width: 450px; }
+
+  .preview-mode .foldertitle,
+  .preview-mode .tree,
+  .preview-mode .small.tight,
+  .preview-mode .fileactions,
+  .preview-mode .muted.spaced {
+    display: none;
+  }
+
+  .preview-mode .preview-back { display: inline-block; }
+  .preview-mode .panel { padding-top: 6px; }
   .righttitle .mobilebtn { font-size: 18px; }
   .toast { bottom: 72px; }
 

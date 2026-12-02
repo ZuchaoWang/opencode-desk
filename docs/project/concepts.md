@@ -22,7 +22,7 @@ flowchart LR
 
 Every user has exactly one workspace, every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. The application enforces that chain: it serves a user only their own workspace, projects, conversations, and files, and checks ownership on every request.
 
-That is a boundary on what the application shows, not on what the operating system allows. Agents run under a single service account in a single container, so an agent using ordinary tools can reach files outside its user's workspace. Separating what agents can read requires separate operating-system accounts or containers; the application does not promise it. See [architecture §6](../implementation/architecture.md).
+The agent's permission policy is part of that boundary: it allows operations inside the project workspace and denies them outside it, so the interface never asks a user to approve an operation. The deployment does not add an operating-system sandbox between users: agents run under a single service account in a single container, so isolation against a policy bypass requires separate accounts or containers and is not promised. See [architecture §6](../implementation/architecture.md).
 
 ## 2. Core vocabulary
 
@@ -37,13 +37,13 @@ That is a boundary on what the application shows, not on what the operating syst
 | **Message** | A user message or an agent response inside a conversation. User messages are plain text. | Center panel |
 | **Turn** | One execution of the agent, from a delivered message to idle. A turn may span many tool calls and several messages. | Status view, tool rows |
 | **Tool activity** | A condensed row for a tool call: tool name, status, duration. Arguments and output are never shown. | Center panel |
-| **Steering** | What a normal send does while the agent runs: the agent takes the instruction at its next opportunity instead of waiting for the turn to end. The user does not choose it. | Composer, implicit |
-| **Queued message** | A message deliberately held back until the current execution finishes, through the composer's queue action or by switching a pending message. | Composer queue action, status panel |
-| **Pending message** | A message the user has sent that the agent has not taken yet. Visible, cancellable, and switchable between steering and queued. | Composer area, status panel |
+| **Steering** | What a normal send does while the agent runs: the agent takes the instruction at its next opportunity instead of waiting for the turn to end. It is runtime behavior, never a user choice. | Composer, implicit |
+| **Pending message** | A message the user has sent that the agent has not taken yet. Visible in Status, but not cancellable or reorderable. | Status panel |
+| **Automatic retry** | The runtime repeating a failed step without user action. Shown as status, including the attempt when reported. | Status panel |
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
 | **Scheduled task** | A time- or event-triggered action attached to a project or conversation. Native OpenCode term: *automation*. | Status view |
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |
-| **Permission request** | A request to perform an operation that the configured policy does not allow automatically. | Center panel |
+| **Permission policy** | Predefined rules that allow the agent to operate inside the project workspace and deny operations outside it. Users never approve or reject. | Server configuration |
 | **Connection health** | Whether the browser currently receives live updates. Independent of execution state. | Status view, an indicator |
 | **Preview** | A read-only rendering of a project file produced for the browser and cached on the server. | Workspace panel |
 | **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |

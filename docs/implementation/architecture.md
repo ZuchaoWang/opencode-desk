@@ -122,7 +122,7 @@ Deliberate absences: no conversation database, no duplicate event log, no messag
 
 The browser posts text to the backend. The backend resolves the user, the conversation, and therefore the project and OpenCode process, then delivers the message with OpenCode's steer delivery mode: the engine applies it at its next opportunity while a turn is running, or starts a turn when idle.
 
-The interface presents one send action and never asks which path applies. A queue action in the composer is the one explicit alternative, and it waits for the current execution. A message the agent has not taken yet is shown as pending, where it can be switched or cancelled; once taken it becomes an ordinary user message in the transcript. Running state comes from OpenCode, not from a timer or from whether a browser is connected.
+The interface presents one send action and never asks which path applies. Steering, queueing, and context compaction are runtime behavior with no interface. A message the agent has not taken yet is shown as pending but cannot be switched or cancelled; retries are reported from runtime state rather than started by the user. Once taken it becomes an ordinary user message in the transcript. Running state comes from OpenCode, not from a timer or from whether a browser is connected.
 
 ### 4.2 Live updates
 
@@ -146,9 +146,9 @@ The administrator writes a user's keys to that user's own credential file, which
 
 ### 4.6 Disconnection and recovery
 
-Execution continues in OpenCode regardless of the browser. On return, the interface reloads the conversation, pending questions, permission requests, pending messages, subagent state, scheduled tasks, and connection state from native records. Nothing in the browser is authoritative for what happened.
+Execution continues in OpenCode regardless of the browser. On return, the interface reloads the conversation, pending questions, pending messages, retry state, subagent state, scheduled tasks, and connection state from native records. Nothing in the browser is authoritative for what happened.
 
-This is design intent that the compatibility work must confirm. Recovery after a browser disconnect relies on replay and is expected to work. After a server restart the interface re-reads the session and reports the outcome OpenCode recorded; if the turn did not finish, it says so and offers retry. It never claims or attempts resumption on its own. Whether OpenCode can resume an interrupted turn is a compatibility question, not a behavior the interface assumes.
+This is design intent that the compatibility work must confirm. Recovery after a browser disconnect relies on replay and is expected to work. After a server restart the interface re-reads the session and reports the outcome OpenCode recorded; if the turn did not finish, it says so and shows any runtime retry. It never claims or attempts resumption on its own. Whether OpenCode can resume an interrupted turn is a compatibility question, not a behavior the interface assumes.
 
 ## 5. Integration scope
 
@@ -165,7 +165,7 @@ OpenCode Desk uses a pinned OpenCode V2 release through its HTTP API and its ser
 | Events | Live updates |
 | Session event logs | Replay and recovery after disconnection |
 | Forms | Native agent questions |
-| Permissions | Approve or reject operations |
+| Permissions | Predefined operation policy |
 | Subagents | Child session discovery and status |
 | Automations | Scheduled task discovery and control |
 | Configuration | Loading configuration and provider credentials |
@@ -185,7 +185,7 @@ The application provides user separation, not execution sandboxing.
 - Agent-generated content is rendered safely, and document conversion is treated as untrusted input.
 - Credential files are readable only by the service account.
 
-Known limit: agents of users who share an operating-system account and execution environment may be able to reach files outside their assigned workspace. Isolation at that level requires separate accounts or containers, which this project does not provide.
+Known limit: the workspace policy is enforced through OpenCode permission rules, not an operating-system sandbox. Agents of users who share an operating-system account and execution environment may still reach files outside their assigned workspace if a rule or tool path bypasses the policy. Isolation at that level requires separate accounts or containers, which this project does not provide.
 
 ## 7. Compatibility to validate
 
@@ -196,11 +196,12 @@ Before the architecture is final:
 - Startup time, memory, and session listing with one server process per user.
 - Concurrent use of different provider keys, and per-user configuration inheritance.
 - Credential precedence and reload behavior, including process restarts.
-- Durable event replay and recovery of pending questions, permissions, and messages.
+- Durable event replay and recovery of pending questions, pending messages, and retry state.
 - Availability of tool name, status, and timing for the condensed tool rows.
 - Subagent discovery, status, and control.
 - Scheduled tasks scoped to a conversation.
-- Interactive questions, permissions, and mid-turn instructions through the native API.
+- Interactive questions, permission enforcement, and mid-turn instructions through the native API.
+- Path-based permission enforcement, including shell commands and symlinks.
 - Execution continuing after the last client disconnects.
 - What native responses expose that must be filtered.
 

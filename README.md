@@ -19,7 +19,7 @@ OpenCode Desk takes the direct route: a purpose-built web application on top of 
 ## Goals
 
 - A simple, ChatGPT-like interface for asking, correcting, and reviewing agent work.
-- Full native agent interaction: questions, permission requests, messages sent mid-run, interrupts, subagents, and scheduled tasks.
+- Full native agent interaction: questions, messages sent mid-run, interrupts, subagents, and scheduled tasks.
 - Projects that map directly to OpenCode projects and plain directories on disk.
 - Files exchanged through the project directory, with document previews for PDF, Office, Markdown, tables, and images.
 - Background execution that survives a closed browser, with state recovered from OpenCode's own records.

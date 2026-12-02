@@ -21,14 +21,14 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** The agent is halfway through a task and the user sees it working from the wrong section of a paper.
 - **Goal:** Get the correction in without managing the run.
 - **Action:** Type the correction and press Send. Nothing else.
-- **Result:** The message is accepted immediately and appears as pending until the agent picks it up, then joins the transcript as an ordinary message. The agent takes it at its next opportunity and adjusts the work. Nothing about the running turn has to be understood or stopped. If the user wants the instruction delivered after the current work instead, the queue action in the composer offers that as a secondary choice.
+- **Result:** The message is accepted immediately and appears as pending until the agent picks it up, then joins the transcript as an ordinary message. The agent takes it at its next opportunity and adjusts the work. Nothing about the running turn has to be understood or stopped, and the interface offers no delivery choice.
 
-## 4. Taking a message back
+## 4. Seeing a pending message
 
-- **Situation:** The user sent an instruction while the agent was busy and wants to withdraw it before the agent acts on it.
-- **Goal:** Stop that message only, without interrupting the work already under way.
-- **Action:** Cancel it from the pending messages.
-- **Result:** The message never reaches the agent and is no longer listed. The current turn continues untouched.
+- **Situation:** The user sent an instruction while the agent was busy and wants to know whether it was received.
+- **Goal:** Confirm the message is waiting without interrupting the work.
+- **Action:** Open the status view.
+- **Result:** The message is listed as pending. It cannot be withdrawn or reordered; the runtime delivers it at its next opportunity, after which it joins the transcript.
 
 ## 5. Answering an agent question
 
@@ -37,26 +37,26 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Action:** Fill in the form rendered in the conversation and submit it.
 - **Result:** The agent resumes with the answer. The form becomes a settled record. No question is auto-dismissed, and no default answer is injected.
 
-## 6. Approving an operation
+## 6. Asking to work outside the project
 
-- **Situation:** The agent asks to run a shell command or write outside the project.
-- **Goal:** Decide knowingly.
-- **Action:** Read the requested operation and approve or reject it.
-- **Result:** Execution continues or is refused. The decision is visible in the conversation, and the request does not silently expire.
+- **Situation:** The user asks the agent to edit a file in another folder on the server.
+- **Goal:** Understand why the agent stops.
+- **Action:** Read the refusal, then move or copy the file into the project and send the request again.
+- **Result:** Operations outside the workspace are denied without a permission prompt, and nothing outside the project changes. Once the file is inside the workspace the agent proceeds, and all of its work stays in the project directory.
 
 ## 7. Leaving in the middle of a long task
 
 - **Situation:** A report generation takes twenty minutes. The user closes the laptop and travels.
 - **Goal:** Have the work continue, then collect the result.
 - **Action:** Close the browser without stopping anything, and return an hour later on a phone.
-- **Result:** The conversation reopened from the project shows the turn finished, with the tool history, duration, and the output file. Connection status may show as reconnecting; execution status is independent of it. Nothing is lost that OpenCode persisted, and a pending question or permission request is still there waiting.
+- **Result:** The conversation reopened from the project shows the turn finished, with the tool history, duration, and the output file. Connection status may show as reconnecting; execution status is independent of it. Nothing is lost that OpenCode persisted, and a pending question is still there waiting.
 
 ## 8. Watching progress from a phone
 
 - **Situation:** The user is away from the desk and wants to know whether the agent is stuck or waiting on them.
 - **Goal:** Check status in a few seconds.
 - **Action:** Open the conversation, then the status view.
-- **Result:** They see whether the agent is running and for how long, which subagents are active, which scheduled tasks exist, which messages the agent has not taken yet, and whether a question or permission is pending. Reading the message list is not required.
+- **Result:** They see whether the agent is running and for how long, which subagents are active, which scheduled tasks exist, which messages the agent has not taken yet, whether a retry is running, and whether a question is pending. Reading the message list is not required.
 
 ## 9. Inspecting and downloading a deliverable
 
@@ -82,9 +82,9 @@ Situations the product must handle. Each states the user's situation and goal, w
 ## 12. Mistaken instruction, immediate recovery
 
 - **Situation:** The user sent a message with the wrong file name; the agent is already reading it.
-- **Goal:** Stop the work and retry.
+- **Goal:** Stop the work and recover.
 - **Action:** Press Stop, then correct the message and send again.
-- **Result:** Execution is interrupted, the UI reports it, and a retry is available. Files already changed by the turn remain and are preserved in local history.
+- **Result:** Execution is interrupted and the interface reports it. Any automatic retry appears in Status; if the turn fails, the user sends the corrected message. Files already changed by the turn remain and are preserved in local history.
 
 ## 13. Administrator provisions a user
 

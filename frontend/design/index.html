@@ -37,7 +37,6 @@
           <div class="heading" id="heading"></div>
         </div>
         <div class="online"><span class="dot"></span> <span data-i18n="Connected">Connected</span></div>
-        <button type="button" class="iconbtn" data-action="chat-menu" aria-label="Conversation menu" title="Conversation menu" data-i18n-aria="Conversation menu" data-i18n-title="Conversation menu">•••</button>
       </header>
 
       <section class="scroll" id="scroll">
@@ -53,8 +52,6 @@
             <div class="actions">
               <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop" data-i18n-aria="Stop">■</button>
               <button type="submit" class="send" id="sendBtn" aria-label="Send message" data-i18n-aria="Send message">↑</button>
-              <button type="button" class="queue" data-action="queue" data-i18n-title="Queue message" title="Queue message"
-                      aria-label="Queue message" data-i18n-aria="Queue message">⌄</button>
             </div>
           </div>
         </form>
@@ -134,7 +131,10 @@
     </div>
     <div class="small tight" data-i18n="File preview">File preview</div>
     <div class="preview">
-      <div class="previewhead"><span data-preview-name>diabetes_review.pptx</span> <span class="muted">↗</span></div>
+      <div class="previewhead">
+      <button type="button" class="preview-back" data-action="panel-files" aria-label="Back to files" data-i18n-aria="Back to files">←</button>
+      <span data-preview-name>diabetes_review.pptx</span> <span class="muted">↗</span>
+    </div>
       <div data-preview-slide>
         <div class="slide">
           <small>RESEARCH BRIEF · 2026</small>

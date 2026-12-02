@@ -66,27 +66,24 @@
     'Project overview': '项目概览',
     'Conversations': '对话',
     'conversations': '个对话',
-    'Send now': '立即发送',
     'Preview': '预览',
     'Working': '正在工作',
     'Today, 10:24 AM': '今天 10:24',
     '12 slides': '12 张幻灯片',
     'Daily': '每日',
     'Toggle navigation': '切换导航',
-    'Conversation menu': '对话菜单',
     'Message': '消息',
     'Send message': '发送消息',
     'Stop': '停止',
+    'Pending': '待发送',
+    'Back to files': '返回文件',
     'Close workspace': '关闭工作区',
     'Conversation views': '对话视图',
     'Previous slide': '上一页',
     'Next slide': '下一页',
     'Search conversations': '搜索对话',
-    'Steer': '尽快送达',
-    'Queue': '排队中',
     'Stopped': '已停止',
     'Message sent': '消息已发送',
-    'Message queued': '消息已排队',
     'Sent — applied at the next step': '已发送，将在下一步生效',
     'Execution stopped — demo': '执行已停止（演示）',
     'Conversation options — prototype': '对话选项（原型）',
@@ -146,7 +143,6 @@
     'Message OpenCode…': '向 OpenCode 发送消息…',
     'Text only · Upload files in workspace': '仅文本 · 请在工作区上传文件',
     'OpenCode can make mistakes. Review important results.': 'OpenCode 可能出错，请核查重要结果。',
-    'Queue message': '排队消息',
     'No files in this project yet.': '此项目暂无文件。',
   };
 
@@ -164,6 +160,10 @@
   const uniqueId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const projectPath = (project) => `/projects/${project.id}`;
   const chatPath = (project, chat) => `${projectPath(project)}/chats/${chat.id}`;
+  const filesPath = (project, chat) => `${chatPath(project, chat)}/files`;
+  const statusPath = (project, chat) => `${chatPath(project, chat)}/status`;
+  const previewPath = (project, chat, path) =>
+    `${filesPath(project, chat)}/${path.split('/').map(encodeURIComponent).join('/')}`;
   const findProject = (id) => projects.find((project) => project.id === id) ?? null;
 
   function el(tag, className, text) {
@@ -248,7 +248,21 @@
       if (parts[2] === 'new-chat' && parts.length === 3) return { kind: 'draft', project };
       if (parts[2] === 'chats') {
         const chat = project.chats.find((item) => item.id === parts[3]);
-        if (chat) return { kind: 'chat', project, chat };
+        if (chat) {
+          if (parts.length === 4) return { kind: 'chat', project, chat };
+          if (parts[3 + 1] === 'files') {
+            if (parts.length === 5) return { kind: 'files', project, chat };
+            const path = parts.slice(5).map((part) => {
+              try {
+                return decodeURIComponent(part);
+              } catch {
+                return part;
+              }
+            }).join('/');
+            if (path) return { kind: 'preview', project, chat, path };
+          }
+          if (parts[4] === 'status' && parts.length === 5) return { kind: 'status', project, chat };
+        }
       }
       if (parts.length === 2) return { kind: 'project', project };
     }
@@ -322,6 +336,13 @@
     } else if (view.kind === 'draft') {
       crumb.textContent = `${view.project.name} / ${t('Conversation')}`;
       heading.textContent = t('New conversation');
+    } else if (view.kind === 'files' || view.kind === 'status' || view.kind === 'preview') {
+      crumb.textContent = `${view.project.name} / ${view.chat.title}`;
+      heading.textContent = view.kind === 'files'
+        ? t('Files')
+        : view.kind === 'status'
+          ? t('Status')
+          : view.path.split('/').pop() ?? t('Preview');
     } else {
       crumb.textContent = '';
       heading.textContent = 'OpenCode Desk';
@@ -336,7 +357,7 @@
     const thread = $('#thread');
     thread.replaceChildren();
 
-    if (view.kind !== 'chat' && view.kind !== 'draft') {
+    if (!inConversation() && view.kind !== 'draft') {
       updateComposerState();
       return;
     }
@@ -369,15 +390,17 @@
     scroll.scrollTop = scroll.scrollHeight;
   }
 
+  function inConversation() {
+    return ['chat', 'files', 'status', 'preview'].includes(view.kind);
+  }
+
   function isRunning() {
-    return view.kind === 'chat' && view.chat.sample && !view.chat.stopped;
+    return inConversation() && view.chat.sample && !view.chat.stopped;
   }
 
   function updateComposerState() {
     $('#stopBtn').classList.toggle('hidden', !isRunning());
     $('#sendBtn').disabled = !$('#msg').value.trim();
-    const queue = $('[data-action="queue"]');
-    if (queue) queue.disabled = !isRunning();
   }
 
   // --- workspace panel ---
@@ -392,7 +415,11 @@
       slide = 1;
       const label = files.querySelector('[data-slide]');
       if (label) label.textContent = slideLabel();
-      currentPath = files.querySelector('.filerow.selected')?.dataset.path ?? 'output/diabetes_review.pptx';
+      if (view.kind === 'preview') {
+        openFile(view.path);
+      } else {
+        currentPath = files.querySelector('.filerow.selected')?.dataset.path ?? 'output/diabetes_review.pptx';
+      }
       return;
     }
 
@@ -408,33 +435,13 @@
     files.append(header, el('p', 'muted', t('No files in this project yet.')));
   }
 
-  function pendingRow(chat, pending) {
+  function pendingRow(pending) {
     const row = el('div', 'statusitem');
     row.append(el('span', 'spin', '◌'));
     const body = el('div');
     body.append(el('strong', null, pending.text.length > 60 ? `${pending.text.slice(0, 60)}…` : pending.text));
-    body.append(el('div', 'muted', pending.mode === 'steer' ? t('Steer') : t('Queue')));
+    body.append(el('div', 'muted', t('Pending')));
     row.append(body);
-
-    const actions = el('div', 'pending-actions');
-    const steer = el('button', 'pending-action', t('Send now'));
-    steer.type = 'button';
-    steer.addEventListener('click', () => {
-      chat.messages.push(pending.text);
-      chat.pending = chat.pending.filter((item) => item !== pending);
-      saveProjects();
-      renderThread();
-      renderStatus();
-    });
-    const cancel = el('button', 'pending-action', t('Cancel'));
-    cancel.type = 'button';
-    cancel.addEventListener('click', () => {
-      chat.pending = chat.pending.filter((item) => item !== pending);
-      saveProjects();
-      renderStatus();
-    });
-    actions.append(steer, cancel);
-    row.append(actions);
     return row;
   }
 
@@ -460,18 +467,11 @@
     empty.classList.toggle('hidden', pending.length > 0);
 
     if (chat) {
-      for (const item of pending) list.append(pendingRow(chat, item));
+      for (const item of pending) list.append(pendingRow(item));
     }
   }
 
-  function renderWorkspace() {
-    renderFiles();
-    renderStatus();
-    $('#workspace').classList.toggle('hidden', view.kind === 'home' || view.kind === 'login');
-  }
-
-  function showPanel(name) {
-    $('#app').classList.add('show-right');
+  function setPanel(name) {
     for (const panel of ['files', 'status']) {
       $(`#${panel}`).classList.toggle('hidden', panel !== name);
     }
@@ -479,9 +479,51 @@
     $('#tabStatus').classList.toggle('selected', name === 'status');
     $('#tabFiles').setAttribute('aria-selected', String(name === 'files'));
     $('#tabStatus').setAttribute('aria-selected', String(name === 'status'));
-    $('#navChat').classList.toggle('on', false);
+  }
+
+  function renderWorkspace() {
+    renderFiles();
+    renderStatus();
+    setPanel(view.kind === 'status' ? 'status' : 'files');
+    $('#workspace').classList.toggle('hidden', view.kind === 'home' || view.kind === 'login');
+    $('#workspace').classList.toggle('preview-mode', view.kind === 'preview');
+  }
+
+  function setMobileView(name) {
+    $('#app').classList.add('show-right');
+    setPanel(name);
+    $('#navChat').classList.remove('on');
     $('#navFiles').classList.toggle('on', name === 'files');
     $('#navStatus').classList.toggle('on', name === 'status');
+  }
+
+  function showChat() {
+    if (inConversation()) {
+      go(chatPath(view.project, view.chat));
+    } else if (view.kind === 'draft') {
+      $('#app').classList.remove('show-right');
+      $('#navChat').classList.add('on');
+      $('#navFiles').classList.remove('on');
+      $('#navStatus').classList.remove('on');
+    }
+  }
+
+  function showFiles() {
+    if (inConversation()) {
+      go(filesPath(view.project, view.chat));
+    } else if (view.kind === 'draft') {
+      renderFiles();
+      setMobileView('files');
+    }
+  }
+
+  function showStatus() {
+    if (inConversation()) {
+      go(statusPath(view.project, view.chat));
+    } else if (view.kind === 'draft') {
+      renderStatus();
+      setMobileView('status');
+    }
   }
 
   function setSidebar(open) {
@@ -503,13 +545,6 @@
         .find((node) => node.offsetParent)
         ?.focus();
     }
-  }
-
-  function showChat() {
-    $('#app').classList.remove('show-right');
-    $('#navChat').classList.add('on');
-    $('#navFiles').classList.remove('on');
-    $('#navStatus').classList.remove('on');
   }
 
   // --- pages ---
@@ -659,7 +694,7 @@
       return;
     }
 
-    if (view.kind !== 'chat') return;
+    if (!inConversation()) return;
 
     view.chat.messages.push(text);
     saveProjects();
@@ -669,18 +704,8 @@
     toast(isRunning() ? t('Sent — applied at the next step') : t('Message sent'));
   }
 
-  function queueMessage() {
-    const text = currentDraftText();
-    if (!text || !isRunning()) return;
-    view.chat.pending.push({ text, mode: 'queue' });
-    saveProjects();
-    clearDraft();
-    renderStatus();
-    toast(t('Message queued'));
-  }
-
   function stopRun() {
-    if (view.kind !== 'chat') return;
+    if (!inConversation()) return;
     view.chat.stopped = true;
     saveProjects();
     renderThread();
@@ -699,23 +724,27 @@
     'toggle-sidebar': () => setSidebar(!$('#sidebar').classList.contains('open')),
     'close-sidebar': () => setSidebar(false),
     'show-chat': showChat,
-    'panel-files': () => showPanel('files'),
-    'panel-status': () => showPanel('status'),
+    'panel-files': showFiles,
+    'panel-status': showStatus,
     stop: stopRun,
-    queue: queueMessage,
     upload: () => $('#upload')?.click(),
-    'chat-menu': () => toast(t('Conversation options — prototype')),
     download: () => toast(`${t('Download')} — ${currentPath.split('/').pop()}`),
-    'preview-file': (node) => {
-      showPanel('files');
-      openFile(node.dataset.path ?? 'output/diabetes_review.pptx');
-    },
-    'open-file': (node) => openFile(node.dataset.path),
+    'preview-file': (node) => openSelected(node.dataset.path ?? currentPath),
+    'open-file': (node) => openSelected(node.dataset.path),
     'toggle-folder': (node) => toggleFolder(node.dataset.folder, node),
     'slide-prev': () => moveSlide(-1),
     'slide-next': () => moveSlide(1),
     'copy-path': () => copyPath(currentPath),
   };
+
+  function openSelected(path) {
+    if (view.kind === 'draft') {
+      setMobileView('files');
+      openFile(path);
+      return;
+    }
+    go(previewPath(view.project, view.chat, path));
+  }
 
   function openFile(path) {
     if (!path) return;
@@ -829,7 +858,9 @@
       return;
     }
 
-    const routeKey = `${route.kind}:${route.project?.id ?? ''}:${route.chat?.id ?? ''}`;
+    const routeKey = route.chat
+      ? `${route.project.id}:${route.chat.id}`
+      : `${route.kind}:${route.project?.id ?? ''}`;
     if (lastRouteKey !== null && routeKey !== lastRouteKey) clearDraft();
     lastRouteKey = routeKey;
 
@@ -837,11 +868,11 @@
     const app = $('#app');
     app.classList.toggle('page-mode', ['home', 'project', 'new-project', 'settings'].includes(route.kind));
     app.classList.toggle('login-mode', route.kind === 'login');
-    app.classList.remove('show-right');
+    app.classList.toggle('show-right', ['files', 'status', 'preview'].includes(route.kind));
     setSidebar(false);
-    $('#navChat').classList.add('on');
-    $('#navFiles').classList.remove('on');
-    $('#navStatus').classList.remove('on');
+    $('#navChat').classList.toggle('on', route.kind === 'chat');
+    $('#navFiles').classList.toggle('on', route.kind === 'files' || route.kind === 'preview');
+    $('#navStatus').classList.toggle('on', route.kind === 'status');
 
     applyLanguage(document);
     renderSidebar();
