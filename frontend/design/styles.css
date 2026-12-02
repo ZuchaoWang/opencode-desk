@@ -1162,6 +1162,10 @@ a {
     font-weight: 700;
   }
 
+  .app:not(.home-view) .sidefoot {
+    display: none;
+  }
+
   .righthead,
   .panel { padding: 18px; }
   .slide { max-width: 450px; }

@@ -866,6 +866,7 @@
 
     view = route;
     const app = $('#app');
+    app.classList.toggle('home-view', route.kind === 'home');
     app.classList.toggle('page-mode', ['home', 'project', 'new-project', 'settings'].includes(route.kind));
     app.classList.toggle('login-mode', route.kind === 'login');
     app.classList.toggle('show-right', ['files', 'status', 'preview'].includes(route.kind));

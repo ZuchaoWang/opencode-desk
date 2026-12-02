@@ -44,7 +44,7 @@ The same pages and interaction logic, presented one panel at a time:
 | Files | Full-screen view |
 | Status | Full-screen view |
 | Preview | Full-screen |
-| Settings | Full-screen page |
+| Settings | Full-screen page, reached from the home page's drawer |
 
 While a conversation or an unsaved New Chat is open, bottom navigation switches between Chat, Files, and Status. Before the first message creates a session, Files, Status, and preview open in place without changing the URL; Chat returns to the unsaved conversation. Upload and download use the browser's standard mechanisms. PWA support allows launching from a mobile home screen; no native app is required.
 
@@ -89,7 +89,7 @@ flowchart TD
   settings --> logout["Logout"]
 ```
 
-Settings is available from the sidebar on every page; the diagram shows it from Home. The Login → Home edge is the no-destination path: a request for a protected page returns to that page after login.
+On desktop, Settings is available from the sidebar on every page. On mobile, the Settings entry exists only while Home is open; the diagram shows that path. The Login → Home edge is the no-destination path: a request for a protected page returns to that page after login.
 
 ## 4. Pages
 
@@ -155,7 +155,7 @@ The sidebar contains:
 - A **New Project** button.
 - Every project belonging to the authenticated user.
 - Expandable conversation lists under each project.
-- A **Settings** button at the bottom.
+- A **Settings** button at the bottom. On desktop the sidebar is present on every page; on mobile the Settings entry appears only while the home page is open.
 
 Each expanded project shows at most **five** recent conversations. If more exist, a **Show more** entry opens the project overview.
 
@@ -249,6 +249,8 @@ An overall view of the current conversation:
 Connection health is independent of execution status. Everything shown must be recoverable after a disconnect or a refresh.
 
 ## 8. Settings
+
+Reached from the sidebar on desktop and from the home page's drawer on mobile, where the entry is not shown on other pages.
 
 Two functions only:
 
