@@ -135,6 +135,7 @@
     'Local version history is saved automatically.': '本地版本历史会自动保存。',
     'Primary agent': '主代理',
     'Subagents · 2': '子代理 · 2',
+    'Subagent': '子代理',
     'Scheduled tasks · 1': '定时任务 · 1',
     'Pending messages': '待处理消息',
     'No pending messages': '暂无待处理消息',
@@ -520,7 +521,7 @@
     page.querySelector('[data-project-name]').textContent = project.name;
     page.querySelector('[data-project-count]').textContent = `${project.chats.length} ${t('conversations')}`;
     page.querySelector('[data-project-summary]').textContent = `▱ ${t('Workspace')} · ${
-      project.permanent ? t('Permanent project') : 'Local Git'
+      project.permanent ? t('Permanent project') : t('Local Git')
     }`;
 
     const newChat = page.querySelector('[data-action="new-chat"]');

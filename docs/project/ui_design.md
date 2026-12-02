@@ -184,7 +184,7 @@ Accounts, login credentials, LLM API keys, models, agents, skills, MCP servers, 
 ## 9. Navigation overview
 
 ```mermaid
-flowchart LR
+flowchart TD
   login["Login"] --> home["Home"]
   home --> newProject["New Project"]
   home --> project["Project Overview"]
