@@ -102,19 +102,21 @@ The browser posts text to the backend. The backend resolves the user, the conver
 
 The interface presents one Send action. Pending messages and automatic retries are visible in Status. A pending message joins the transcript when OpenCode takes it. Running state comes from OpenCode and is independent of browser connectivity.
 
-For the first Send, creating the session and delivering the message are separate operations. If either fails, keep the draft. If the result is uncertain, check native session records, the transcript, and the inbox as applicable. If Desk still cannot confirm the result, say so. Allow the user to retry once Desk confirms the message was not accepted and knows whether to reuse the existing session.
+For the first Send, creating the session and delivering the message are separate operations. OpenCode accepts a client-supplied session ID and message ID: repeating either returns the original item instead of creating a second one. Use those IDs so a retry cannot duplicate a session or a message, and keep the draft until the outcome is known. If Desk still cannot confirm delivery, say so.
 
-Stop requests an interruption of the conversation's active turn. Report the outcome when OpenCode confirms it. Verify what OpenCode does with pending messages, retries, and subagents; display their reported state.
+Stop requests an interruption of the conversation's active turn. Report the outcome when OpenCode confirms it. A message that was pending when the turn stopped stays in the inbox and is delivered at the next turn. Verify what OpenCode does with retries and subagents; display their reported state.
 
 ### 4.2 Live updates
 
-The backend keeps upstream subscriptions even when no browser is connected, so it can observe turn and scheduled-task completion. Browsers signed in as the same user share those subscriptions. The target is one subscription per OpenCode server; confirm coverage across project locations on the chosen release. When a browser reconnects, use native records and replay to catch up on durable history, then follow live events.
+The backend keeps upstream subscriptions even when no browser is connected, so it can observe turn and scheduled-task completion. Browsers signed in as the same user share those subscriptions. One subscription covers every project location on the server.
+
+The event stream is volatile: a slow consumer fails its stream, and events during a disconnect are missed. Recover from native records instead: messages, the idle message's outcome, pending forms, the inbox, and the active-session status. On the probed 2.4.3 release the experimental session log sent its sync marker but did not replay stored events; do not rely on replay until the pinned release is checked.
 
 Transient updates that OpenCode does not persist are not reconstructed; the interface falls back to the current runtime state — for example the running state and elapsed time of a turn.
 
 ### 4.3 Files and versioning
 
-Uploads and edits land directly in the project directory. Commit uncommitted project changes after an explicit file operation, when a turn ends (including a confirmed interruption), or when a scheduled task ends. Commits are serialized within a project. Writes can overlap, so a snapshot may include changes from several operations.
+Uploads and edits land directly in the project directory. Commit uncommitted project changes after an explicit file operation, when a turn ends (including a confirmed interruption), or when a scheduled task ends. Commits are serialized within a project. Writes can overlap, so a snapshot may include changes from several operations. The native per-turn diff lists the files a turn changed and can scope a commit when no writes overlapped.
 
 When the backend starts or reconnects to OpenCode after an event gap, check for uncommitted project changes. Take one catch-up snapshot per changed project once it is idle. Files already written remain in the workspace; any intermediate snapshots that were missed cannot be reconstructed.
 
@@ -132,7 +134,7 @@ The administrator provisions the user's provider credentials in that user's home
 
 - **Browser disconnect:** OpenCode keeps running. On reconnect, Desk reloads the transcript and available execution state, including pending questions and messages, retries, subagents, and scheduled tasks. Desk reports browser connectivity separately from OpenCode availability.
 - **Backend restart:** OpenCode keeps running. The backend generates a new token-signing key, so all users sign in again before reconnecting.
-- **OpenCode server restart:** An active turn may be interrupted. Desk reloads the affected session and shows the outcome OpenCode reports or says it cannot confirm the outcome. Desk does not resend the prompt. Verify native recovery on the chosen release.
+- **OpenCode server restart:** An active turn may be interrupted. Desk reloads the affected session and shows the outcome OpenCode reports. Normal turns end with an idle record that carries `succeeded`, `failed`, or `interrupted`. After a killed server, 2.4.3 recorded no outcome and left the last assistant message incomplete, so Desk reports the turn as unfinished instead of inferring a result. Desk does not resend the prompt.
 
 ## 5. Integration scope
 
@@ -171,7 +173,7 @@ Users are separated by Linux accounts and workspace permissions; the permission 
 - Git and document conversion process project-controlled input. For user data, give each helper access only to the project it is processing and the temporary files it needs. Keep private home data, other workspaces, and service credentials out of reach. Git must not run hooks or other project-controlled commands with the backend's access.
 - The application ships a Content Security Policy that forbids inline and remote script. It is a required control because the session token lives in `localStorage` and is sent as a bearer header: any script that runs on the origin can read it.
 
-An agent runs with its user's filesystem permissions. OpenCode permission rules are intended to keep its tool operations in the current project. They live in editable per-user configuration, and project settings can affect the effective rules. An operation outside those checks has the account's normal access, including its own home and credentials. Provider packages, plugins, and local MCP servers can also run code under that account. Linux permissions still separate other users' private data and workspaces. The backend is trusted across workspaces.
+An agent runs with its user's filesystem permissions. OpenCode permission rules are intended to keep its tool operations in the current project. They live in editable per-user configuration, and project settings can affect the effective rules. On 2.4.3 an edit outside the project succeeded when no rules were configured; a seeded deny rule rejected it as a tool error without asking the browser. An operation outside those checks has the account's normal access, including its own home and credentials. Provider packages, plugins, and local MCP servers can also run code under that account. Linux permissions still separate other users' private data and workspaces. The backend is trusted across workspaces.
 
 ## 7. Compatibility to validate
 
@@ -179,14 +181,29 @@ Record the exact candidate OpenCode V2 version and its OpenAPI document. Check t
 
 ### 7.1 Native integration
 
-- **Projects and execution:** Create projects and conversations through native locations. Run turns concurrently in separate projects and confirm they stay associated with the correct project and server. Check what native records can confirm if the first Send has an uncertain result. Verify Send during a turn, question replies, and Stop's effect on pending messages, automatic retries, and subagents.
-- **Live updates and recovery:** Check whether a server subscription covers all of its project locations. Observe what OpenCode records when no client is connected, what it can replay on reconnect, and what it reports after a server restarts during a turn.
-- **Status data:** Confirm tool names, statuses, and timing; the available subagent and scheduled-task status for a conversation; and the file-change signals used by previews. Identify fields that must be filtered from native responses.
-- **Configuration and permissions:** Verify home and project configuration precedence, provider credential loading and reload, effective provider/MCP/plugin settings, and workspace rules for direct tool calls, shell commands, and symlinks. Verify that seeded settings do not leave a permission request waiting for browser approval.
+Probed on 2026-12-02 with OpenCode 2.4.3: two isolated servers, each its own home, configuration, database, password, and port.
+
+Verified:
+
+- Sessions bind to a requested project directory and survive that server's restart. Sessions and passwords do not cross servers.
+- One event subscription covers sessions in every project on a server. Execution continues and history is complete with no subscriber; the stream itself is volatile and does not replay.
+- A turn reports execution events, and its idle record carries the outcome. Stop interrupts the turn and records `interrupted`. A pending steered message survives Stop and is delivered at the next turn.
+- Agent questions arrive as forms with typed fields; replying resumes the turn. Tool rows carry name, status, and timestamps. A session's title is generated from its first message, and title search matches titles.
+- Session creation and prompting are idempotent for a client-supplied ID. An uncertain first Send can be retried without a duplicate.
+- Child sessions carry the parent ID, so subagents can be listed; they also appear in the plain session list and must be filtered out of conversation lists.
+- Per-turn diffs list changed files. The automation schema carries a project and an optional session, so a conversation can show its own scheduled tasks.
+
+Still to check on the pinned release:
+
+- Automatic retries, and what Stop does to them and to running subagents.
+- Credential loading and reload, home and project configuration precedence, and effective provider, MCP, and plugin settings.
+- Permission behavior for shell commands and symlinks, and rules for reading outside the project.
+- Whether the session event log replays stored events, which the probe did not observe.
+- Startup readiness: a model list can be empty briefly after start.
 
 ### 7.2 Packaged deployment
 
-- **Process and storage isolation:** Start two servers in one container under separate accounts. Check independent provider credentials, databases, and loopback ports. Confirm that each rejects the other's control password. Verify that service restarts reuse the correct passwords without exposing them in logs or in another service's environment. Measure startup time and idle memory per server.
+- **Process and storage isolation:** Start two servers in one container under separate accounts. Check independent provider credentials, databases, and loopback ports. Confirm that each rejects the other's control password. Verify that service restarts reuse the correct passwords without exposing them in logs or in another service's environment. Measure startup time and idle memory per server; the probe measured roughly 300 MB resident per idle server.
 - **Provisioning and file access:** Recreate the container with existing homes. Confirm stable IDs and ownership, failed startup on conflicting mappings, both workspace writers' access, cross-user denials, and `desk`'s inability to read private home directories. Check that project uploads, previews, and commits work, that file requests reject path escapes, and that Git and the converter cannot access another project or private home data.
 - **End-to-end recovery:** Verify that work and Git snapshots continue with no browser connected. Verify browser reconnect, backend restart with catch-up snapshots, and recovery after an OpenCode restart during a turn. Check that an uncertain first Send does not produce a duplicate session or prompt.
 

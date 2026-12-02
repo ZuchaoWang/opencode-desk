@@ -8,13 +8,14 @@ Current stage: **design and planning**. The design and static UI prototype exist
 - The system outline: [architecture](../implementation/architecture.md), [deployment](../implementation/deploy.md), [tech stack](../implementation/tech_stack.md).
 - Repository scaffolding: `.nvmrc`, `.editorconfig`, `biome.json`, `.gitignore`.
 - A [static UI prototype](../../frontend/design/index.html) showing the main desktop and mobile flows. The UI specification also covers states the prototype does not simulate.
+- A two-server probe of OpenCode 2.4.3: native projects, sessions, streaming, Stop, questions, permissions, and recovery. Results are in the [native integration checks](../implementation/architecture.md#71-native-integration).
 
 ## 2. Next
 
 Ordered; each step may change the docs that follow it.
 
-1. **Choose a candidate OpenCode V2 release.** Record the exact version and its OpenAPI document.
-2. **Run the [native integration checks](../implementation/architecture.md#71-native-integration)** on a disposable two-server setup. Check the API and recovery behavior, then record the release the Desk API contract will target.
+1. **Confirm the OpenCode V2 release.** 2.4.3 was probed on 2026-12-02 (results in the [native integration checks](../implementation/architecture.md#71-native-integration)). Record its OpenAPI document and finish the remaining checks before pinning it.
+2. **Run the remaining [native integration checks](../implementation/architecture.md#71-native-integration)** on the disposable two-server setup: retries, credential loading and reload, configuration precedence, and permission behavior for shell commands and symlinks. Record the release the Desk API contract will target.
 3. **Define the application API contract** around the behavior verified on that release.
 4. **Build the first end-to-end flow:** sign in, open a project, start a conversation, and stream a reply. Use the UI specification and prototype as the reference for interaction.
 5. **Build the first runnable deployment:** package the application, run the [packaged deployment checks](../implementation/architecture.md#72-packaged-deployment), and verify upgrades through Docker Compose.
@@ -54,4 +55,4 @@ Dated, project-level, with the reason. Update an entry rather than adding a cont
 
 The [compatibility checks](../implementation/architecture.md#7-compatibility-to-validate) track what remains to be verified. The project-rename experiment above used OpenCode 2.4.3; it did not establish the deployment's release pin.
 
-The application API contract still needs to settle how project and conversation IDs map to native records, where conversation titles come from, and the limits and validation for project names and uploads.
+The application API contract still needs to settle how project and conversation IDs map to native records and the limits and validation for project names and uploads. Conversation titles come from OpenCode, which generates one from the first message; the UI does not offer renaming.

@@ -130,6 +130,8 @@ The chat itself: the message transcript, tool rows, question forms, and the comp
 
 Send starts a turn or delivers a message during a running turn. Stop requests an interruption. Question forms accept answers.
 
+OpenCode titles a conversation from its first message. The interface does not offer renaming, and search matches titles.
+
 ### 4.7 Files
 
 A project-relative file browser for the open conversation's project. On desktop it is the workspace panel beside the conversation; on mobile it is a full-screen view reached from the bottom navigation.
@@ -203,7 +205,7 @@ After Stop, show the outcome when OpenCode confirms it. Status continues to show
 
 ### 6.4 Pending messages and retries
 
-Status shows messages the agent has not taken yet and retries that are in progress, including the attempt count when the runtime reports one. These are status indicators, not actions: pending messages cannot be cancelled or reordered, and retries cannot be started by hand.
+Status shows messages the agent has not taken yet and retries that are in progress, including the attempt count when the runtime reports one. These are status indicators, not actions: pending messages cannot be cancelled or reordered, and retries cannot be started by hand. Stopping a turn leaves a pending message in the queue; it is delivered at the next turn.
 
 If a turn fails and is not retried, the transcript reports the failure. The user can send the instruction again; there is no Retry button.
 
