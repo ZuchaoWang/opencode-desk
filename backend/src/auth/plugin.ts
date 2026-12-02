@@ -1,0 +1,127 @@
+import {
+  type AppConfig,
+  errorCodes,
+  loginRequestSchema,
+  loginResponseSchema,
+  meResponseSchema,
+  type UserConfig,
+} from "@desk/contract";
+import type { FastifyPluginAsync, FastifyReply } from "fastify";
+import { type UserContext, userContext } from "../common/config.js";
+import { DeskError } from "../common/errors.js";
+import { jsonError } from "../common/http.js";
+import { hashPassword, verifyPassword } from "./passwords.js";
+import { createTokenSigner, type TokenSigner } from "./tokens.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    // Set by the auth guard for every protected /api route. Never exposed to
+    // the browser: handlers read config fields and shape them into DTOs.
+    user: UserContext;
+  }
+}
+
+export interface AuthPluginOptions {
+  tokenSecret: Buffer;
+  config: AppConfig;
+  // Per-user OpenCode control passwords (`{ "<userId>": "<password>" }`).
+  // Task 4 uses them to probe each user's server; this task never logs them.
+  passwords: Record<string, string>;
+}
+
+// Browser-visible identity for a user, with the OpenCode connection state.
+// Task 4 replaces the fixed "unavailable" with a real readiness probe.
+export function meResponse(user: UserConfig) {
+  return meResponseSchema.parse({
+    user: { id: user.id, username: user.username },
+    opencode: { state: "unavailable" },
+  });
+}
+
+const RATE_WINDOW_MS = 60_000;
+const RATE_MAX_FAILURES = 10;
+
+// In-memory sliding window keyed by `ip + username`; no dependency, no store.
+class LoginRateLimiter {
+  private readonly failures = new Map<string, number[]>();
+
+  private recent(key: string): number[] {
+    const cutoff = Date.now() - RATE_WINDOW_MS;
+    const recent = (this.failures.get(key) ?? []).filter((at) => at > cutoff);
+    this.failures.set(key, recent);
+    return recent;
+  }
+
+  isBlocked(ip: string, username: string): boolean {
+    return this.recent(`${ip}\n${username}`).length >= RATE_MAX_FAILURES;
+  }
+
+  recordFailure(ip: string, username: string): void {
+    const key = `${ip}\n${username}`;
+    const recent = this.recent(key);
+    recent.push(Date.now());
+    this.failures.set(key, recent);
+  }
+}
+
+// Registers the public auth routes and guards every other /api route with a
+// bearer token. buildApp calls it directly (not via app.register) so the guard
+// and the `request.user` decoration apply to the whole application without
+// pulling in fastify-plugin.
+export const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opts) => {
+  const signer: TokenSigner = createTokenSigner(opts.tokenSecret);
+  const rateLimiter = new LoginRateLimiter();
+  // Verifying against this hash for unknown usernames keeps the response time
+  // independent of whether the username exists. The value never leaves here.
+  const dummyHash = await hashPassword("opencode desk timing equalizer");
+
+  app.decorateRequest("user");
+
+  app.addHook("onRequest", async (request, reply): Promise<FastifyReply | undefined> => {
+    const pathname = (request.raw.url ?? "/").split("?")[0] ?? "/";
+    if (!pathname.startsWith("/api/")) return undefined;
+    if (pathname === "/api/health") return undefined;
+    if (pathname === "/api/auth/login" && request.method === "POST") return undefined;
+    const header = request.headers.authorization;
+    if (typeof header !== "string" || !header.startsWith("Bearer ")) {
+      return jsonError(reply, 401, errorCodes.unauthorized, "authentication required");
+    }
+    const payload = signer.verify(header.slice("Bearer ".length));
+    const user = payload
+      ? opts.config.users.find((candidate) => candidate.id === payload.sub)
+      : undefined;
+    if (!user) {
+      return jsonError(
+        reply,
+        401,
+        errorCodes.unauthorized,
+        "the session token is invalid or expired",
+      );
+    }
+    request.user = userContext(opts.config, user);
+    return undefined;
+  });
+
+  app.post("/api/auth/login", async (request) => {
+    const { username, password } = loginRequestSchema.parse(request.body);
+    if (rateLimiter.isBlocked(request.ip, username)) {
+      throw new DeskError(
+        429,
+        errorCodes.tooManyRequests,
+        "too many failed logins; wait a minute and try again",
+      );
+    }
+    const user = opts.config.users.find((candidate) => candidate.username === username);
+    const ok = await verifyPassword(user?.passwordHash ?? dummyHash, password);
+    if (!user || !ok) {
+      rateLimiter.recordFailure(request.ip, username);
+      throw new DeskError(401, errorCodes.unauthorized, "the username or password is incorrect");
+    }
+    return loginResponseSchema.parse({
+      token: signer.sign(user.id),
+      user: { id: user.id, username: user.username },
+    });
+  });
+
+  app.get("/api/auth/session", async (request) => meResponse(request.user.config));
+};
