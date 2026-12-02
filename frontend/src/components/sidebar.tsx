@@ -92,6 +92,11 @@ export function Sidebar({ route }: { route: AppRoute }) {
   const sidebarWidth = useAppSelector((state) => state.ui.sidebarWidth);
   const projects = useProjectsQuery();
   const settingsActive = route.kind === "settings";
+  // While OpenCode is down the projects query fails with
+  // `opencode_unavailable`: say so in the list's place instead of showing a
+  // silently empty sidebar.
+  const unavailable =
+    projects.error !== undefined && projects.error.code === "opencode_unavailable";
 
   return (
     <aside className={styles.sidebar} aria-label={t("Projects")}>
@@ -125,9 +130,18 @@ export function Sidebar({ route }: { route: AppRoute }) {
       </Button>
 
       <nav className={styles.projects} aria-label={t("Projects")}>
-        {projects.data?.projects.map((project) => (
-          <SidebarProject key={project.id} project={project} route={route} />
-        ))}
+        {unavailable ? (
+          <div className={styles.unavailable}>
+            <p>{t("Server unavailable")}</p>
+            <button type="button" onClick={() => void projects.refetch()}>
+              {t("Try again")}
+            </button>
+          </div>
+        ) : (
+          projects.data?.projects.map((project) => (
+            <SidebarProject key={project.id} project={project} route={route} />
+          ))
+        )}
       </nav>
 
       <div className={styles.footer}>

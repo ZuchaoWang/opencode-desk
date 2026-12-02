@@ -31,6 +31,8 @@ export interface BuildAppOptions {
   fileHooks?: FileHooks | undefined;
   // Test seam: a short heartbeat for the browser event stream.
   events?: { heartbeatMs?: number } | undefined;
+  // Test seam: where the log lines go; unset writes to stdout.
+  logStream?: { write(line: string): void } | undefined;
 }
 
 // Client errors Fastify raises before a handler runs, mapped to the contract.
@@ -70,7 +72,10 @@ function clientErrorMessage(status: number): string {
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const staticDir = options.staticDir;
   const app = fastify({
-    logger: { level: options.logLevel ?? "info" },
+    logger: {
+      level: options.logLevel ?? "info",
+      ...(options.logStream !== undefined ? { stream: options.logStream } : {}),
+    },
     trustProxy: false,
     bodyLimit: 1024 * 1024,
   });
@@ -109,8 +114,19 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
         return jsonError(reply, statusCode, code, clientErrorMessage(statusCode));
       }
     }
-    // The message goes to the log only; the browser gets no internals.
-    request.log.error({ err: error }, "unhandled request error");
+    // The log carries the error's name, its status, and the problem code
+    // Desk answers with, never the message or a stack: an OpenCodeError's
+    // message embeds the native error body verbatim (the rule redact.ts
+    // applies to the browser holds for this log too).
+    const withStatus = error as { status?: unknown; statusCode?: unknown };
+    const status =
+      typeof withStatus.status === "number"
+        ? withStatus.status
+        : typeof withStatus.statusCode === "number"
+          ? withStatus.statusCode
+          : null;
+    const name = error instanceof Error ? error.name : "unknown error";
+    request.log.error({ name, status, code: errorCodes.internal }, "unhandled request error");
     return jsonError(reply, 500, errorCodes.internal, "an internal error occurred");
   });
 

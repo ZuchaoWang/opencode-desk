@@ -54,6 +54,30 @@
   min-height: 0;
 }
 
+.unavailable {
+  padding: 10px 8px;
+  color: var(--desk-muted);
+  font-size: 13px;
+}
+
+.unavailable p {
+  margin: 0 0 4px;
+}
+
+.unavailable button {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #39745e;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.unavailable button:hover {
+  text-decoration: underline;
+}
+
 .project {
   display: flex;
   flex-direction: column;

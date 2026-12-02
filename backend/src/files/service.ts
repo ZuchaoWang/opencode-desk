@@ -17,6 +17,7 @@ import {
   hasHiddenEntry,
   hasHiddenRealPath,
   isHiddenEntry,
+  resolveEntryInside,
   resolveInside,
   validateEntryName,
 } from "./paths.js";
@@ -208,12 +209,14 @@ export function createFileService(
       const problem = validateEntryName(newName);
       if (problem !== null) throw invalidName(problem);
       const projectDir = requireProject(user, projectId);
-      const source = resolveInside(projectDir, relative);
+      // The entry itself is resolved without following it, so a symlink is
+      // what moves; its target keeps its place.
+      const source = resolveEntryInside(projectDir, relative);
       refuseHiddenSegments(source.parts);
       const sourceInfo = await lstatOrNull(source.path);
       if (sourceInfo === null) throw notFound("this entry does not exist");
       const targetRelative = joinRelative(parentOf(relative), newName);
-      const targetResolved = resolveInside(projectDir, targetRelative);
+      const targetResolved = resolveEntryInside(projectDir, targetRelative);
       refuseHiddenSegments(targetResolved.parts);
       const target = targetResolved.path;
       if (target !== source.path) {
@@ -235,7 +238,8 @@ export function createFileService(
     async remove(user, projectId, relative) {
       if (relative === "") throw invalid("the project root cannot be removed");
       const projectDir = requireProject(user, projectId);
-      const resolved = resolveInside(projectDir, relative);
+      // Like rename: the link is what disappears, never its target.
+      const resolved = resolveEntryInside(projectDir, relative);
       const info = await lstatOrNull(resolved.path);
       if (info === null) throw notFound("this entry does not exist");
       await rm(resolved.path, { recursive: true, force: false });

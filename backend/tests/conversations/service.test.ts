@@ -391,6 +391,123 @@ describe("ConversationService", () => {
     ).rejects.toMatchObject({ status: 500, code: "internal" });
   });
 
+  it("answers 503 opencode_unavailable on reads when the server refuses or breaks", async () => {
+    const s = await setup();
+    const dir = s.aliceCtx.projectDir("Lab");
+    s.mock.control.seed({ id: "ses_reader02", directory: dir, title: "Read" });
+
+    for (const status of [401, 500]) {
+      // A wrong or missing control password answers 401; any 5xx is a
+      // broken server. Reads must say the server cannot be used.
+      s.mock.control.failNext({ method: "GET", pathPart: "/api/session?" }, { status });
+      await expect(s.conversations.list(s.aliceCtx, "Lab")).rejects.toMatchObject({
+        status: 503,
+        code: "opencode_unavailable",
+      });
+
+      s.mock.control.failNext({ method: "GET", pathPart: "/api/session/ses_reader02" }, { status });
+      await expect(s.conversations.get(s.aliceCtx, "Lab", "ses_reader02")).rejects.toMatchObject({
+        status: 503,
+        code: "opencode_unavailable",
+      });
+
+      s.mock.control.failNext({ method: "GET", pathPart: "/api/session/ses_reader02" }, { status });
+      await expect(s.conversations.stop(s.aliceCtx, "Lab", "ses_reader02")).rejects.toMatchObject({
+        status: 503,
+        code: "opencode_unavailable",
+      });
+    }
+
+    // A plain 404 on get stays a missing conversation.
+    await expect(s.conversations.get(s.aliceCtx, "Lab", "ses_missing1")).rejects.toMatchObject({
+      status: 404,
+      code: "not_found",
+    });
+  });
+
+  it("answers 503 opencode_unavailable on reads when the server does not answer", async () => {
+    // A server that accepts connections and never answers: the client's
+    // timeout decides. The service's timeoutMs is the test seam; production
+    // waits 30 seconds.
+    const hanging = createServer((_req, _res) => {});
+    hanging.on("connection", (socket) => {
+      socket.on("error", () => {});
+    });
+    openedServers.push(hanging);
+    await new Promise<void>((resolve) => hanging.listen(0, "127.0.0.1", resolve));
+    const baseUrl = `http://127.0.0.1:${(hanging.address() as AddressInfo).port}`;
+
+    const homeRoot = await mkdtemp(join(tmpdir(), "desk-conversations-"));
+    openedHomes.push(homeRoot);
+    const config: AppConfig = appConfigSchema.parse({
+      homeRoot,
+      users: [
+        { username: "alice", id: "01", passwordHash, uid: 1001, gid: 2001, opencodeUrl: baseUrl },
+      ],
+    });
+    const projects = createProjectService();
+    const conversations = createConversationService({
+      projects,
+      passwords: { "01": "stub-pw" },
+      timeoutMs: 40,
+    });
+    const aliceCtx = userContext(config, requireUser(config, "01"));
+    await projects.create(aliceCtx, "Lab");
+
+    await expect(conversations.list(aliceCtx, "Lab")).rejects.toMatchObject({
+      status: 503,
+      code: "opencode_unavailable",
+    });
+    await expect(conversations.get(aliceCtx, "Lab", "ses_reader03")).rejects.toMatchObject({
+      status: 503,
+      code: "opencode_unavailable",
+    });
+    await expect(conversations.stop(aliceCtx, "Lab", "ses_reader03")).rejects.toMatchObject({
+      status: 503,
+      code: "opencode_unavailable",
+    });
+  });
+
+  it("answers 503 opencode_unavailable on reads without a control password and makes no request", async () => {
+    const s = await setup({ bobWithoutPassword: true });
+    const before = s.mock.control.requests().length;
+    await expect(s.conversations.list(s.bobCtx, "default")).rejects.toMatchObject({
+      status: 503,
+      code: "opencode_unavailable",
+    });
+    await expect(s.conversations.get(s.bobCtx, "default", "ses_anything")).rejects.toMatchObject({
+      status: 503,
+      code: "opencode_unavailable",
+    });
+    await expect(s.conversations.stop(s.bobCtx, "default", "ses_anything")).rejects.toMatchObject({
+      status: 503,
+      code: "opencode_unavailable",
+    });
+    expect(s.mock.control.requests().length).toBe(before);
+  });
+
+  it("refuses a client session id that names a child session", async () => {
+    const s = await setup();
+    await awaitReady(s.conversations, s.aliceCtx);
+    const dir = s.aliceCtx.projectDir("Lab");
+    s.mock.control.seed({
+      id: "ses_childid1",
+      directory: dir,
+      title: "Subagent run",
+      parentID: "ses_parent01",
+    });
+
+    await expect(
+      s.conversations.sendFirst(s.aliceCtx, "Lab", {
+        text: "hijack",
+        clientSessionId: "ses_childid1",
+        clientMessageId: "msg_childid1",
+      }),
+    ).rejects.toMatchObject({ status: 404, code: "not_found" });
+    // The refusal happens before any prompt: the child session stays empty.
+    expect(mockSession(s.mock, "ses_childid1").messages).toHaveLength(0);
+  });
+
   it("maps a native LocationNotFoundError to 503 opencode_unavailable", async () => {
     // The mock server always accepts a session creation, so the documented
     // 404 LocationNotFoundError needs a small stub at the HTTP boundary.

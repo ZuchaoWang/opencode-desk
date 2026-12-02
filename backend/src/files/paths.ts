@@ -49,6 +49,25 @@ function forbidden(message: string): DeskError {
   return new DeskError(403, errorCodes.forbidden, message);
 }
 
+// The structural rules every project-relative path follows: relative to the
+// project, no backslashes or control characters, and each segment a plain
+// name. Shared by `resolveInside` and `resolveEntryInside` so both refuse
+// the same paths, and the segment rules are written once.
+function checkPath(relative: string): string[] {
+  if (relative === "") return [];
+  if (relative.startsWith("/")) throw invalid("the path must be relative to the project");
+  if (relative.includes("\\")) throw invalid("the path may not contain backslashes");
+  if (hasControlCharacters(relative)) throw invalid("the path may not contain control characters");
+  const parts: string[] = [];
+  for (const segment of relative.split("/")) {
+    if (segment === "") throw invalid("the path may not contain empty segments");
+    if (segment === "." || segment === "..") throw invalid("the path may not contain . or ..");
+    if (segment === ".git") throw forbidden("Git metadata is not available");
+    parts.push(segment);
+  }
+  return parts;
+}
+
 function hasControlCharacters(value: string): boolean {
   for (const char of value) {
     const code = char.codePointAt(0) ?? 0;
@@ -76,17 +95,7 @@ export function resolveInside(
     throw new DeskError(404, errorCodes.notFound, "this project does not exist");
   }
   if (relative === "") return { path: base, parts: [] };
-  if (relative.startsWith("/")) throw invalid("the path must be relative to the project");
-  if (relative.includes("\\")) throw invalid("the path may not contain backslashes");
-  if (hasControlCharacters(relative)) throw invalid("the path may not contain control characters");
-
-  const parts: string[] = [];
-  for (const segment of relative.split("/")) {
-    if (segment === "") throw invalid("the path may not contain empty segments");
-    if (segment === "." || segment === "..") throw invalid("the path may not contain . or ..");
-    if (segment === ".git") throw forbidden("Git metadata is not available");
-    parts.push(segment);
-  }
+  const parts = checkPath(relative);
 
   // Walk down until the first component that does not exist, then canonicalize
   // that ancestor. Everything below it is a name that cannot be a symlink yet.
@@ -102,6 +111,24 @@ export function resolveInside(
   if (!isInside(base, realExisting)) throw forbidden("the path leaves the project");
   const path = index < parts.length ? join(realExisting, ...parts.slice(index)) : realExisting;
   return { path, parts };
+}
+
+// Resolves a project-relative path whose final segment names an entry that
+// rename and remove act on: the parent directory is canonicalized exactly
+// like `resolveInside`, and the entry's own name is joined without following
+// it. A symlink is therefore the entry that moves or disappears — never its
+// target — while the structural rules and the parent's containment rules are
+// the same as every other path's.
+export function resolveEntryInside(
+  projectDir: string,
+  relative: string,
+): { path: string; parts: string[] } {
+  if (relative === "") return resolveInside(projectDir, "");
+  const parts = checkPath(relative);
+  const name = parts.at(-1) as string;
+  const parentRelative = parts.slice(0, -1).join("/");
+  const parent = resolveInside(projectDir, parentRelative);
+  return { path: join(parent.path, name), parts };
 }
 
 // Validates one new entry name. Returns a stable problem code, or null when the
