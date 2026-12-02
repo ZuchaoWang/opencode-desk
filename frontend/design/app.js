@@ -66,7 +66,19 @@
     'Project overview': '项目概览',
     'Conversations': '对话',
     'conversations': '个对话',
-    'Steer now': '立即发送',
+    'Send now': '立即发送',
+    'Preview': '预览',
+    'Steer': '尽快送达',
+    'Queue': '排队中',
+    'Stopped': '已停止',
+    'Message sent': '消息已发送',
+    'Message queued': '消息已排队',
+    'Sent — applied at the next step': '已发送，将在下一步生效',
+    'Execution stopped — demo': '执行已停止（演示）',
+    'Conversation options — prototype': '对话选项（原型）',
+    'Checking slide layout': '正在检查幻灯片版式',
+    'Collapse project': '收起项目',
+    'Expand project': '展开项目',
     'Search conversations…': '搜索对话…',
     'No conversations yet.': '暂无对话。',
     'No matching conversations.': '未找到匹配的对话。',
@@ -126,6 +138,8 @@
   let projects = loadProjects();
   let lang = localStorage.getItem(LANG_KEY) === 'zh' ? 'zh' : 'en';
   let view = { kind: 'home', project: null, chat: null };
+  let currentPath = 'output/diabetes_review.pptx';
+  let lastRouteKey = null;
 
   // --- short helpers ---
 
@@ -318,9 +332,9 @@
     if (view.chat.sample) {
       thread.append(template('tpl-thread-sample'));
       const sample = thread;
-      sample.querySelector('[data-runtime]').textContent = view.chat.stopped ? 'Stopped' : 'Running · 8s';
+      sample.querySelector('[data-runtime]').textContent = view.chat.stopped ? t('Stopped') : 'Running · 8s';
       sample.querySelector('[data-working]').innerHTML = view.chat.stopped
-        ? 'Stopped'
+        ? t('Stopped')
         : '◌ &nbsp; Working · 1m 24s';
     }
 
@@ -341,6 +355,8 @@
   function updateComposerState() {
     $('#stopBtn').classList.toggle('hidden', !isRunning());
     $('#sendBtn').disabled = !$('#msg').value.trim();
+    const queue = $('[data-action="queue"]');
+    if (queue) queue.disabled = !isRunning();
   }
 
   // --- workspace panel ---
@@ -370,11 +386,11 @@
     row.append(el('span', 'spin', '◌'));
     const body = el('div');
     body.append(el('strong', null, pending.text.length > 60 ? `${pending.text.slice(0, 60)}…` : pending.text));
-    body.append(el('div', 'muted', pending.mode === 'steer' ? 'Steer' : 'Queue'));
+    body.append(el('div', 'muted', pending.mode === 'steer' ? t('Steer') : t('Queue')));
     row.append(body);
 
     const actions = el('div', 'pending-actions');
-    const steer = el('button', 'pending-action', t('Steer now'));
+    const steer = el('button', 'pending-action', t('Send now'));
     steer.type = 'button';
     steer.addEventListener('click', () => {
       chat.messages.push(pending.text);
@@ -405,7 +421,9 @@
     applyLanguage(status);
 
     if (sample && chat.stopped) {
-      status.querySelector('[data-agent-state]').textContent = 'Stopped';
+      const state = status.querySelector('[data-agent-state]');
+      state.textContent = t('Stopped');
+      state.dataset.i18n = 'Stopped';
       status.querySelector('[data-agent-time]').textContent = '';
     }
 
@@ -600,17 +618,17 @@
     clearDraft();
     renderThread();
     renderStatus();
-    toast(isRunning() ? 'Sent — applied at the next step' : 'Message sent');
+    toast(isRunning() ? t('Sent — applied at the next step') : t('Message sent'));
   }
 
   function queueMessage() {
     const text = currentDraftText();
-    if (!text || view.kind !== 'chat') return;
+    if (!text || !isRunning()) return;
     view.chat.pending.push({ text, mode: 'queue' });
     saveProjects();
     clearDraft();
     renderStatus();
-    toast('Message queued');
+    toast(t('Message queued'));
   }
 
   function stopRun() {
@@ -619,7 +637,7 @@
     saveProjects();
     renderThread();
     renderStatus();
-    toast('Execution stopped — demo');
+    toast(t('Execution stopped — demo'));
   }
 
   // --- delegated actions ---
@@ -637,13 +655,69 @@
     stop: stopRun,
     queue: queueMessage,
     upload: () => $('#upload')?.click(),
-    'chat-menu': () => toast('Conversation options — prototype'),
-    download: () => toast('Download — prototype'),
+    'chat-menu': () => toast(t('Conversation options — prototype')),
+    download: () => toast(`${t('Download')} — ${currentPath.split('/').pop()}`),
     'preview-file': () => showPanel('files'),
+    'open-file': (node) => openFile(node.dataset.path),
+    'toggle-folder': (node) => toggleFolder(node.dataset.folder, node),
     'slide-prev': () => moveSlide(-1),
     'slide-next': () => moveSlide(1),
-    'copy-path': (node) => copyPath(node.dataset.path ?? ''),
+    'copy-path': () => copyPath(currentPath),
   };
+
+  function openFile(path) {
+    if (!path) return;
+    currentPath = path;
+
+    const panel = $('#files');
+    panel.querySelectorAll('.filerow').forEach((row) => {
+      row.classList.toggle('selected', row.dataset.path === path);
+    });
+
+    const label = panel.querySelector('[data-preview-name]');
+    if (label) label.textContent = path.split('/').pop();
+
+    const deck = /\.pptx?$/i.test(path);
+    panel.querySelector('[data-preview-slide]')?.classList.toggle('hidden', !deck);
+    const fallback = panel.querySelector('[data-preview-fallback]');
+    if (fallback) {
+      fallback.classList.toggle('hidden', deck);
+      if (!deck) drawFallback(fallback, path);
+    }
+  }
+
+  function drawFallback(root, path) {
+    const name = path.split('/').pop();
+    const ext = (name.split('.').pop() ?? '').toLowerCase();
+    root.replaceChildren();
+
+    if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
+      const image = el('div', 'docimg', 'IMG');
+      root.append(image);
+      return;
+    }
+
+    const sheet = el('div', 'docsheet');
+    if (['csv', 'xlsx', 'xls'].includes(ext)) {
+      const head = el('div', 'docgrid');
+      for (let cell = 0; cell < 12; cell += 1) head.append(el('span', cell < 3 ? 'on' : null));
+      sheet.append(head);
+    } else {
+      sheet.append(el('div', 'dochead'));
+      for (let line = 0; line < 6; line += 1) sheet.append(el('div', `docline${line === 5 ? ' short' : ''}`));
+    }
+    root.append(sheet, el('div', 'doclabel', `${ext.toUpperCase()} · ${t('Preview')}`));
+  }
+
+  function toggleFolder(folder, node) {
+    if (!folder) return;
+    const open = node.getAttribute('aria-expanded') !== 'false';
+    const rows = $('#files').querySelectorAll(`[data-parent="${folder}"]`);
+
+    node.setAttribute('aria-expanded', String(!open));
+    node.textContent = node.textContent.replace(open ? '⌄' : '›', open ? '›' : '⌄');
+    rows.forEach((row) => row.classList.toggle('hidden', open));
+  }
 
   let slide = 1;
   function moveSlide(delta) {
@@ -689,9 +763,13 @@
   function render() {
     const route = parseRoute();
     if (!route) {
-      go('/');
+      location.replace('#/');
       return;
     }
+
+    const routeKey = `${route.kind}:${route.project?.id ?? ''}:${route.chat?.id ?? ''}`;
+    if (lastRouteKey !== null && routeKey !== lastRouteKey) clearDraft();
+    lastRouteKey = routeKey;
 
     view = route;
     const app = $('#app');

@@ -498,6 +498,13 @@ a {
   gap: 7px;
 }
 
+.queue:disabled,
+.send:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: none;
+}
+
 .stop,
 .send,
 .queue {
@@ -521,11 +528,6 @@ a {
 
 .send:hover {
   background: var(--accent-hover);
-}
-
-.send:disabled {
-  opacity: 0.35;
-  cursor: default;
 }
 
 .queue {
@@ -692,6 +694,72 @@ a {
   align-items: center;
   color: #718075;
   font-size: 11px;
+}
+
+.preview-fallback {
+  padding: 14px;
+  border-top: 1px solid #edf0eb;
+}
+
+.docsheet {
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: #fff;
+  padding: 16px;
+}
+
+.dochead {
+  height: 9px;
+  width: 58%;
+  background: #cbd7ce;
+  border-radius: 3px;
+  margin-bottom: 13px;
+}
+
+.docline {
+  height: 6px;
+  background: #e7ece7;
+  border-radius: 3px;
+  margin: 8px 0;
+}
+
+.docline.short {
+  width: 62%;
+}
+
+.docgrid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.docgrid span {
+  height: 16px;
+  background: #eef2ed;
+  border-radius: 2px;
+}
+
+.docgrid span.on {
+  background: #dbe6dd;
+}
+
+.doclabel {
+  margin-top: 9px;
+  text-align: center;
+  font-size: 10px;
+  color: var(--faint);
+  letter-spacing: 0.4px;
+}
+
+.docimg {
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #dfe9e1, #f2f5f0);
+  display: grid;
+  place-items: center;
+  color: #7c8d82;
+  font-weight: 700;
+  letter-spacing: 1px;
 }
 
 .fileactions {

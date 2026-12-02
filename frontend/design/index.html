@@ -122,30 +122,33 @@
       <input type="file" id="upload" multiple hidden>
     </div>
     <div class="tree">
-      <button type="button" class="filerow" data-action="toggle-folder" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
-      <button type="button" class="filerow indent" data-action="open-file" data-path="references/clinical-studies.pdf">▤ &nbsp; clinical-studies.pdf <span class="size">2.4 MB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-path="references/evidence.csv">▤ &nbsp; evidence.csv <span class="size">48 KB</span></button>
-      <button type="button" class="filerow" data-action="toggle-folder" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; output</button>
-      <button type="button" class="filerow indent selected" data-action="open-file" data-path="output/diabetes_review.pptx">▧ &nbsp; diabetes_review.pptx <span class="size">1.8 MB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-path="output/references.md">▤ &nbsp; references.md <span class="size">12 KB</span></button>
+      <button type="button" class="filerow" data-action="toggle-folder" data-folder="references" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/clinical-studies.pdf">▤ &nbsp; clinical-studies.pdf <span class="size">2.4 MB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/evidence.csv">▤ &nbsp; evidence.csv <span class="size">48 KB</span></button>
+      <button type="button" class="filerow" data-action="toggle-folder" data-folder="output" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; output</button>
+      <button type="button" class="filerow indent selected" data-action="open-file" data-parent="output" data-path="output/diabetes_review.pptx">▧ &nbsp; diabetes_review.pptx <span class="size">1.8 MB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/references.md">▤ &nbsp; references.md <span class="size">12 KB</span></button>
       <button type="button" class="filerow" data-action="open-file" data-path="research-notes.md">▤ &nbsp; research-notes.md <span class="size">8 KB</span></button>
     </div>
     <div class="small tight" data-i18n="File preview">File preview</div>
     <div class="preview">
       <div class="previewhead"><span data-preview-name>diabetes_review.pptx</span> <span class="muted">↗</span></div>
-      <div class="slide">
-        <small>RESEARCH BRIEF · 2026</small>
-        <strong>Advances in<br>Diabetes Treatment</strong>
-        <small>Clinical evidence &amp; emerging therapies</small>
+      <div data-preview-slide>
+        <div class="slide">
+          <small>RESEARCH BRIEF · 2026</small>
+          <strong>Advances in<br>Diabetes Treatment</strong>
+          <small>Clinical evidence &amp; emerging therapies</small>
+        </div>
+        <div class="slidefoot">
+          <button type="button" data-action="slide-prev" aria-label="Previous slide">‹</button>
+          <span data-slide>Slide 1 of 12</span>
+          <button type="button" data-action="slide-next" aria-label="Next slide">›</button>
+        </div>
       </div>
-      <div class="slidefoot">
-        <button type="button" data-action="slide-prev" aria-label="Previous slide">‹</button>
-        <span data-slide>Slide 1 of 12</span>
-        <button type="button" data-action="slide-next" aria-label="Next slide">›</button>
-      </div>
+      <div class="preview-fallback hidden" data-preview-fallback></div>
     </div>
     <div class="fileactions">
-      <button type="button" data-action="copy-path" data-path="output/diabetes_review.pptx">⧉ <span data-i18n="Copy path">Copy path</span></button>
+      <button type="button" data-action="copy-path">⧉ <span data-i18n="Copy path">Copy path</span></button>
       <button type="button" data-action="download">↓ <span data-i18n="Download">Download</span></button>
     </div>
     <p class="muted spaced" data-i18n="Local version history is saved automatically.">Local version history is saved automatically.</p>
@@ -157,7 +160,7 @@
       <h4 data-i18n="Primary agent">Primary agent</h4>
       <div class="statusitem">
         <span class="dot"></span>
-        <div><strong data-agent-state>Running</strong><div class="muted">Checking slide layout</div></div>
+        <div><strong data-agent-state data-i18n="Running">Running</strong><div class="muted" data-i18n="Checking slide layout">Checking slide layout</div></div>
         <span class="time" data-agent-time>1m 24s</span>
       </div>
       <span class="badge" data-i18n="Connected">Connected</span>
