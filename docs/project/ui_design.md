@@ -1,0 +1,134 @@
+# UI design
+
+Pages, routes, and the behavior a user sees. This describes intent and interaction, not implementation.
+
+## 1. Shape
+
+The interface is chat-first. Desktop adds context around the conversation; mobile shows one context at a time.
+
+- **Desktop** — three panels: navigation (projects, conversations), conversation, workspace (files, status, preview). Side panels collapse and resize independently.
+- **Mobile** — one panel at a time: the conversation by default, navigation in a drawer, files and status as full views, previews full screen.
+- **Both** — the composer is always reachable, and the layout adapts to the viewport and the virtual keyboard.
+
+```mermaid
+flowchart LR
+  login["Login"] --> conv["Conversation"]
+  conv --> files["Files"]
+  conv --> status["Status"]
+  conv --> creds["Personal credentials"]
+  nav["Projects & conversations"] --> conv
+```
+
+## 2. Routes
+
+Hash routing, so the app mounts under any URL prefix and deep links survive a reload.
+
+| Route | Page | Notes |
+|---|---|---|
+| `/#/login` | Login | Only page reachable while signed out |
+| `/#/` | Redirect | Last opened conversation, else the default project |
+| `/#/p/:projectID` | Project | Conversation list for one project |
+| `/#/c/:conversationID` | Conversation | Default view after opening a conversation |
+| `/#/c/:conversationID/files` | Files | Workspace panel expanded; desktop shows it beside the conversation |
+| `/#/c/:conversationID/files/:path` | File preview | Path is relative to the project root |
+| `/#/c/:conversationID/status` | Status | Conversation-scoped execution view |
+| `/#/new` | New conversation | `?project=` preselects a project |
+| `/#/account/credentials` | Personal credentials | Provider key state and management |
+
+Unknown IDs redirect to `/#/`. A conversation route without a valid project membership is not rendered.
+
+## 3. Login
+
+**Goal:** get in with the credentials the administrator issued, and nothing else.
+
+- Two fields and one button. No registration, password reset, profile, or account settings links.
+- A failed attempt reports failure without disclosing whether the account exists.
+- On success, land on `/#/`, which resolves to the last conversation or the default project.
+
+## 4. Navigation panel
+
+**Goal:** find a project or conversation quickly, and start a new one.
+
+- One primary action: **New chat**. It opens the composer in the default project, or in the project currently selected.
+- Projects list with their conversations, grouped and collapsible. The default project is always present and offers no rename or delete action.
+- Per conversation: title, last-activity time, and a status marker when the agent is running, waiting on a question, or failed.
+- Search filters across conversation titles and project names.
+- Project actions: create, delete (with explicit confirmation naming the directory), and copy its path. Rename is deferred.
+- Collapsible on desktop; a drawer on mobile, closed after a selection.
+- Remaining visible while a conversation is open: the current item stays highlighted.
+
+## 5. Conversation
+
+**Goal:** the whole exchange in one column, with the controls for each moment available when that moment happens.
+
+- User messages: plain text, right-aligned or distinct, with time and copy action. No attachments, no file chips.
+- Assistant responses: rendered Markdown — tables, math, code blocks, lists, links — streaming in place. Copy action per message.
+- Tool activity: one compact row per call: status icon, tool name, duration. Running rows show elapsed time. No arguments, outputs, reasoning, or logs. Rows stay after the turn as a record of what happened.
+- Question forms: rendered in the transcript where the agent asked, blocking the turn until answered or dismissed by the user.
+- Permission requests: rendered with what is being requested and approve/reject actions; stays visible until answered.
+- Errors: a short cause with a retry or resume action where one is available. No stack traces or transport details.
+- Pending and queued messages: a distinguishable strip above the composer, each with cancel, and the option to switch between steering and queued.
+- Turn boundary: a subtle divider or duration summary, so the user can tell where a later instruction took effect.
+
+### 5.1 Composer
+
+- Multiline text, Enter to send, Shift+Enter for a newline; the mobile keyboard never covers it.
+- One send action whose meaning follows the state: start a turn when idle, steer when running. The button label states which.
+- A stop action while running.
+- Secondary actions in an overflow: queue instead of steer, compact context, copy conversation link.
+- Refuses to send empty input, and reports why a send failed.
+
+## 6. Workspace panel
+
+**Goal:** the project's files next to the conversation, because that is where the work happens.
+
+- Two tabs: **Files** and **Status**.
+- File tree follows the open conversation's project. Directories expand in place; entries show name, size, and modification time.
+- Actions: upload (including drag and drop on desktop), download, rename, delete (with confirmation), create directory, copy relative path, refresh. File content is never edited in the browser.
+- The relative path is the recommended way to reference a file in a message; the UI states this where the path is copied.
+- Panels resize on desktop; on mobile the tab opens a full view with a back action.
+- A change on disk refreshes the tree without the user reloading the page.
+
+### 6.1 Preview
+
+- Opens over the workspace area on desktop, full screen on mobile.
+- Supported formats: PDF (paginated), Word, PowerPoint, Excel, CSV/TSV, Markdown, images, plain text.
+- Read-only always. A download action is present for every file, whether or not a preview exists.
+- Unsupported or failed formats show a clear message and the download action, never a blank frame.
+- A preview reflects the file at open time; if the file changes, the user is offered a reload.
+
+### 6.2 Status
+
+Scope is the open conversation, not the application.
+
+- Primary agent state and elapsed time.
+- Subagents: description, state, duration. No child transcripts.
+- Scheduled tasks for the conversation: schedule, next run, state, and pause/resume actions where supported.
+- Pending and queued messages.
+- Pending questions and permission requests with a shortcut to them.
+- Connection status, worded as transport state, never as execution state.
+- Errors and retry state for the last turn.
+
+## 7. Personal credentials
+
+**Goal:** let a user use their own provider key without seeing anyone else's.
+
+- One row per provider the deployment allows: provider name, state (configured / not configured), and actions to add, replace, or remove.
+- After saving, only the state is shown. A stored key is never displayed, partially masked, or retrievable.
+- Saving or removing states that the change takes effect on the next conversation turn.
+- The page explains that provider and model choice is administered elsewhere, and links to nothing configurable.
+
+## 8. Cross-cutting behavior
+
+- **Deep links.** Every page state worth sharing has a URL: conversation, file, status. Opening one restores the same view.
+- **Reconnection.** A dropped connection shows a reconnecting state and recovers by itself; the user never has to reload to resume live updates, and a running task is reported as still running.
+- **Empty states.** No projects yet, no conversations in a project, empty directory, no credentials — each says what to do next.
+- **Loading.** Skeletons for lists and previews; no layout jump when data arrives.
+- **Errors.** One message style: what failed, what the user can do. Transport failures and execution failures are worded differently.
+- **Touch.** Targets sized for touch, no hover-only actions on mobile, no horizontal scrolling in the conversation.
+- **Keyboard.** Send, stop, and close/preview-close are reachable by keyboard on desktop.
+- **Installability.** The app can be added to a mobile home screen and launches without browser chrome. It does not promise offline work; execution is server-side.
+
+## 9. Boundaries
+
+Not present anywhere in the interface: model selector, agent selector, workspace directory picker, skill or MCP management, user profiles, terminal, code editor, raw execution details, Git operations, debug views, theme marketplace, or a settings page beyond personal credentials.

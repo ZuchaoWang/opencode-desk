@@ -1,0 +1,46 @@
+# Concepts
+
+Vocabulary used across the product, the UI, and the design documents. Where a UI term hides an OpenCode concept, both are given.
+
+## 1. Core vocabulary
+
+| Term | Meaning | Where it appears |
+|---|---|---|
+| **Workspace** | The permanent directory owner for one user; contains that user's projects and nothing else. | Filesystem, backend access checks |
+| **Project** | One directory in a user's workspace and one native OpenCode project. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |
+| **Default project** | Permanent project every user starts with, for questions that belong nowhere in particular. Cannot be renamed or removed in the UI. | Left panel, first entry under the user |
+| **Conversation** | One OpenCode session: an ordered exchange of user messages, agent responses, tool activity, questions, and control actions. Always belongs to exactly one project. | Center panel, left panel |
+| **Message** | A user message or an agent response inside a conversation. User messages are plain text. | Center panel |
+| **Turn** | One execution of the agent, from a delivered message to idle. A turn may span many tool calls and several messages. | Status view, tool rows |
+| **Tool activity** | A condensed row for a tool call: tool name, status, duration. Arguments and output are never shown. | Center panel |
+| **Steering** | An instruction delivered into a running turn, applied at the next step boundary. | Composer while running |
+| **Queued message** | An instruction accepted now and delivered after the current turn ends. | Pending messages area |
+| **Pending message** | A message not yet delivered to the agent; can be cancelled or changed between steering and queued. | Pending messages area |
+| **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
+| **Scheduled task** | A time- or event-triggered action attached to a project or conversation. Native OpenCode term: *automation*. | Status view |
+| **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |
+| **Permission request** | A request to perform an operation that the configured policy does not allow automatically. | Center panel |
+| **Connection health** | Whether the browser currently receives live updates. Independent of execution state. | Status view, an indicator |
+| **Preview** | A read-only rendering of a project file produced for the browser and cached on the server. | Workspace panel |
+| **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |
+
+## 2. Terms that differ from OpenCode
+
+- **Conversation vs session.** The UI says *conversation*; OpenCode says *session*. One conversation is one session. The UI never exposes session IDs.
+- **Project vs location.** OpenCode binds a session to a location, which is a directory and resolves to a project. The UI's *project* is that directory; the user does not see locations.
+- **Scheduled task vs automation.** The UI says *scheduled task*; the API calls it an automation.
+- **Agent vs assistant message.** The UI says *agent* for the running entity and *assistant response* for what it writes. There is no agent picker.
+- **Status vs execution state.** "Running" is an execution fact from OpenCode. "Connected" is a transport fact about this browser. The two must never be conflated in the interface.
+- **Workspace panel vs user workspace.** The *workspace panel* is the right-hand panel that shows the open conversation's project files. The *user workspace* is the root directory holding all of one user's projects. Documents say "workspace panel" when they mean the UI.
+
+## 3. What "project-oriented" means
+
+- A conversation always belongs to a project, so files always have a home.
+- The workspace panel follows the conversation's project without an extra selection step.
+- Creating a conversation from inside a project does not ask for a project again.
+- Deleting a conversation leaves project files alone.
+- Two users may both have a project called `analysis`; they are unrelated directories.
+
+## 4. What the product does not expose
+
+No models, agents, sessions, locations, tools, skills, MCP servers, permission rules, configuration files, Git operations, or provider credentials beyond the user's own key state. These exist in the system but are not part of the interface vocabulary.

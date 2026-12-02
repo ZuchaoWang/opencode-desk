@@ -1,0 +1,101 @@
+# Usage scenarios
+
+Situations the product must handle. Each states the user's situation and goal, what they do, and what must be observable. Scenarios that need different behavior are listed separately so each can be tested.
+
+## 1. A first task in a new project
+
+- **Situation:** A researcher has five PDFs and a rough question. They have never used OpenCode.
+- **Goal:** Get a written summary without learning a tool.
+- **Action:** Log in, create a project, upload the PDFs, open the conversation created with the project, type "Summarize these papers and compare their methods." Tools are not configured by them; nothing is installed.
+- **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. Input files appear in the workspace panel, and the agent writes an output document into the project directory.
+
+## 2. A quick question with no project
+
+- **Situation:** A user wants a one-off answer and does not care where it is stored.
+- **Goal:** Ask and read the reply immediately.
+- **Action:** Click *New chat* and type. The conversation lands in the default project.
+- **Result:** The conversation appears under *Default*, which cannot be renamed or deleted. No project dialog interrupts them.
+
+## 3. Steering a running agent
+
+- **Situation:** The agent is halfway through a task and the user sees it is working from the wrong section of a paper.
+- **Goal:** Correct course without restarting the turn.
+- **Action:** Type a correction and press Send while the agent is running.
+- **Result:** The message is marked as steering, reaches the agent at the next step boundary, and the response reflects it. No separate mode has to be understood. A queued message would instead wait for the turn to end, and the two are visibly different.
+
+## 4. Queueing a follow-up
+
+- **Situation:** The user knows the next instruction but does not want to interrupt the current turn.
+- **Goal:** Hand over the next instruction now, apply it later.
+- **Action:** Use the queue action instead of Send.
+- **Result:** The message sits in a pending list, distinguishable from delivered messages, and can be cancelled or switched to steering before it is delivered.
+
+## 5. Answering an agent question
+
+- **Situation:** The agent needs a choice it cannot make: which market segment to analyze, how long the report should be.
+- **Goal:** Supply the answer so work continues.
+- **Action:** Fill in the form rendered in the conversation and submit it.
+- **Result:** The agent resumes with the answer. The form becomes a settled record. No question is auto-dismissed, and no default answer is injected.
+
+## 6. Approving an operation
+
+- **Situation:** The agent asks to run a shell command or write outside the project.
+- **Goal:** Decide knowingly.
+- **Action:** Read the requested operation and approve or reject it.
+- **Result:** Execution continues or is refused. The decision is visible in the conversation, and the request does not silently expire.
+
+## 7. Leaving in the middle of a long task
+
+- **Situation:** A report generation takes twenty minutes. The user closes the laptop and travels.
+- **Goal:** Have the work continue, then collect the result.
+- **Action:** Close the browser without stopping anything, and return an hour later on a phone.
+- **Result:** The conversation reopened from the project shows the turn finished, with the tool history, duration, and the output file. Connection status may show as reconnecting; execution status is independent of it. Nothing is lost that OpenCode persisted, and a pending question or permission request is still there waiting.
+
+## 8. Watching progress from a phone
+
+- **Situation:** The user is away from the desk and wants to know whether the agent is stuck or waiting on them.
+- **Goal:** Check status in a few seconds.
+- **Action:** Open the conversation, then the status view.
+- **Result:** They see whether the agent is running and for how long, which subagents are active, which scheduled tasks exist, what is queued, and whether a question or permission is pending. Reading the message list is not required.
+
+## 9. Inspecting and downloading a deliverable
+
+- **Situation:** The agent produced `reports/methods-comparison.docx` and a slide deck.
+- **Goal:** Check the content and get the file out.
+- **Action:** Open the file from the workspace panel and preview it.
+- **Result:** The document renders read-only, paginated for PDF and slides, columns for spreadsheets. The download button always returns the original file, whether or not a preview exists.
+
+## 10. Replacing an input and rerunning
+
+- **Situation:** The user has a corrected version of the source data.
+- **Goal:** Keep the same project and conversation.
+- **Action:** Replace the file through the file browser and ask the agent to redo the analysis.
+- **Result:** The replacement is accepted, the agent sees the new content, and the previous state is preserved in the project's local history without the user having to know Git exists.
+
+## 11. Resuming an old conversation
+
+- **Situation:** A conversation from last week holds decisions and a half-finished outline.
+- **Goal:** Continue where it stopped.
+- **Action:** Find it by project or by search, open it, and send a message.
+- **Result:** History renders as before, including tool rows and settled questions. The new turn continues the same conversation, not a copy.
+
+## 12. Mistaken instruction, immediate recovery
+
+- **Situation:** The user sent a message with the wrong file name; the agent is already reading it.
+- **Goal:** Stop the work and retry.
+- **Action:** Press Stop, then correct the message and send again.
+- **Result:** Execution is interrupted, the UI reports it, and a retry is available. Files already changed by the turn remain and are preserved in local history.
+
+## 13. Administrator provisions a user
+
+- **Situation:** A new colleague needs access with their own LLM key.
+- **Goal:** Add an account without exposing anyone else's data or credentials.
+- **Action:** The administrator adds the account on the server, restarts or reloads the service, and tells the user their credentials. The user logs in and enters their API key on the credential page.
+- **Result:** The user sees only their own projects, conversations, files, and key state. No other user's key is readable through the interface, and no key value is ever shown back.
+
+## 14. Administrator upgrades the deployment
+
+- **Situation:** A newer OpenCode Desk release fixes a bug.
+- **Goal:** Upgrade without losing work.
+- **Action:** Pull the new source and run `docker compose up -d --build`.
+- **Result:** Configuration, accounts, credentials, conversations, project files, and local Git history are unchanged. Only the container is replaced.

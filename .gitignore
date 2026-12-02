@@ -1,0 +1,25 @@
+# dependencies and build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# local test artifacts
+test-output/
+playwright-report/
+coverage/
+
+# local configuration and secrets
+.env
+.env.*
+!.env.example
+config/
+credentials/
+workspaces/
+cache/
+logs/
+
+# editor and OS noise
+.DS_Store
+*.swp
+.idea/
+.vscode/
