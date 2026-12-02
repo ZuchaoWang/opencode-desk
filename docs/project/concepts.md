@@ -42,7 +42,7 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 | **Workspace** | `~/workspace/` in the user's home. It contains project directories and is shared with `desk` for file management. | Filesystem, backend access checks |
 | **OpenCode configuration** | Administrator-seeded settings for permissions, models, agents, commands, skills, providers, MCP servers, and plugins. OpenCode reads the home configuration and any project overrides. | `~/.config/opencode/` and project configuration |
 | **Credential store** | The native OpenCode auth store, or a private file referenced from configuration. OpenCode reads it; `desk` does not. | User home |
-| **Project** | One directory directly under the user's workspace, mapped to an OpenCode project. The directory name is the project name. | Sidebar, workspace panel, `:projectId` route segment |
+| **Project** | One directory directly under the user's workspace, mapped to an OpenCode project. The directory name is the project name. | Sidebar, `:projectId` route segment |
 | **Default project** | The permanent `default` project provisioned for each user. | Sidebar |
 | **Project Overview** | The page with a project's name, **New Chat** action, conversation search, and conversation list. | `/projects/:projectId` |
 | **Conversation** | One OpenCode session: an ordered exchange of user messages, agent responses, tool activity, questions, and control actions. Always belongs to exactly one project. | Center panel, left panel |
@@ -51,29 +51,28 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 | **Turn** | One execution of the agent, from a delivered message to idle. A turn may span many tool calls and several messages. | Status view, tool rows |
 | **Tool activity** | A condensed row for a tool call: tool name, status, duration. Arguments and output are never shown. | Center panel |
 | **Steering** | What a normal send does while the agent runs: the agent takes the instruction at its next opportunity instead of waiting for the turn to end. It is runtime behavior, never a user choice. | Composer, implicit |
-| **Pending message** | A message the user has sent that the agent has not taken yet. Visible in Status, but not cancellable or reorderable. | Status panel |
-| **Automatic retry** | The runtime repeating a failed step without user action. Shown as status, including the attempt when reported. | Status panel |
+| **Pending message** | A message the user has sent that the agent has not taken yet. Not listed in the interface; it is delivered when the agent takes it. | OpenCode inbox |
+| **Automatic retry** | The runtime repeating a failed step without user action. Not shown in the interface. | OpenCode runtime |
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
-| **Scheduled task** | An OpenCode automation triggered by time or an event. Desk shows the tasks associated with the current conversation. | Status |
+| **Scheduled task** | An OpenCode automation triggered by time or an event. Desk uses task completion for Git snapshots but does not show a task list. | OpenCode runtime |
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |
 | **Permission policy** | Seeded rules that allow reads and tool execution across the user's workspace, including other projects, and writes only inside the current project. Shell commands and symlinks can cross the boundary. | OpenCode configuration |
-| **Connection state** | Whether the browser receives live updates from Desk. Desk can separately report that the user's OpenCode server is unavailable. Neither state tells whether a turn ended. | Status |
-| **Preview** | A read-only view of a project file. The backend caches converted Office previews; the browser renders the result. | Workspace panel |
+| **Connection state** | Whether the browser receives live updates from Desk. Desk can separately report that the user's OpenCode server is unavailable. Neither state tells whether a turn ended. | Conversation header |
+| **Preview** | A read-only view of a project file. The backend caches converted Office previews; the browser renders the result. | Files panel |
 | **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |
 
 ## 3. Terms that differ from OpenCode
 
 - **Conversation vs session.** The UI says *conversation*; OpenCode says *session*. One conversation is one session. Navigation uses an identifier in the URL; users select conversations by title.
 - **Project vs location.** OpenCode binds a session to a location, which is a directory and resolves to a project. The UI's *project* is that directory; the user does not see locations.
-- **Scheduled task vs automation.** The UI says *scheduled task*; the API calls it an automation.
 - **Agent vs assistant message.** The UI says *agent* for the running entity and *assistant response* for what it writes. There is no agent picker.
 - **Status vs execution state.** "Running" is an execution fact from OpenCode. "Connected" is a transport fact about this browser. The two must never be conflated in the interface.
-- **Workspace panel vs user workspace.** The *workspace panel* is the right-hand panel that shows the open conversation's project files. The *user workspace* is the root directory holding all of one user's projects. Documents say "workspace panel" when they mean the UI.
+- **Files panel vs user workspace.** The *Files panel* is the right-hand panel that shows the open conversation's project files. The *user workspace* is the root directory holding all of one user's projects. Documents say "Files panel" when they mean the UI.
 
 ## 4. What "project-oriented" means
 
 - A conversation always belongs to a project, so files always have a home.
-- The workspace panel follows the conversation's project without an extra selection step.
+- The Files panel follows the conversation's project without an extra selection step.
 - Creating a conversation from inside a project does not ask for a project again.
 - Two users may both have a project called `analysis`; they are unrelated directories.
 

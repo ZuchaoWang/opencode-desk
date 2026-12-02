@@ -26,7 +26,7 @@ Three panels when a conversation is active:
 
 The sidebar stays available on signed-in pages. Home, Project Overview, New Project, and Settings use a single content area beside it.
 
-The Files and Status routes select the right panel; on a narrow screen the same routes open as full-screen views. Side panels are collapsible and resizable.
+The right panel holds two top-level tabs, Files and Status; it has no separate container title. On a narrow screen the selected panel replaces the conversation body between the header and the bottom navigation. Side panels are collapsible and resizable.
 
 ### 2.2 Mobile
 
@@ -40,12 +40,12 @@ The same pages and interaction logic, presented one panel at a time:
 | New project | Full-screen form |
 | New chat | Full-screen chat |
 | Conversation | Full-screen chat |
-| Files | Full-screen view |
-| Status | Full-screen view |
-| Preview | Full-screen |
+| Files | Conversation body between the header and bottom navigation |
+| Status | Conversation body between the header and bottom navigation |
+| Preview | Conversation body; header and bottom navigation stay |
 | Settings | Full-screen page, reached from Home |
 
-On mobile, the top-left button on a project page, New Project, Settings, New Chat, or a conversation returns to Home. Files and Status close back to the conversation, and Preview returns to Files.
+On mobile, the top-left button on a project page, New Project, Settings, New Chat, or a conversation returns to Home. Files and Status replace the conversation body; the header and bottom navigation stay, and Chat returns to the transcript. Preview returns to Files.
 
 While a conversation or New Chat is open, bottom navigation switches between Chat, Files, and Status. The mobile app can be installed from the browser; it needs a connection to load projects and conversations.
 
@@ -60,10 +60,10 @@ While a conversation or New Chat is open, bottom navigation switches between Cha
 | New Project | `/new-project` | Project name input |
 | Project Overview | `/projects/:projectId` | New Chat button and conversation list |
 | New Chat | `/projects/:projectId/new-chat` | Unsaved conversation interface |
-| Conversation | `/projects/:projectId/chats/:chatId` | Conversation, with the workspace panel on desktop |
-| Files | `/projects/:projectId/chats/:chatId/files` | File browser; desktop panel, mobile full view |
-| Status | `/projects/:projectId/chats/:chatId/status` | Execution status; desktop panel, mobile full view |
-| File preview | `/projects/:projectId/chats/:chatId/files/:path` | One file, read-only; desktop workspace area, mobile full screen |
+| Conversation | `/projects/:projectId/chats/:chatId` | Conversation, with the Files and Status panel on desktop |
+| Files | `/projects/:projectId/chats/:chatId/files` | File browser; desktop panel, mobile middle view |
+| Status | `/projects/:projectId/chats/:chatId/status` | Agent and subagent status; desktop panel, mobile middle view |
+| File preview | `/projects/:projectId/chats/:chatId/files/:path` | One file, read-only; desktop panel, mobile middle view |
 | Settings | `/settings` | Language selection and logout |
 
 Treat `:projectId` and `:chatId` as opaque navigation IDs. For `:path`, percent-encode each filename segment and join the segments with slashes. The backend still authorizes the project and validates the decoded file path.
@@ -124,13 +124,13 @@ The primary entry is the New Chat button on a project page; the URL is also vali
 
 Before the first message, Files, Status, and File preview open within New Chat. These views keep the New Chat URL and do not create a session. Files are available even if the project has no conversations.
 
-The first Send starts session creation. Once OpenCode accepts the message, the app opens the conversation URL and shows the message as pending or delivered. If Send fails, the draft stays in the composer. If the result is uncertain, Desk checks OpenCode. The user can press Send again once Desk confirms the message wasn't accepted and knows whether to reuse the existing session. If the result remains unknown, Desk says so and keeps the draft.
+The first Send starts session creation. Once OpenCode accepts the message, the app opens the conversation URL and shows the message. If Send fails, the draft stays in the composer. If the result is uncertain, Desk checks OpenCode. The user can press Send again once Desk confirms the message wasn't accepted and knows whether to reuse the existing session. If the result remains unknown, Desk says so and keeps the draft.
 
 Leaving New Chat without sending creates no conversation. Files already saved stay in the project.
 
 ### 4.6 Conversation
 
-The chat itself: the message transcript, tool rows, question forms, and the composer. On desktop the Files or Status panel sits beside it; on mobile it fills the screen and the bottom navigation opens Files and Status as separate views.
+The chat itself: the message transcript, tool rows, question forms, and the composer. On desktop the Files or Status panel sits beside it; on mobile the selected panel replaces the transcript between the header and the bottom navigation.
 
 Send starts a turn or delivers a message during a running turn. Stop requests an interruption. Question forms accept answers.
 
@@ -138,19 +138,19 @@ OpenCode titles a conversation from its first message. The interface does not of
 
 ### 4.7 Files
 
-A project-relative file browser for the open conversation's project. On desktop it is the workspace panel beside the conversation; on mobile it is a full-screen view reached from the bottom navigation.
+A project-relative file browser for the open conversation's project. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
 
 See [file operations](#71-files).
 
 ### 4.8 Status
 
-The execution view for the open conversation: connection, agent state, subagents, scheduled tasks, pending messages, retries, and questions. On desktop it is the workspace panel beside the conversation; on mobile it is a full-screen view.
+The execution view for the open conversation: the primary agent and its subagents. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
 
 The contents are in §7.2.
 
 ### 4.9 File preview
 
-A read-only rendering of one file, opened from the file browser. On desktop it occupies the workspace area; on mobile it is a full-screen page with a back action to Files. The download action always returns the original file.
+A read-only rendering of one file, opened from the file browser. On desktop it occupies the right panel; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file.
 
 See the [supported preview formats](#71-files).
 
@@ -172,11 +172,11 @@ There is no global New Chat button, no per-project creation shortcut in the side
 
 ## 6. Conversation
 
-Resembles a chat application: user messages, streaming assistant responses, Markdown, and lightweight tool activity. The composer accepts **plain text only**. No attachments, images, voice input, model selector, or agent selector.
+Resembles a chat application: user messages, streaming assistant responses, Markdown, and lightweight tool activity. The composer accepts **plain text only**. No attachments, images, voice input, model selector, or agent selector. The input is one line when empty, grows upward as text is added, and scrolls after **eight** lines.
 
 ### 6.1 Messages
 
-User messages and agent responses form one transcript. Responses stream in place and render Markdown. Refresh or reconnect restores the history from OpenCode. A user message appears in Status as pending until OpenCode delivers it to the agent.
+User messages and agent responses form one transcript. Responses stream in place and render Markdown. Refresh or reconnect restores the history from OpenCode. A sent message joins the transcript when OpenCode delivers it to the agent.
 
 ### 6.2 Tool activity
 
@@ -205,11 +205,11 @@ Sending while the agent is running is applied at its next opportunity. The inter
 
 Steering, queueing, and context compaction are handled by the agent runtime. They never appear as buttons, menu items, or settings.
 
-After Stop, show the outcome when OpenCode confirms it. Status continues to show any pending messages, retries, or subagents that OpenCode still reports.
+After Stop, show the outcome when OpenCode confirms it. Status continues to show the agent and any subagents that OpenCode still reports.
 
-### 6.4 Pending messages and retries
+### 6.4 Delivery and retries
 
-Status shows messages the agent has not taken yet and retries that are in progress, including the attempt count when the runtime reports one. These are status indicators, not actions: pending messages cannot be cancelled or reordered, and retries cannot be started by hand. Stopping a turn leaves a pending message in the queue; it is delivered at the next turn.
+A message sent while the agent is running is delivered at its next opportunity and then joins the transcript. The interface does not list queued messages, and they cannot be cancelled or reordered. Automatic retries are runtime behavior and are not shown. Stopping a turn leaves a queued message in place; it is delivered at the next turn.
 
 If a turn fails and is not retried, the transcript reports the failure. The user can send the instruction again; there is no Retry button.
 
@@ -219,9 +219,9 @@ Question forms come from the agent and are rendered natively; the turn waits for
 
 The administrator seeds rules that let the agent read the user's workspace, including other projects, and write only inside the current project. The browser shows no permission prompts. Shell commands and symlinks can still cross that boundary; see the [security boundary](../implementation/architecture.md#6-security-boundary) for what the rules can enforce.
 
-## 7. Workspace Panel
+## 7. Files and Status
 
-Two tabs: **Files** and **Status**. On desktop the panel sits beside the conversation. On mobile it opens as a full-screen view.
+Two top-level tabs: **Files** and **Status**. On desktop the panel sits beside the conversation, with no container title above the tabs. On mobile the selected panel replaces the conversation body between the header and the bottom navigation.
 
 ### 7.1 Files
 
@@ -246,23 +246,18 @@ Files are referenced by copying their project-relative path and pasting it into 
 
 ### 7.2 Status
 
-An overall view of the current conversation:
+Execution status for the current conversation:
 
-- Connection state.
 - Primary agent: state and elapsed time.
 - Subagents: description, state, duration.
-- Scheduled tasks: schedule, next run, state.
-- Pending messages.
-- Retries in progress.
-- Pending questions and execution errors when applicable.
 
-Status separates three things: this browser's connection, the availability of the user's OpenCode server, and the state of the current turn.
+The conversation header shows connection state separately from agent execution. It keeps the conversation title when switching between Chat, Files, and Status.
 
 - **Server unavailable:** OpenCode does not answer. The transcript stays as last loaded, Send is unavailable, and the draft is kept. Desk retries the connection and reloads history and current state when the server answers.
 - **Server restarted:** a turn that was running when the process died is marked interrupted. Its last assistant message is marked incomplete, and no result is inferred. The user can send again.
 - **Browser reconnected:** the server kept running. Reload the transcript and current state; a reconnect does not mean the turn stopped.
 
-While the server is unavailable or still loading its models, Status reports it and the composer cannot send. Nothing is inferred from the outage.
+While the server is unavailable or still loading its models, the header reports it and the composer cannot send.
 
 ## 8. Settings
 

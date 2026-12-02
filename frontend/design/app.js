@@ -19,21 +19,21 @@
       name: 'Default',
       permanent: true,
       expanded: true,
-      chats: [{ id: 'general', title: 'General questions', messages: [], pending: [] }],
+      chats: [{ id: 'general', title: 'General questions', messages: [] }],
     },
     {
       id: SAMPLE_PROJECT_ID,
       name: 'Diabetes research',
       expanded: true,
       chats: [
-        { id: SAMPLE_CHAT_ID, title: 'Prepare presentation', sample: true, messages: [], pending: [] },
-        { id: 'trials', title: 'Clinical trial analysis', messages: [], pending: [] },
-        { id: 'literature', title: 'Literature review', messages: [], pending: [] },
-        { id: 'guidelines', title: 'Compare treatment guidelines', messages: [], pending: [] },
-        { id: 'evidence', title: 'Summarize evidence', messages: [], pending: [] },
-        { id: 'references', title: 'Review references', messages: [], pending: [] },
-        { id: 'outline', title: 'Draft research outline', messages: [], pending: [] },
-        { id: 'questions', title: 'Initial research questions', messages: [], pending: [] },
+        { id: SAMPLE_CHAT_ID, title: 'Prepare presentation', sample: true, messages: [] },
+        { id: 'trials', title: 'Clinical trial analysis', messages: [] },
+        { id: 'literature', title: 'Literature review', messages: [] },
+        { id: 'guidelines', title: 'Compare treatment guidelines', messages: [] },
+        { id: 'evidence', title: 'Summarize evidence', messages: [] },
+        { id: 'references', title: 'Review references', messages: [] },
+        { id: 'outline', title: 'Draft research outline', messages: [] },
+        { id: 'questions', title: 'Initial research questions', messages: [] },
       ],
     },
     {
@@ -41,9 +41,9 @@
       name: 'Statistical analysis',
       expanded: false,
       chats: [
-        { id: 'clean', title: 'Clean dataset', messages: [], pending: [] },
-        { id: 'regression', title: 'Regression analysis', messages: [], pending: [] },
-        { id: 'results', title: 'Review results', messages: [], pending: [] },
+        { id: 'clean', title: 'Clean dataset', messages: [] },
+        { id: 'regression', title: 'Regression analysis', messages: [] },
+        { id: 'results', title: 'Review results', messages: [] },
       ],
     },
     {
@@ -51,8 +51,8 @@
       name: 'Grant proposal',
       expanded: false,
       chats: [
-        { id: 'draft', title: 'Draft proposal', messages: [], pending: [] },
-        { id: 'budget', title: 'Review budget', messages: [], pending: [] },
+        { id: 'draft', title: 'Draft proposal', messages: [] },
+        { id: 'budget', title: 'Review budget', messages: [] },
       ],
     },
   ];
@@ -70,13 +70,10 @@
     'Working': '正在工作',
     'Today, 10:24 AM': '今天 10:24',
     '12 slides': '12 张幻灯片',
-    'Daily': '每日',
     'Message': '消息',
     'Send message': '发送消息',
     'Stop': '停止',
-    'Pending': '待发送',
     'Back to files': '返回文件',
-    'Close workspace': '关闭工作区',
     'Conversation views': '对话视图',
     'Previous slide': '上一页',
     'Next slide': '下一页',
@@ -133,13 +130,9 @@
     'Primary agent': '主代理',
     'Subagents · 2': '子代理 · 2',
     'Subagent': '子代理',
-    'Scheduled tasks · 1': '定时任务 · 1',
-    'Pending messages': '待处理消息',
-    'No pending messages': '暂无待处理消息',
     'Running': '运行中',
     'Completed': '已完成',
     'Idle': '空闲',
-    'Active': '启用',
     'Message OpenCode…': '向 OpenCode 发送消息…',
     'OpenCode can make mistakes. Review important results.': 'OpenCode 可能出错，请核查重要结果。',
     'No files in this project yet.': '此项目暂无文件。',
@@ -329,19 +322,9 @@
     const crumb = $('#crumb');
     const heading = $('#heading');
 
-    if (view.kind === 'chat') {
+    if (inConversation() || view.kind === 'draft') {
       crumb.textContent = `${view.project.name} / ${t('Conversation')}`;
-      heading.textContent = view.chat.title;
-    } else if (view.kind === 'draft') {
-      crumb.textContent = `${view.project.name} / ${t('Conversation')}`;
-      heading.textContent = t('New conversation');
-    } else if (view.kind === 'files' || view.kind === 'status' || view.kind === 'preview') {
-      crumb.textContent = `${view.project.name} / ${view.chat.title}`;
-      heading.textContent = view.kind === 'files'
-        ? t('Files')
-        : view.kind === 'status'
-          ? t('Status')
-          : view.path.split('/').pop() ?? t('Preview');
+      heading.textContent = view.chat?.title ?? t('New conversation');
     } else {
       crumb.textContent = '';
       heading.textContent = 'OpenCode Desk';
@@ -398,11 +381,22 @@
   }
 
   function updateComposerState() {
+    const input = $('#msg');
     $('#stopBtn').classList.toggle('hidden', !isRunning());
-    $('#sendBtn').disabled = !$('#msg').value.trim();
+    $('#sendBtn').disabled = !input.value.trim();
+
+    resizeComposer(input);
   }
 
-  // --- workspace panel ---
+  function resizeComposer(input) {
+    if (!input.clientWidth) return;
+    input.style.height = '';
+    input.style.overflowY = 'hidden';
+    input.style.height = `${input.scrollHeight}px`;
+    input.style.overflowY = input.scrollHeight > input.clientHeight ? 'auto' : 'hidden';
+  }
+
+  // --- files and status panel ---
 
   function renderFiles() {
     const files = $('#files');
@@ -434,16 +428,6 @@
     files.append(header, el('p', 'muted', t('No files in this project yet.')));
   }
 
-  function pendingRow(pending) {
-    const row = el('div', 'statusitem');
-    row.append(el('span', 'spin', '◌'));
-    const body = el('div');
-    body.append(el('strong', null, pending.text.length > 60 ? `${pending.text.slice(0, 60)}…` : pending.text));
-    body.append(el('div', 'muted', t('Pending')));
-    row.append(body);
-    return row;
-  }
-
   function renderStatus() {
     const status = $('#status');
     status.replaceChildren();
@@ -458,15 +442,6 @@
       state.textContent = t('Stopped');
       state.dataset.i18n = 'Stopped';
       status.querySelector('[data-agent-time]').textContent = '';
-    }
-
-    const list = status.querySelector('[data-pending-list]');
-    const empty = status.querySelector('[data-pending-empty]');
-    const pending = chat?.pending ?? [];
-    empty.classList.toggle('hidden', pending.length > 0);
-
-    if (chat) {
-      for (const item of pending) list.append(pendingRow(item));
     }
   }
 
@@ -501,6 +476,7 @@
       go(chatPath(view.project, view.chat));
     } else if (view.kind === 'draft') {
       $('#app').classList.remove('show-right');
+      resizeComposer($('#msg'));
       $('#navChat').classList.add('on');
       $('#navFiles').classList.remove('on');
       $('#navStatus').classList.remove('on');
@@ -663,7 +639,7 @@
     if (!text) return;
 
     if (view.kind === 'draft') {
-      const chat = { id: uniqueId(), title: text.slice(0, 48), messages: [text], pending: [] };
+      const chat = { id: uniqueId(), title: text.slice(0, 48), messages: [text] };
       view.project.chats.unshift(chat);
       view.project.expanded = true;
       saveProjects();
@@ -811,6 +787,7 @@
   });
 
   $('#msg').addEventListener('input', updateComposerState);
+  window.addEventListener('resize', () => resizeComposer($('#msg')));
 
   $('#msg').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {

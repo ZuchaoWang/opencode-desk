@@ -23,7 +23,7 @@ The initial release targets private deployments serving a small number of truste
 
 In scope:
 
-- Browser-based conversations with Send, Stop, and question forms, plus status for agent work, subagents, and scheduled tasks.
+- Browser-based conversations with Send, Stop, and question forms, plus status for the agent and its subagents.
 - Projects mapped to OpenCode projects and directories on disk.
 - Project file management and read-only document previews.
 - Automatic per-project local Git history.

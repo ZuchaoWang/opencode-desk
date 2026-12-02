@@ -1,6 +1,6 @@
 /* OpenCode Desk — design prototype styles
    Sections: tokens, base, shell, sidebar, header, thread, composer,
-   workspace panel, pages, dialogs, mobile. */
+   panels, pages, dialogs, mobile. */
 
 /* --- tokens --- */
 
@@ -460,29 +460,32 @@ a {
 }
 
 .composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
   max-width: 720px;
   margin: auto;
   border: 1px solid #d8e1d8;
   border-radius: 16px;
-  padding: 13px 14px 10px;
+  padding: 7px 8px 7px 14px;
   box-shadow: 0 4px 18px #23392a09;
 }
 
 .composer textarea {
-  width: 100%;
+  display: block;
+  flex: 1;
+  min-width: 0;
+  margin: 6px 0;
+  line-height: 1.55;
+  height: 1lh;
+  max-height: 8lh;
+  overflow-y: hidden;
+  padding: 0;
   resize: none;
-  min-height: 42px;
   border: 0;
   outline: none;
   background: transparent;
   color: #24352c;
-}
-
-.composebar {
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 10px;
 }
 
 .actions {
@@ -527,7 +530,7 @@ a {
   margin-top: 8px;
 }
 
-/* --- workspace panel --- */
+/* --- files and status panel --- */
 
 .right {
   border-left: 1px solid var(--line);
@@ -537,25 +540,17 @@ a {
 }
 
 .righthead {
-  padding: 19px 19px 12px;
+  padding: 0 19px;
   border-bottom: 1px solid #e5e9e3;
-}
-
-.righttitle {
-  font-weight: 650;
-  font-size: 16px;
-  display: flex;
-  justify-content: space-between;
 }
 
 .tabs {
   display: flex;
   gap: 21px;
-  margin-top: 13px;
 }
 
 .tab {
-  padding: 8px 0 10px;
+  padding: 16px 0 13px;
   color: #77847b;
   border-bottom: 2px solid transparent;
 }
@@ -802,14 +797,6 @@ a {
 
 .statusitem strong {
   font-size: 13px;
-}
-
-.badge {
-  background: #e5f0e8;
-  color: #39755a;
-  padding: 3px 7px;
-  border-radius: 5px;
-  font-size: 11px;
 }
 
 /* --- page mode --- */
@@ -1094,7 +1081,14 @@ a {
     display: block;
   }
 
+  /* Files and Status replace only the middle: the header and bottom menu stay. */
   .app.show-right .main {
+    flex: none;
+  }
+
+  .app.show-right .main .scroll,
+  .app.show-right .main .composerwrap,
+  .app.show-right .righthead {
     display: none;
   }
 
@@ -1171,7 +1165,6 @@ a {
 
   .preview-mode .preview-back { display: inline-block; }
   .preview-mode .panel { padding-top: 6px; }
-  .righttitle .mobilebtn { font-size: 18px; }
   .toast { bottom: 72px; }
 
   .route-page {

@@ -7,9 +7,9 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** A researcher has five PDFs and a rough question. They have never used OpenCode.
 - **Goal:** Get a written summary without learning a tool.
 - **Action:** Log in, create a project, choose **New Chat** from Project Overview, upload the PDFs in Files, and send “Summarize these papers and compare their methods.”
-- **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. Input files appear in the workspace panel, and the agent writes an output document into the project directory.
+- **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. Input files appear in the Files panel, and the agent writes an output document into the project directory.
 
-If the connection drops during the first Send, Desk checks OpenCode. If OpenCode accepted the message, Desk opens the conversation and shows the message as pending or delivered. If Desk confirms the message was not accepted and can tell whether a session was created, the user can send the draft again. Otherwise Desk keeps the draft and reports that the outcome is unknown. The uploaded files stay in the project in every case.
+If the connection drops during the first Send, Desk checks OpenCode. If OpenCode accepted the message, Desk opens the conversation and shows the message. If Desk confirms the message was not accepted and can tell whether a session was created, the user can send the draft again. Otherwise Desk keeps the draft and reports that the outcome is unknown. The uploaded files stay in the project in every case.
 
 ## 2. A quick question in the default project
 
@@ -23,14 +23,14 @@ If the connection drops during the first Send, Desk checks OpenCode. If OpenCode
 - **Situation:** The agent is halfway through a task and the user sees it working from the wrong section of a paper.
 - **Goal:** Get the correction in without managing the run.
 - **Action:** Type the correction and press Send. Nothing else.
-- **Result:** Once accepted, the message appears in Status while it is pending and joins the transcript when the agent takes it. The user can send the correction without stopping the turn or choosing how to deliver it.
+- **Result:** Once accepted, the message is delivered at the agent's next opportunity and then joins the transcript. The user can send the correction without stopping the turn or choosing how to deliver it.
 
-## 4. Seeing a pending message
+## 4. Seeing when a message reaches the agent
 
 - **Situation:** The user sent an instruction while the agent was busy and wants to know whether it was received.
-- **Goal:** Confirm the message is waiting without interrupting the work.
-- **Action:** Open the status view.
-- **Result:** The message is listed as pending. It cannot be withdrawn or reordered; the runtime delivers it at its next opportunity, after which it joins the transcript.
+- **Goal:** See when the agent takes the message without interrupting the work.
+- **Action:** Look at the conversation transcript.
+- **Result:** The runtime delivers the message at its next opportunity, and it then joins the transcript.
 
 ## 5. Answering an agent question
 
@@ -58,13 +58,13 @@ If the connection drops during the first Send, Desk checks OpenCode. If OpenCode
 - **Situation:** The user is away from the desk and wants to know whether the agent is stuck or waiting on them.
 - **Goal:** Check status in a few seconds.
 - **Action:** Open the conversation, then the status view.
-- **Result:** They see whether the agent is running and for how long, which subagents are active, which scheduled tasks exist, which messages the agent has not taken yet, whether a retry is running, and whether a question is pending. Reading the message list is not required.
+- **Result:** They see whether the agent is running and for how long, and which subagents are active. Reading the message list is not required.
 
 ## 9. Inspecting and downloading a deliverable
 
 - **Situation:** The agent produced `reports/methods-comparison.docx` and a slide deck.
 - **Goal:** Check the content and get the file out.
-- **Action:** Open the file from the workspace panel and preview it.
+- **Action:** Open the file from the Files panel and preview it.
 - **Result:** The Word document and presentation open as read-only PDF previews. Download returns the original `.docx` or slide file, even if conversion fails.
 
 ## 10. Replacing an input and rerunning
@@ -86,7 +86,7 @@ If the connection drops during the first Send, Desk checks OpenCode. If OpenCode
 - **Situation:** The user sent a message with the wrong file name; the agent is already reading it.
 - **Goal:** Stop the work and recover.
 - **Action:** Press Stop. Once OpenCode confirms the interruption, correct the message and send it again.
-- **Result:** The interface reports the confirmed interruption. Status shows any pending messages, retries, or subagents that OpenCode still reports. Stop leaves files as they are and triggers a Git snapshot if there are uncommitted changes.
+- **Result:** The interface reports the confirmed interruption. Status shows the agent and any subagents that OpenCode still reports. Stop leaves files as they are and triggers a Git snapshot if there are uncommitted changes.
 
 ## 13. Administrator provisions a user
 

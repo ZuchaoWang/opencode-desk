@@ -100,11 +100,11 @@ OpenCode Desk adds no conversation database, event log, message queue, scheduler
 
 The browser posts text to the backend. The backend resolves the user, the conversation, and therefore the project and OpenCode process, then delivers the message with OpenCode's steer delivery mode: the engine applies it at its next opportunity while a turn is running, or starts a turn when idle.
 
-The interface presents one Send action. Pending messages and automatic retries are visible in Status. A pending message joins the transcript when OpenCode takes it. Running state comes from OpenCode and is independent of browser connectivity.
+The interface presents one Send action. A sent message joins the transcript when OpenCode delivers it to the agent. The interface does not list queued messages or automatic retries. Running state comes from OpenCode and is independent of browser connectivity.
 
 For the first Send, creating the session and delivering the message are separate operations. OpenCode accepts a client-supplied session ID and message ID: repeating either returns the original item instead of creating a second one. Use those IDs so a retry cannot duplicate a session or a message, and keep the draft until the outcome is known. If Desk still cannot confirm delivery, say so.
 
-Stop requests an interruption of the conversation's active turn. Report the outcome when OpenCode confirms it. A message that was pending when the turn stopped stays in the inbox and is delivered at the next turn. Verify what OpenCode does with retries and subagents; display their reported state.
+Stop requests an interruption of the conversation's active turn. Report the outcome when OpenCode confirms it. A message that was pending when the turn stopped stays in the inbox and is delivered at the next turn. Verify what OpenCode does with retries and subagents; display subagent state.
 
 ### 4.2 Live updates
 
@@ -132,9 +132,9 @@ The administrator provisions the user's provider credentials in that user's home
 
 ### 4.6 Disconnection and recovery
 
-- **Browser disconnect:** OpenCode keeps running. On reconnect, Desk reloads the transcript and available execution state, including pending questions and messages, retries, subagents, and scheduled tasks. Desk reports browser connectivity separately from OpenCode availability.
+- **Browser disconnect:** OpenCode keeps running. On reconnect, Desk reloads the transcript and available execution state, including pending questions, the active turn, and subagents. Desk reports browser connectivity separately from OpenCode availability.
 - **Backend restart:** OpenCode keeps running. The backend generates a new token-signing key, so all users sign in again before reconnecting.
-- **OpenCode server restart:** An active turn may be interrupted. Restarting the server is expected and supervised; resuming the turn is not attempted. Normal turns end with an idle record that carries `succeeded`, `failed`, or `interrupted`. After a killed server, 2.4.3 recorded no outcome and left the last assistant message incomplete, so Desk marks the turn interrupted and does not infer a result. Desk does not resend the prompt, because repeating it could repeat file changes or external calls. The user sends again when ready. Until the server answers again with its model catalog loaded, Status reports it as unavailable and Send is not available.
+- **OpenCode server restart:** An active turn may be interrupted. Restarting the server is expected and supervised; resuming the turn is not attempted. Normal turns end with an idle record that carries `succeeded`, `failed`, or `interrupted`. After a killed server, 2.4.3 recorded no outcome and left the last assistant message incomplete, so Desk marks the turn interrupted and does not infer a result. Desk does not resend the prompt, because repeating it could repeat file changes or external calls. The user sends again when ready. Until the server answers again with its model catalog loaded, the conversation header reports it as unavailable and Send is not available.
 
 ## 5. Integration scope
 
@@ -153,7 +153,7 @@ OpenCode Desk will use a pinned OpenCode V2 release through its [HTTP API](https
 | Forms | Native agent questions |
 | Permissions | Read the workspace, write the project; seeded rules and their limits |
 | Subagents | Child session discovery and status |
-| Automations | Scheduled task discovery and status |
+| Automations | Completion events that trigger Git snapshots |
 
 Out of bounds by design: terminal parsing, `opencode run` subprocesses, an agent client protocol adapter, direct reads or writes of OpenCode's internal storage, and patches to OpenCode.
 
@@ -193,7 +193,7 @@ Verified:
 - Agent questions arrive as forms with typed fields; replying resumes the turn. Tool rows carry name, status, and timestamps. A session's title is generated from its first message, and title search matches titles.
 - Session creation and prompting are idempotent for a client-supplied ID. An uncertain first Send can be retried without a duplicate.
 - Child sessions carry the parent ID, so subagents can be listed; they also appear in the plain session list and must be filtered out of conversation lists.
-- Per-turn diffs list changed files. The automation schema carries a project and an optional session, so a conversation can show its own scheduled tasks.
+- Per-turn diffs list changed files. The automation schema carries a project and an optional session; this release does not show a task list.
 - Seeded rules allow reads across the workspace and deny writes outside the active project. An absolute in-project write still succeeds; sibling and outside writes fail with a permission error and no prompt; `~/.config` reads are denied while system paths stay readable; subagents inherit the rule. Shell commands and symlinks can still cross the boundary.
 
 Still to check on the pinned release:

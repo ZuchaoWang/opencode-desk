@@ -45,11 +45,9 @@
         <form class="composer" id="composer" data-testid="chat-composer">
           <textarea id="msg" rows="1" placeholder="Message OpenCode…" data-i18n-placeholder="Message OpenCode…"
                     aria-label="Message" data-i18n-aria="Message"></textarea>
-          <div class="composebar">
-            <div class="actions">
-              <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop" data-i18n-aria="Stop">■</button>
-              <button type="submit" class="send" id="sendBtn" aria-label="Send message" data-i18n-aria="Send message">↑</button>
-            </div>
+          <div class="actions">
+            <button type="button" class="stop hidden" id="stopBtn" data-action="stop" aria-label="Stop" data-i18n-aria="Stop">■</button>
+            <button type="submit" class="send" id="sendBtn" aria-label="Send message" data-i18n-aria="Send message">↑</button>
           </div>
         </form>
         <div class="hint" data-i18n="OpenCode can make mistakes. Review important results.">OpenCode can make mistakes. Review important results.</div>
@@ -58,11 +56,7 @@
 
     <aside class="right" id="workspace" data-testid="workspace-panel">
       <div class="righthead">
-        <div class="righttitle">
-          <span data-i18n="Workspace">Workspace</span>
-          <button type="button" class="mobilebtn" data-action="show-chat" aria-label="Close workspace" data-i18n-aria="Close workspace">×</button>
-        </div>
-        <div class="tabs" role="tablist" aria-label="Workspace" data-i18n-aria="Workspace">
+        <div class="tabs" role="tablist" aria-label="Conversation views" data-i18n-aria="Conversation views">
           <button type="button" role="tab" id="tabFiles" aria-selected="true" aria-controls="files" data-action="panel-files"
                   class="tab selected" data-i18n="Files">Files</button>
           <button type="button" role="tab" id="tabStatus" aria-selected="false" aria-controls="status" data-action="panel-status"
@@ -162,7 +156,6 @@
         <div><strong data-agent-state data-i18n="Running">Running</strong><div class="muted" data-i18n="Checking slide layout">Checking slide layout</div></div>
         <span class="time" data-agent-time>1m 24s</span>
       </div>
-      <span class="badge" data-i18n="Connected">Connected</span>
     </div>
     <div class="statusbox">
       <h4 data-i18n="Subagents · 2">Subagents · 2</h4>
@@ -177,31 +170,12 @@
         <span class="time">12s</span>
       </div>
     </div>
-    <div class="statusbox">
-      <h4 data-i18n="Scheduled tasks · 1">Scheduled tasks · 1</h4>
-      <div class="statusitem">
-        <span>◷</span>
-        <div><strong>Check new publications</strong><div class="muted"><span data-i18n="Daily">Daily</span> · 09:00</div></div>
-        <span class="badge" data-i18n="Active">Active</span>
-      </div>
-    </div>
-    <div class="statusbox">
-      <h4 data-i18n="Pending messages">Pending messages</h4>
-      <div class="muted" data-pending-empty data-i18n="No pending messages">No pending messages</div>
-      <div data-pending-list></div>
-    </div>
   </template>
 
   <template id="tpl-status-idle">
     <div class="statusbox">
       <h4 data-i18n="Primary agent">Primary agent</h4>
       <div class="statusitem"><span class="dot"></span><div><strong data-agent-state data-i18n="Idle">Idle</strong></div></div>
-      <span class="badge" data-i18n="Connected">Connected</span>
-    </div>
-    <div class="statusbox">
-      <h4 data-i18n="Pending messages">Pending messages</h4>
-      <div class="muted" data-pending-empty data-i18n="No pending messages">No pending messages</div>
-      <div data-pending-list></div>
     </div>
   </template>
 

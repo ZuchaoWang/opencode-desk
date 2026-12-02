@@ -13,7 +13,7 @@ OpenCode Desk uses OpenCode's native V2 HTTP API. OpenCode owns execution and co
 ## Goals
 
 - A simple, ChatGPT-like interface for asking, correcting, and reviewing agent work.
-- Send messages during a turn, stop it, answer questions, and see the status of subagents and scheduled tasks.
+- Send messages during a turn, stop it, answer questions, and see the status of the agent and its subagents.
 - Projects that map directly to OpenCode projects and plain directories on disk.
 - Files exchanged through the project directory, with document previews for PDF, Office, Markdown, tables, and images.
 - Background execution that survives a closed browser, with state recovered from OpenCode's own records.
