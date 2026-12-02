@@ -25,13 +25,17 @@ OpenCode already offers a browser interface, but it remains developer-oriented:
 
 ### 1.3 Integration with existing chat platforms
 
-Another route is to pair OpenCode with a general-purpose chat platform such as Open WebUI and an external execution service such as Open Terminal. That gives a more familiar conversation and better file handling, at a cost:
+Another route is to pair OpenCode with a general-purpose chat platform such as Open WebUI and an external execution service such as Open Terminal. It gives a more familiar conversation and better file handling.
 
-- Multiple services and communication layers.
+The problem is that it does not work reliably, and the cause is complexity. Each added layer — chat platform, terminal bridge, protocol adapter, execution service — brings its own configuration, its own cache, and its own failure modes, and a failure in one surfaces in the interface as something else. Model discovery is the usual casualty: the chat platform must ask the execution side which models exist, across several hops and a cache, and when that probe is slow, times out, or caches a failed answer, the list comes back empty or the next message is refused as unavailable. The user experiences a broken chat and has no way to tell what is wrong.
+
+The other costs follow from the same stack:
+
+- Multiple services and communication layers to deploy and keep alive.
 - Redundant conversation and execution state.
-- Complicated model discovery and configuration.
+- Configuration that has to agree in several places at once.
 - Inconvenient project and workspace mapping.
-- Behavior that can differ from native OpenCode.
+- Behavior that can diverge from native OpenCode.
 - More deployment and maintenance work.
 
 ## 2. Approach

@@ -12,7 +12,7 @@ The project is in **design and planning**. There is no runnable code yet.
 
 OpenCode is a capable agent engine, but its terminal interface and its native web interface assume terminal habits, filesystem knowledge, and developer concepts. Researchers, analysts, students, and office professionals who simply want to delegate a task and review the result face an unnecessary barrier.
 
-Integrating OpenCode into an existing chat platform together with an external execution service is an alternative, but it adds services and communication layers, duplicates conversation and execution state, complicates model configuration, and risks drifting from native OpenCode behavior.
+Integrating OpenCode into an existing chat platform together with an external execution service is an alternative, but each added layer brings its own configuration and failure modes. The result is unreliable in practice — model discovery commonly fails — and conversation and execution state get duplicated along the way.
 
 OpenCode Desk takes the direct route: a purpose-built web application on top of OpenCode's native V2 HTTP API. No terminal parsing, no `opencode run` wrappers, no protocol adapter, no separate conversation database, and no modifications to OpenCode itself.
 
