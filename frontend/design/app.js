@@ -484,6 +484,11 @@
     $('#navStatus').classList.toggle('on', name === 'status');
   }
 
+  function setSidebar(open) {
+    $('#sidebar').classList.toggle('open', open);
+    $('#scrim').hidden = !open;
+  }
+
   function showChat() {
     $('#app').classList.remove('show-right');
     $('#navChat').classList.add('on');
@@ -675,7 +680,8 @@
     settings: () => go('/settings'),
     logout: () => go('/login'),
     'new-chat': () => view.project && go(`${projectPath(view.project)}/new-chat`),
-    'toggle-sidebar': () => $('#sidebar').classList.toggle('open'),
+    'toggle-sidebar': () => setSidebar(!$('#sidebar').classList.contains('open')),
+    'close-sidebar': () => setSidebar(false),
     'show-chat': showChat,
     'panel-files': () => showPanel('files'),
     'panel-status': () => showPanel('status'),
@@ -785,6 +791,12 @@
 
   $('#msg').addEventListener('input', updateComposerState);
 
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && $('#sidebar').classList.contains('open')) {
+      setSidebar(false);
+    }
+  });
+
   $('#msg').addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
@@ -810,7 +822,7 @@
     app.classList.toggle('page-mode', ['home', 'project', 'new-project', 'settings'].includes(route.kind));
     app.classList.toggle('login-mode', route.kind === 'login');
     app.classList.remove('show-right');
-    $('#sidebar').classList.remove('open');
+    setSidebar(false);
     $('#navChat').classList.add('on');
     $('#navFiles').classList.remove('on');
     $('#navStatus').classList.remove('on');

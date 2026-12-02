@@ -82,6 +82,13 @@ a {
 
 /* --- shell --- */
 
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 4;
+  background: #172b2355;
+}
+
 .app {
   height: 100dvh;
   display: grid;
@@ -1070,6 +1077,12 @@ a {
 
 /* --- responsive --- */
 
+@media (min-width: 761px) {
+  .scrim {
+    display: none !important;
+  }
+}
+
 @media (max-width: 1150px) {
   .app { grid-template-columns: 220px minmax(0, 1fr) 295px; }
   .app.page-mode { grid-template-columns: 220px minmax(0, 1fr); }
@@ -1095,7 +1108,7 @@ a {
     position: fixed;
     inset: 0 18% 0 0;
     z-index: 5;
-    box-shadow: 0 0 0 100vw #172b2355;
+    box-shadow: 4px 0 18px #172b2333;
   }
 
   .side.open {
