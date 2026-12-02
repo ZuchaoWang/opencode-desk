@@ -54,8 +54,9 @@ export type ConversationService = {
   ): Promise<void>;
   readiness(user: UserContext): OpencodeState;
   // The same tracker `readiness` reads, for consumers that need to observe
-  // changes (the events hub).
-  trackerFor(user: UserContext): ReadinessTracker;
+  // changes (the events hub). Null when the user has no control password:
+  // there is no reachable server, so no tracker is created and no probe runs.
+  trackerFor(user: UserContext): ReadinessTracker | null;
   clientFor(user: UserContext): OpenCodeClient;
 };
 
@@ -88,19 +89,18 @@ export function createConversationService(options: {
   // this state and refuse until it reports `ready`. `trackerFor` returns the
   // same instance so the events hub can subscribe to its changes.
   const readiness = (user: UserContext): OpencodeState => {
-    if (options.passwords[user.config.id] === undefined) return "unavailable";
-    return trackerFor(user).state();
+    return trackerFor(user)?.state() ?? "unavailable";
   };
 
-  const trackerFor = (user: UserContext): ReadinessTracker => {
+  const trackerFor = (user: UserContext): ReadinessTracker | null => {
+    // Without a control password there is no reachable server. No tracker is
+    // created, so no readiness probe runs at all and every reader reports
+    // `unavailable`.
+    if (options.passwords[user.config.id] === undefined) return null;
     let tracker = trackers.get(user.config.id);
     if (tracker === undefined) {
       tracker = new ReadinessTracker(clientFor(user));
       trackers.set(user.config.id, tracker);
-      // A user without a control password has no reachable server. The first
-      // probe settles to `unavailable`; disposing at once stops the poll so
-      // such a user is never polled (readiness reports `unavailable` itself).
-      if (options.passwords[user.config.id] === undefined) tracker.dispose();
     }
     return tracker;
   };

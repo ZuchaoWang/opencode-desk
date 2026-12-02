@@ -54,6 +54,7 @@ type Fixture = {
   upstreamStates: Recorded[];
   turnEnds: TurnEnd[];
   fileChanges: FileChange[];
+  warnings: string[];
 };
 
 function requireUser(config: AppConfig, id: string): UserConfig {
@@ -128,12 +129,13 @@ async function setup(
   const upstreamStates: Recorded[] = [];
   const turnEnds: TurnEnd[] = [];
   const fileChanges: FileChange[] = [];
+  const warnings: string[] = [];
   const hub = new EventsHub({
     clientFor: (user) => must(clientFor.get(user.config.id), "client"),
     readinessFor: (user) => must(trackerFor.get(user.config.id), "tracker"),
     userFor: (userId) => users.get(userId),
     projectForDirectory: (user, directory) => projectFor(user, directory),
-    log: () => {},
+    log: (message) => warnings.push(message),
     onUpstreamState: (user, connected) => upstreamStates.push({ user, connected }),
     upstream: { reconnectDelayMs: () => 25 },
   });
@@ -161,6 +163,7 @@ async function setup(
     upstreamStates,
     turnEnds,
     fileChanges,
+    warnings,
   };
 }
 
@@ -543,6 +546,31 @@ describe("events hub", () => {
       "opencode.status ready",
       3000,
     );
+    collector.close();
+  });
+
+  it("drops an event whose shape helper throws, warning with the type only", async () => {
+    const f = await setup();
+    const mock = must(f.mockFor.get("01"), "alice mock");
+    const lab = f.alice.projectDir("Lab");
+    const bad = mock.control.seed({ id: "ses_bad", directory: lab, title: "Bad" });
+    const collector = new Collector(f.hub, f.alice);
+    await awaitUpstream(mock);
+
+    mock.control.renameSession(bad.id, "Bad renamed");
+    await eventually(() => expect(f.warnings).toHaveLength(1));
+    expect(f.warnings[0]).toBe("dropped a session.renamed event after an error");
+    expect(conversationUpdates(collector.events)).toEqual([]);
+
+    // The bad event did not kill the stream: the next valid event arrives.
+    const good = mock.control.seed({ id: "ses_good0001", directory: lab, title: "Good" });
+    mock.control.renameSession(good.id, "Good renamed");
+    await collector.waitFor(
+      (events) =>
+        conversationUpdates(events).some((event) => event.conversation.title === "Good renamed"),
+      "the next valid event",
+    );
+    expect(f.warnings).toHaveLength(1);
     collector.close();
   });
 

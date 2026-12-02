@@ -30,7 +30,9 @@ export interface EventsHooks {
 
 export interface EventsHubDeps {
   clientFor(user: UserContext): OpenCodeClient;
-  readinessFor(user: UserContext): ReadinessTracker;
+  // Null when the user has no control password: the hub then never creates a
+  // tracker, never probes, and reports `unavailable` on every status frame.
+  readinessFor(user: UserContext): ReadinessTracker | null;
   userFor(userId: string): UserContext | undefined;
   // The project id (its directory name) when `directory` lies inside one of
   // the user's projects, else null.
@@ -49,7 +51,9 @@ type SessionMeta = { parentID: string | null };
 type UserStream = {
   user: UserContext;
   client: OpenCodeClient;
-  tracker: ReadinessTracker;
+  // Null for a user without a control password: no probe, no readiness
+  // subscription, and `unavailable` in every status frame.
+  tracker: ReadinessTracker | null;
   unsubscribeReadiness: () => void;
   upstream: { stop(): Promise<void> } | null;
   subscribers: Set<Subscriber>;
@@ -177,9 +181,10 @@ export class EventsHub {
       subagents: new Map(),
       queue: Promise.resolve(),
     };
-    stream.unsubscribeReadiness = tracker.subscribe((state) => {
-      this.emit(stream, { type: "opencode.status", state });
-    });
+    stream.unsubscribeReadiness =
+      tracker?.subscribe((state) => {
+        this.emit(stream, { type: "opencode.status", state });
+      }) ?? (() => {});
     stream.upstream = subscribeUpstream(
       stream.client,
       {
@@ -187,7 +192,7 @@ export class EventsHub {
         onStateChange: (connected) => {
           this.deps.onUpstreamState?.(canonical, connected);
           // The event stream connected: the model catalog may have filled in.
-          if (connected) void tracker.refresh();
+          if (connected) void tracker?.refresh();
         },
       },
       {
@@ -216,7 +221,7 @@ export class EventsHub {
         if (stream !== undefined) {
           const snapshot = deskEventSchema.safeParse({
             type: "opencode.status",
-            state: stream.tracker.state(),
+            state: stream.tracker?.state() ?? "unavailable",
           });
           if (snapshot.success) subscriber.push(snapshot.data);
         }
@@ -246,7 +251,7 @@ export class EventsHub {
     await Promise.all(streams.map((stream) => stream.upstream?.stop() ?? Promise.resolve()));
     // The app is shutting down; stop the shared readiness trackers so no poll
     // timer survives it.
-    for (const stream of streams) stream.tracker.dispose();
+    for (const stream of streams) stream.tracker?.dispose();
   }
 
   private enqueue(stream: UserStream, event: NativeEvent): void {
@@ -262,7 +267,7 @@ export class EventsHub {
     if (this.closed) return;
     const type = event.type;
     if (type === "model.updated") {
-      await stream.tracker.refresh();
+      await stream.tracker?.refresh();
       return;
     }
     if (type === "location.shutdown") return;

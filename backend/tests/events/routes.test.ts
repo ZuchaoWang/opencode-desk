@@ -55,7 +55,7 @@ type RoutesFixture = {
   conversations: ConversationService;
 };
 
-async function setup(): Promise<RoutesFixture> {
+async function setup(options: { withoutControlPassword?: boolean } = {}): Promise<RoutesFixture> {
   const mock = await startMockOpenCode();
   openedMocks.push(mock);
   const homeRoot = await mkdtemp(join(tmpdir(), "desk-events-routes-"));
@@ -74,15 +74,13 @@ async function setup(): Promise<RoutesFixture> {
     ],
   });
   const projects = createProjectService();
-  const conversations = createConversationService({
-    projects,
-    passwords: { "01": mock.password },
-  });
+  const passwords = options.withoutControlPassword === true ? {} : { "01": mock.password };
+  const conversations = createConversationService({ projects, passwords });
   const tokenSecret = randomSecret();
   const app = await buildApp({
     config,
     tokenSecret,
-    passwords: { "01": mock.password },
+    passwords,
     conversations,
     events: { heartbeatMs: 100 },
   });
@@ -91,9 +89,11 @@ async function setup(): Promise<RoutesFixture> {
   await projects.create(alice, "Lab");
   await app.listen({ port: 0, host: "127.0.0.1" });
   const address = app.server.address() as AddressInfo;
-  // The hub registers at build time; wait for the readiness probe before
-  // asserting the first status frame.
-  await eventually(() => expect(conversations.readiness(alice)).toBe("ready"));
+  if (options.withoutControlPassword !== true) {
+    // The hub registers at build time; wait for the readiness probe before
+    // asserting the first status frame.
+    await eventually(() => expect(conversations.readiness(alice)).toBe("ready"));
+  }
   return {
     app,
     mock,
@@ -241,5 +241,26 @@ describe("GET /api/events", () => {
     expect(again.status).toBe(401);
     expect(again.headers.get("content-type")).toContain("application/json");
     expect(await again.json()).toMatchObject({ error: "unauthorized" });
+  });
+
+  it("reports unavailable without probing when the user has no control password", async () => {
+    const f = await setup({ withoutControlPassword: true });
+    expect(f.conversations.readiness(f.alice)).toBe("unavailable");
+
+    const stream = await openEvents(f.base, f.signer.sign("01"));
+    expect(stream.response.status).toBe(200);
+    await stream.waitFor((text) => dataFrames(text).length > 0, 2000);
+    const statuses = dataFrames(stream.text()).filter((frame) => frame.type === "opencode.status");
+    expect(statuses[0]).toEqual({ type: "opencode.status", state: "unavailable" });
+
+    // No readiness tracker exists for this user: even after a browser has
+    // connected, no model-catalog probe reaches the server.
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(
+      f.mock.control.requests().filter((request) => request.path.startsWith("/api/model")),
+    ).toEqual([]);
+    const later = dataFrames(stream.text()).filter((frame) => frame.type === "opencode.status");
+    expect(later.every((frame) => frame.state === "unavailable")).toBe(true);
+    stream.close();
   });
 });
