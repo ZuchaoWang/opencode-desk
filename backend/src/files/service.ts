@@ -13,7 +13,13 @@ import {
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
 import type { ProjectService } from "../projects/service.js";
-import { hasHiddenEntry, isHiddenEntry, resolveInside, validateEntryName } from "./paths.js";
+import {
+  hasHiddenEntry,
+  hasHiddenRealPath,
+  isHiddenEntry,
+  resolveInside,
+  validateEntryName,
+} from "./paths.js";
 
 // The deployment keeps workspaces group-writable so the user's OpenCode server
 // can change what Desk writes (deploy.md §2.2).
@@ -70,10 +76,10 @@ function invalidName(problem: string): DeskError {
   return invalid(`this name cannot be used (${problem})`);
 }
 
-// Hidden configuration entries may not be created or renamed onto. `.git` is
-// already refused earlier as a reserved name.
-function refuseHiddenName(name: string): void {
-  if (isHiddenEntry(name)) throw forbidden("this name is reserved");
+// Hidden configuration entries may not be created, renamed onto, or written
+// inside. `.git` is already refused earlier as a reserved name.
+function refuseHiddenSegments(parts: readonly string[]): void {
+  if (hasHiddenEntry(parts)) throw forbidden("this path is not part of the files view");
 }
 
 function joinRelative(directory: string, name: string): string {
@@ -177,9 +183,9 @@ export function createFileService(
     async mkdir(user, projectId, dirRelative, name) {
       const problem = validateEntryName(name);
       if (problem !== null) throw invalidName(problem);
-      refuseHiddenName(name);
       const projectDir = requireProject(user, projectId);
       const parent = resolveInside(projectDir, dirRelative);
+      refuseHiddenSegments([...parent.parts, name]);
       const parentInfo = await statOrNull(parent.path);
       if (parentInfo === null || !parentInfo.isDirectory()) {
         throw notFound("this folder does not exist");
@@ -201,13 +207,15 @@ export function createFileService(
       if (relative === "") throw invalid("the project root cannot be renamed");
       const problem = validateEntryName(newName);
       if (problem !== null) throw invalidName(problem);
-      refuseHiddenName(newName);
       const projectDir = requireProject(user, projectId);
       const source = resolveInside(projectDir, relative);
+      refuseHiddenSegments(source.parts);
       const sourceInfo = await lstatOrNull(source.path);
       if (sourceInfo === null) throw notFound("this entry does not exist");
       const targetRelative = joinRelative(parentOf(relative), newName);
-      const target = resolveInside(projectDir, targetRelative).path;
+      const targetResolved = resolveInside(projectDir, targetRelative);
+      refuseHiddenSegments(targetResolved.parts);
+      const target = targetResolved.path;
       if (target !== source.path) {
         const existing = await lstatOrNull(target);
         if (existing !== null) throw conflict("an entry with this name already exists");
@@ -237,7 +245,9 @@ export function createFileService(
       if (relative === "") throw invalid("the project root is not a file");
       const projectDir = requireProject(user, projectId);
       const resolved = resolveInside(projectDir, relative);
-      if (hasHiddenEntry(resolved.parts)) throw notFound("this file does not exist");
+      if (hasHiddenEntry(resolved.parts) || hasHiddenRealPath(projectDir, resolved.path)) {
+        throw notFound("this file does not exist");
+      }
       const info = await statOrNull(resolved.path);
       if (info === null) throw notFound("this file does not exist");
       if (!info.isFile()) throw invalid("this path is not a file");
@@ -247,9 +257,9 @@ export function createFileService(
     async writeUploaded(user, projectId, dirRelative, filename, stream, maxBytes) {
       const problem = validateEntryName(filename);
       if (problem !== null) throw invalidName(problem);
-      refuseHiddenName(filename);
       const projectDir = requireProject(user, projectId);
       const directory = resolveInside(projectDir, dirRelative);
+      refuseHiddenSegments([...directory.parts, filename]);
       const directoryInfo = await statOrNull(directory.path);
       if (directoryInfo === null || !directoryInfo.isDirectory()) {
         throw notFound("this folder does not exist");

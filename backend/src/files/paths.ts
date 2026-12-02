@@ -23,6 +23,24 @@ export function hasHiddenEntry(parts: readonly string[]): boolean {
   return parts.some((part) => isHiddenEntry(part));
 }
 
+// A project-internal symlink can point at a hidden entry while the requested
+// segments look ordinary. `resolveInside` has already confined the path; this
+// canonical check makes "never served" hold for aliases too. A missing target
+// is not reported here: the caller's `stat` answers 404 for it.
+export function hasHiddenRealPath(projectDir: string, absolute: string): boolean {
+  let base: string;
+  let target: string;
+  try {
+    base = realpathSync(projectDir);
+    target = realpathSync(absolute);
+  } catch {
+    return false;
+  }
+  if (target === base || !isInside(base, target)) return false;
+  const relative = target.slice(base.endsWith(sep) ? base.length : base.length + 1);
+  return relative.split(sep).some((part) => isHiddenEntry(part));
+}
+
 function invalid(message: string): DeskError {
   return new DeskError(400, errorCodes.invalidRequest, message);
 }
