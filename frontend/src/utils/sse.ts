@@ -19,6 +19,32 @@ export function nextReconnectDelay(attempt: number): number {
   return Math.min(30_000, 1000 * 2 ** Math.max(0, attempt));
 }
 
+// The server writes a heartbeat comment every 25 seconds. Three missed
+// heartbeats mean the connection is dead even though TCP has not said so.
+export const STREAM_STALL_MS = 75_000;
+// The guard checks once a second, so the abort lands within a second of the
+// deadline instead of waiting for the next heartbeat that never comes.
+export const STALL_CHECK_MS = 1_000;
+
+export interface IdleWatch {
+  // Records traffic of any kind; a heartbeat comment counts.
+  note(now: number): void;
+  // Whether the stream has been quiet long enough to be considered dead.
+  stalled(now: number): boolean;
+}
+
+export function createIdleWatch(start: number, timeoutMs = STREAM_STALL_MS): IdleWatch {
+  let lastActivity = start;
+  return {
+    note(now) {
+      lastActivity = now;
+    },
+    stalled(now) {
+      return now - lastActivity >= timeoutMs;
+    },
+  };
+}
+
 export interface SseParser {
   push(chunk: string): SseEvent[];
   end(): SseEvent[];
@@ -50,7 +76,8 @@ export function createSseParser(): SseParser {
     if (field === "data") {
       data.push(value);
     } else if (field === "event") {
-      event = value;
+      // The specification: an empty `event:` names the event "message".
+      event = value === "" ? "message" : value;
     }
     // `id`, `retry`, and unknown fields are ignored.
     return [];
@@ -91,8 +118,12 @@ export function createSseParser(): SseParser {
 }
 
 // Reads an open stream to its end. The caller owns the fetch request, its
-// bearer header, and the abort signal.
-export async function* readEventStream(response: Response): AsyncGenerator<SseEvent> {
+// bearer header, and the abort signal. `onActivity` fires on every chunk that
+// arrives, comment lines included, which a frame generator alone cannot report.
+export async function* readEventStream(
+  response: Response,
+  onActivity?: () => void,
+): AsyncGenerator<SseEvent> {
   if (response.body === null) return;
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -101,6 +132,7 @@ export async function* readEventStream(response: Response): AsyncGenerator<SseEv
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      onActivity?.();
       for (const event of parser.push(decoder.decode(value, { stream: true }))) yield event;
     }
     for (const event of parser.push(decoder.decode())) yield event;

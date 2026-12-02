@@ -126,7 +126,7 @@ describe("conversation reducer", () => {
     expect(assistantParts(state)).toEqual([{ type: "text", text: "Hi there!" }]);
   });
 
-  it("appends to the last text part even when a tool row follows it", () => {
+  it("starts a new text part when a delta follows a tool part", () => {
     const withTool = conversation({
       messages: [
         userMessage("msg_00000001", "Hello"),
@@ -156,7 +156,7 @@ describe("conversation reducer", () => {
       textDelta({ conversationId: chatId, messageId: assistantId, delta: "Done." }),
     );
     expect(assistantParts(state)).toEqual([
-      { type: "text", text: "Let me check.Done." },
+      { type: "text", text: "Let me check." },
       {
         type: "tool",
         id: "tool-1",
@@ -165,6 +165,7 @@ describe("conversation reducer", () => {
         startedAt: 2100,
         completedAt: null,
       },
+      { type: "text", text: "Done." },
     ]);
   });
 

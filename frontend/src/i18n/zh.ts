@@ -91,9 +91,9 @@ export const zh: Record<MessageKey, string> = {
   No: "否",
   "The result is uncertain. Check the conversation before sending again.":
     "结果不确定。再次发送前请检查对话。",
-  "Could not send the message. Try again.": "无法发送消息，请重试。",
-  "Could not stop the turn. Try again.": "无法停止本轮，请重试。",
-  "Could not send the answer. Try again.": "无法提交回答，请重试。",
+  "Something went wrong. Try again.": "出现问题，请重试。",
+  "This conversation could not be loaded.": "无法加载此对话。",
+  "Try again": "重试",
   "No files in this project yet.": "此项目暂无文件。",
   "File preview": "文件预览",
   "Primary agent": "主代理",
