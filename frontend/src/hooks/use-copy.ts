@@ -17,7 +17,11 @@ export function useCopy(): { copied: boolean; copy: (text: string) => void } {
   }, []);
 
   const copy = (text: string) => {
-    navigator.clipboard
+    // A page served over plain HTTP is not a secure context and has no
+    // clipboard API at all: the same silence as a refused clipboard.
+    const clipboard = navigator.clipboard as Clipboard | undefined;
+    if (clipboard === undefined) return;
+    clipboard
       .writeText(text)
       .then(() => {
         setCopied(true);
