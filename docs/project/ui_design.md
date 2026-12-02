@@ -1,6 +1,6 @@
 # UI design
 
-Pages, navigation, and user-visible behavior. The [static prototype](../../frontend/design/index.html) illustrates the main flows. This specification governs the Mantine implementation and includes states the prototype does not simulate.
+Pages, navigation, and user-visible behavior. The [low-fidelity, interactive mockup](../../frontend/design/index.html) demonstrates the main desktop and mobile flows with sample data. The production app should match those flows, controls, and responsive behavior. This specification governs behavior, including states the mockup does not simulate. Pixel-for-pixel matching is not required.
 
 ## 1. Design principles
 
@@ -11,6 +11,7 @@ Pages, navigation, and user-visible behavior. The [static prototype](../../front
 - One primary entry point for each action.
 - URL-driven navigation: the active project, conversation, and page are determined by the current route.
 - The project directory is the agent's intended working boundary. See [Questions and permissions](#65-questions-and-permissions).
+- Use [Mantine's components and theme](https://mantine.dev/theming/theme-object/) for a consistent visual design. Start with its typography, spacing, and component variants; make shared adjustments in the app theme. Use [Tabler Icons](https://tabler.io/icons), one of the icon sets listed in [Mantine's icon guide](https://mantine.dev/guides/icons/). Give icon-only controls accessible names and keep focus and disabled states easy to see. The mockup's fonts, colors, measurements, and icons are illustrative.
 
 ## 2. Layout
 
@@ -45,7 +46,7 @@ The same pages and interaction logic, presented one panel at a time:
 | Preview | Conversation body; header and bottom navigation stay |
 | Settings | Full-screen page, reached from Home |
 
-On mobile, the top-left button on a project page, New Project, Settings, New Chat, or a conversation returns to Home. Files and Status replace the conversation body; the header and bottom navigation stay, and Chat returns to the transcript. Preview returns to Files.
+On mobile, the top-left button on a project page, New Project, Settings, New Chat, or a conversation returns to Home. Chat, Files, Status, and Preview keep the same conversation header and bottom navigation; only the content between them changes. Use Chat in the bottom navigation to return to the transcript. Preview has a back action to Files.
 
 While a conversation or New Chat is open, bottom navigation switches between Chat, Files, and Status. The mobile app can be installed from the browser; it needs a connection to load projects and conversations.
 
@@ -90,7 +91,7 @@ flowchart TD
   settings --> logout["Logout"]
 ```
 
-On desktop, Settings is available from the sidebar on every page. On mobile, Settings is reached only from Home, and the top-left button on the other pages returns to Home. The diagram shows that path. The Login → Home edge is the sign-in path.
+On desktop, Settings is available from the sidebar on signed-in pages. On mobile, open Settings from Home. The Login → Home edge is the sign-in path.
 
 ## 4. Pages
 
@@ -132,6 +133,12 @@ Leaving New Chat without sending creates no conversation. Files already saved st
 
 The chat itself: the message transcript, tool rows, question forms, and the composer. On desktop the Files or Status panel sits beside it; on mobile the selected panel replaces the transcript between the header and the bottom navigation.
 
+The header keeps the conversation title across Chat, Files, Status, and Preview. It reports connection state separately from agent execution.
+
+- **Server unavailable or starting:** The transcript stays as last loaded, Send is disabled, and the draft is kept. Desk reconnects and reloads the history and current state when OpenCode is ready.
+- **Server restarted:** If the restart cut off a turn and OpenCode recorded no outcome, mark the turn as interrupted and any partial reply as incomplete. The user can send again once the server is ready.
+- **Browser reconnected:** Reload the transcript and current state. A browser reconnect does not mean the turn stopped.
+
 Send starts a turn or delivers a message during a running turn. Stop requests an interruption. Question forms accept answers.
 
 OpenCode titles a conversation from its first message. The interface does not offer renaming, and search matches titles.
@@ -172,7 +179,7 @@ There is no global New Chat button, no per-project creation shortcut in the side
 
 ## 6. Conversation
 
-Resembles a chat application: user messages, streaming assistant responses, Markdown, and lightweight tool activity. The composer accepts **plain text only**. No attachments, images, voice input, model selector, or agent selector. The input is one line when empty, grows upward as text is added, and scrolls after **eight** lines.
+Resembles a chat application: user messages, streaming assistant responses, Markdown, and lightweight tool activity. The composer accepts **plain text only**. No attachments, images, voice input, model selector, or agent selector. The input is one line when empty, grows upward as text is added, and scrolls after **eight** lines. Send stays visible when disabled, including when the input is empty.
 
 ### 6.1 Messages
 
@@ -251,13 +258,7 @@ Execution status for the current conversation:
 - Primary agent: state and elapsed time.
 - Subagents: description, state, duration.
 
-The conversation header shows connection state separately from agent execution. It keeps the conversation title when switching between Chat, Files, and Status.
-
-- **Server unavailable:** OpenCode does not answer. The transcript stays as last loaded, Send is unavailable, and the draft is kept. Desk retries the connection and reloads history and current state when the server answers.
-- **Server restarted:** a turn that was running when the process died is marked interrupted. Its last assistant message is marked incomplete, and no result is inferred. The user can send again.
-- **Browser reconnected:** the server kept running. Reload the transcript and current state; a reconnect does not mean the turn stopped.
-
-While the server is unavailable or still loading its models, the header reports it and the composer cannot send.
+For connection and restart messages, see the [conversation header](#46-conversation).
 
 ## 8. Settings
 

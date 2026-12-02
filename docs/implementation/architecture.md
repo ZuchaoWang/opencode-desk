@@ -149,7 +149,7 @@ OpenCode Desk will use a pinned OpenCode V2 release through its [HTTP API](https
 | Inbox | Pending and undelivered input |
 | Execution control | Interrupt a turn |
 | Events | Live updates |
-| Session event logs | Replay and recovery after disconnection |
+| Session event logs | Experimental replay; not used for recovery until verified |
 | Forms | Native agent questions |
 | Permissions | Read the workspace, write the project; seeded rules and their limits |
 | Subagents | Child session discovery and status |
@@ -213,7 +213,7 @@ Still to check on the pinned release:
 
 Each decision records what was chosen, what was rejected, and why. The dated list with project-level status is in [status](../project/status.md).
 
-- **Native API only.** Rejected: terminal scraping (fragile, no state model), a subprocess wrapper per turn (no steering, no shared session), ACP (narrower surface than the web API, aimed at editors), direct database access (couples to internals). The HTTP API exposes execution control, interaction, and replay, which is exactly the surface this product needs.
+- **Native API only.** Rejected: terminal scraping (fragile, no state model), a subprocess wrapper per turn (no steering, no shared session), ACP (narrower surface than the web API, aimed at editors), direct database access (couples to internals). The HTTP API exposes execution control, interaction, and the native records Desk uses for recovery.
 - **OpenCode owns conversation state.** Rejected: a mirror database. A mirror doubles writes, needs conflict resolution, and would drift from the engine's notion of a turn.
 - **One Linux account and one persistent server per user, plus `desk` for the application.** Rejected: one shared process, and multiple processes under one account with separate homes, which gives weaker filesystem separation. Accepted cost: one idle server's memory per user and a fixed port per user.
 - **Internal accounts are `user-<id>`, mapped from the login name.** Linux account names have charset and length limits that login names do not, and putting an email or display name into a path invites escaping and renaming problems. The config maps a public `username` to a stable `id`; the account `user-01`, group `workspace-01`, home `/home/user-01`, and workspace path are derived. Rejected: using the login name as the Linux name (constrains the login and couples a rename to ownership) and deriving the ID from array position (deleting a user renumbers the rest). IDs are never reused.

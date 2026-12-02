@@ -1,23 +1,23 @@
 # Status
 
-Current stage: **design and planning**. The design and static UI prototype exist. The planned deployment has yet to be built or tested end to end.
+Current stage: **design and planning**. The design documents and a low-fidelity UI mockup exist. The planned deployment has yet to be built or tested end to end.
 
 ## 1. What exists
 
 - The product definition: [mission](mission.md), [concepts](concepts.md), [usage scenarios](usage_scenarios.md), [UI design](ui_design.md).
 - The system outline: [architecture](../implementation/architecture.md), [deployment](../implementation/deploy.md), [tech stack](../implementation/tech_stack.md).
 - Repository scaffolding: `.nvmrc`, `.editorconfig`, `biome.json`, `.gitignore`.
-- A [static UI prototype](../../frontend/design/index.html) showing the main desktop and mobile flows. The UI specification also covers states the prototype does not simulate.
+- An [interactive UI mockup](../../frontend/design/index.html) showing the main desktop and mobile flows with sample data. The [UI specification](ui_design.md) also covers states the mockup does not simulate.
 - A two-server probe of OpenCode 2.4.3: native projects, sessions, streaming, Stop, questions, permissions, and recovery. Results are in the [native integration checks](../implementation/architecture.md#71-native-integration).
 
 ## 2. Next
 
 Ordered; each step may change the docs that follow it.
 
-1. **Confirm the OpenCode V2 release.** 2.4.3 was probed on 2026-12-02 (results in the [native integration checks](../implementation/architecture.md#71-native-integration)). Record its OpenAPI document and finish the remaining checks before pinning it.
-2. **Run the remaining [native integration checks](../implementation/architecture.md#71-native-integration)** on the disposable two-server setup: retries, credential loading and reload, configuration precedence, and permission behavior for shell commands and symlinks. Record the release the Desk API contract will target.
+1. **Select the OpenCode V2 candidate.** OpenCode 2.4.3 was probed on 2026-12-02. Record the chosen candidate's OpenAPI document.
+2. **Finish the [native integration checks](../implementation/architecture.md#71-native-integration)** on the disposable two-server setup. Record the release the Desk API contract will target.
 3. **Define the application API contract** around the behavior verified on that release.
-4. **Build the first end-to-end flow:** sign in, open a project, start a conversation, and stream a reply. Use the UI specification and prototype as the reference for interaction.
+4. **Build the first end-to-end flow:** sign in, open a project, start a conversation, and stream a reply. Follow the [UI specification](ui_design.md) and use the mockup to check the flow.
 5. **Build the first runnable deployment:** package the application, run the [packaged deployment checks](../implementation/architecture.md#72-packaged-deployment), and verify upgrades through Docker Compose.
 
 ## 3. Decisions
@@ -37,7 +37,7 @@ Dated, project-level, with the reason. Update an entry rather than adding a cont
 - **2026-12-02 — Stable internal account IDs.** Set an explicit `id` in the application configuration. Derive the Linux account, workspace group, and paths from it so changing `username` leaves files and ownership intact. Keep each account's UID and workspace GID stable and reserve retired identifiers.
 - **2026-12-02 — Three host directories, container-local runtime data.** The host holds only `app/`, `config/`, and `data/`. Server control passwords are generated at each container start and passed through process environments; previews go to `/tmp/opencode-desk/previews/user-<id>/`; logs go to stdout and stderr. See [Deployment](../implementation/deploy.md#12-starting-and-stopping) for process restart behavior.
 - **2026-12-02 — Docs split per `aqr-doc-pattern`.** No single design document; architecture, deployment, stack, UI, and scenarios are separate files so each can be reviewed and updated on its own.
-- **2026-12-02 — Mantine is the UI component library.** It supplies shared components for desktop and mobile. The prototype illustrates interactions; the UI specification defines the behavior to implement.
+- **2026-12-02 — Mantine and Tabler Icons define the production UI.** The low-fidelity mockup demonstrates how the app works. Use Mantine's components and theme for consistent styling across desktop and mobile, and use Tabler Icons for controls. The app follows the mockup's flows as defined in the [UI specification](ui_design.md#1-design-principles) without copying its exact appearance.
 - **2026-12-02 — Send, Stop, and question answers are the only user controls.** A send goes to OpenCode with its steer delivery mode: applied at the next opportunity during a running turn, or starting a turn when idle. Steering, queueing, and context compaction are runtime behavior; the interface neither names nor exposes them. Queued messages and automatic retries are not listed and cannot be cancelled, reordered, or started by hand. The backend does not infer "running" from timers or browser connections, because that would be a second, less accurate copy of state OpenCode already holds. Confirm delivery behavior on the pinned release.
 - **2026-12-02 — No permission prompts in the browser.** The administrator seeds rules intended to allow tool use within the current project and deny it outside the project. Verify enforcement on the chosen release. [Architecture](../implementation/architecture.md#6-security-boundary) explains how editable OpenCode rules differ from Linux access controls.
 - **2026-12-02 — Preview freshness follows the source file.** Check modification time and size on request. Refresh an open preview when a file-change event arrives.

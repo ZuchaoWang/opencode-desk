@@ -2,7 +2,7 @@
 
 A planned self-hosted web interface for [OpenCode](https://opencode.ai/), built for people who work with documents and data and do not use a terminal. Users organize conversations by project, ask an agent to do work, and review the resulting files in a desktop or mobile browser.
 
-The project is in **design and planning**. The repository contains design documents and a [static UI prototype](frontend/design/index.html). The application and deployment scripts have yet to be built.
+The project is in **design and planning**. The [low-fidelity UI mockup](frontend/design/index.html) demonstrates the main desktop and mobile flows. The planned app will follow those flows and use Mantine for its visual design; see the [UI specification](docs/project/ui_design.md). The application and deployment scripts have yet to be built.
 
 ## Motivation
 

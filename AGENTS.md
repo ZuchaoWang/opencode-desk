@@ -4,7 +4,7 @@ Instructions for coding agents working on OpenCode Desk.
 
 ## What this repository is
 
-A self-hosted web frontend for OpenCode, aimed at nontechnical users who research, investigate, analyze data, and produce documents. The repository contains design documents and a static UI prototype.
+A self-hosted web frontend for OpenCode, aimed at nontechnical users who research, investigate, analyze data, and produce documents. The repository contains design documents and a low-fidelity UI mockup in `frontend/design/`.
 
 Read [README.md](README.md) and [docs/index.md](docs/index.md) first. Before changing behavior or architecture, read [docs/project/mission.md](docs/project/mission.md) and [docs/implementation/architecture.md](docs/implementation/architecture.md).
 
@@ -15,6 +15,7 @@ Read [README.md](README.md) and [docs/index.md](docs/index.md) first. Before cha
 - **Secrets stay on the server.** Never return stored LLM keys to the browser, never log them, and never pass through a native OpenCode response unexamined.
 - **Server-side configuration.** Model, agent, skill, MCP, permission, and account configuration is administered on the server. Do not add settings UI for them.
 - **Stay minimal.** The interface shows tool name, status, and duration. Do not surface raw arguments, outputs, reasoning traces, or debug logs.
+- **Follow the UI specification for behavior.** Use the mockup to check navigation and interactions. Use Mantine's theme, components, and the planned icon library for the production UI. See [UI design](docs/project/ui_design.md#1-design-principles).
 - **Document decisions.** Record project-level decisions in [docs/project/status.md](docs/project/status.md). Update the affected doc when a design or scope decision changes.
 
 ## Current stage

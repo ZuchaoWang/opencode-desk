@@ -17,7 +17,8 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 | Choice | Why |
 |---|---|
 | React + Vite | Component model suits a chat UI with panels and streams; Vite gives a fast dev loop and a static build the backend can serve. |
-| Mantine | Shared components and theme for the desktop shell, mobile navigation, tabs, menus, and forms. |
+| Mantine | Shared components and theme for the desktop shell, mobile navigation, tabs, menus, and forms. Start with Mantine's defaults and make any shared styling adjustments in one theme. |
+| Tabler Icons (`@tabler/icons-react`) | A consistent icon set listed in Mantine's icon guide. |
 | Redux Toolkit, RTK Query | Shared state (auth, open conversation, live events, file tree) outlives components; RTK Query gives one place for fetch, cache, and response transforms. |
 | Hash routing | The build mounts under any prefix without server rewrite rules; deep links keep working. |
 | pdf.js | Renders PDFs and, after conversion, Office documents, without a server-rendered viewer. |
@@ -57,7 +58,7 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 
 | Choice | Why |
 |---|---|
-| Playwright | End-to-end browser tests against a deterministic mock backend, plus screenshot comparison of the canonical states. |
+| Playwright | End-to-end browser tests against a deterministic mock backend. Test the flows in the UI specification and compare screenshots against baselines from the implemented app. |
 | Mock OpenCode server | The integration surface is large and slow; tests assert against fixtures, and compatibility checks against a real pinned release stay a separate, explicit suite. |
 
 ## 7. Configuration files
