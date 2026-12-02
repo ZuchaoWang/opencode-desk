@@ -1,0 +1,11 @@
+# Production image context: build outputs and deployment files only.
+**
+!package.json
+!package-lock.json
+!shared/package.json
+!shared/dist
+!backend/package.json
+!backend/dist
+!frontend/package.json
+!frontend/dist
+!docker
