@@ -3,17 +3,20 @@
 // conversion), `markdown`, `image`, `csv`, and `text` from the raw route —
 // the preview route answers 415 for them. Every fetch carries the bearer
 // token, so images and PDF bytes become object URLs for the DOM; they are
-// revoked when the path changes or the component unmounts. Download and copy
-// path always work, also when the preview itself cannot.
+// revoked when the path changes or the component unmounts. A 404 means the
+// open path is gone: the not-found sentence shows and Download hides. Download
+// and copy path always work, also when the preview itself cannot.
 import { ActionIcon, Loader } from "@mantine/core";
 import { IconArrowLeft } from "@tabler/icons-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { ApiError, apiFetchBlob, apiFetchText } from "../api/client";
 import { previewUrl, rawUrl } from "../api/deskApi";
+import { useCopy } from "../hooks/use-copy";
 import { useTranslation } from "../hooks/use-language";
 import { useAppDispatch, useAppSelector } from "../store";
 import { sessionExpired } from "../store/session";
 import styles from "../styles/files.module.css";
+import { downloadFeedback, previewFeedback } from "../utils/file-errors";
 import {
   previewKindFor,
   previewKindUsesPreviewUrl,
@@ -29,9 +32,7 @@ type Loaded =
   | { status: "ready"; kind: "image"; url: string }
   | { status: "ready"; kind: "markdown" | "csv" | "text"; text: string }
   | { status: "unavailable" }
-  | { status: "error"; message: string | null };
-
-const COPY_FEEDBACK_MS = 1500;
+  | { status: "error"; notFound: boolean; message: string | null };
 
 export function FilePreview({
   projectId,
@@ -52,14 +53,8 @@ export function FilePreview({
   const filesVersion = useAppSelector((state) => state.conversation.filesVersions[projectId] ?? 0);
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [downloading, setDownloading] = useState(false);
-  const [copied, setCopied] = useState(false);
-  const feedbackTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (feedbackTimer.current !== null) clearTimeout(feedbackTimer.current);
-    };
-  }, []);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  const { copied, copy } = useCopy();
 
   const kind = previewKindFor(name);
 
@@ -68,15 +63,7 @@ export function FilePreview({
     let detached = false;
     let objectUrl: string | null = null;
     setLoaded({ status: "loading" });
-
-    // The same ending as the API base query: a rejected token ends the session.
-    const authorize = (error: unknown): error is ApiError => {
-      if (!(error instanceof ApiError)) return false;
-      if (token !== null && error.status === 401) {
-        dispatch(sessionExpired());
-      }
-      return true;
-    };
+    setDownloadError(null);
 
     const load = async () => {
       if (kind === "none") {
@@ -105,19 +92,18 @@ export function FilePreview({
         }
       } catch (error) {
         if (detached) return;
-        authorize(error);
+        // The same ending as the API base query: a rejected token ends the session.
+        if (error instanceof ApiError && token !== null && error.status === 401) {
+          dispatch(sessionExpired());
+        }
+        const status = error instanceof ApiError ? error.status : 0;
+        const feedback = previewFeedback(status);
+        const serverMessage =
+          error instanceof ApiError && error.message !== "" ? error.message : null;
         setLoaded({
           status: "error",
-          // The preview route's own failures (415 unsupported, 422 conversion
-          // failed, 5xx) all mean "no preview for this file"; other errors keep
-          // the server's sentence.
-          message:
-            error instanceof ApiError &&
-            error.status !== 415 &&
-            error.status !== 422 &&
-            error.status < 500
-              ? error.message
-              : null,
+          notFound: feedback.notFound,
+          message: feedback.useServerMessage ? serverMessage : null,
         });
       }
     };
@@ -131,6 +117,7 @@ export function FilePreview({
 
   const download = async () => {
     setDownloading(true);
+    setDownloadError(null);
     try {
       const blob = await apiFetchBlob(rawUrl(projectId, path, { download: true }), { token });
       const url = URL.createObjectURL(blob);
@@ -142,22 +129,20 @@ export function FilePreview({
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (error) {
-      if (error instanceof ApiError && token !== null && error.status === 401) {
-        dispatch(sessionExpired());
+      const status = error instanceof ApiError ? error.status : 0;
+      if (downloadFeedback(status) === "session") {
+        if (token !== null) dispatch(sessionExpired());
+        return;
       }
+      setDownloadError(
+        downloadFeedback(status) === "not_found" &&
+          error instanceof ApiError &&
+          error.message !== ""
+          ? error.message
+          : t("Could not download. Try again."),
+      );
     } finally {
       setDownloading(false);
-    }
-  };
-
-  const copyPath = async () => {
-    try {
-      await navigator.clipboard.writeText(path);
-      setCopied(true);
-      if (feedbackTimer.current !== null) clearTimeout(feedbackTimer.current);
-      feedbackTimer.current = setTimeout(() => setCopied(false), COPY_FEEDBACK_MS);
-    } catch {
-      // A browser that refuses the clipboard simply gives no feedback.
     }
   };
 
@@ -195,6 +180,9 @@ export function FilePreview({
     body = <pre className={styles.previewText}>{loaded.text}</pre>;
   }
 
+  // A missing open path offers nothing to download; the bytes are gone.
+  const fileMissing = loaded.status === "error" && loaded.notFound;
+
   return (
     <div className={styles.previewBox}>
       <div className={styles.previewHead}>
@@ -210,18 +198,21 @@ export function FilePreview({
       </div>
       <div className={styles.previewBody}>{body}</div>
       <div className={styles.previewActions}>
-        <button type="button" className={styles.treeButton} onClick={() => void copyPath()}>
+        <button type="button" className={styles.treeButton} onClick={() => copy(path)}>
           {copied ? t("Copied.") : t("Copy path")}
         </button>
-        <button
-          type="button"
-          className={styles.treeButton}
-          disabled={downloading}
-          onClick={() => void download()}
-        >
-          {downloading ? t("Downloading…") : t("Download")}
-        </button>
+        {fileMissing ? null : (
+          <button
+            type="button"
+            className={styles.treeButton}
+            disabled={downloading}
+            onClick={() => void download()}
+          >
+            {downloading ? t("Downloading…") : t("Download")}
+          </button>
+        )}
       </div>
+      {downloadError === null ? null : <p className={styles.dialogError}>{downloadError}</p>}
     </div>
   );
 }

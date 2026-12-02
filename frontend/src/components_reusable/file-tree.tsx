@@ -8,12 +8,14 @@ import { Button, Menu, Modal, Stack, TextInput } from "@mantine/core";
 import { IconChevronRight, IconDots, IconFile, IconFolder } from "@tabler/icons-react";
 import { type FormEvent, useState } from "react";
 import { useDeleteEntryMutation, useFilesQuery, useRenameEntryMutation } from "../api/deskApi";
+import { useCopy } from "../hooks/use-copy";
 import { useTranslation } from "../hooks/use-language";
 import type { MessageKey } from "../i18n";
 import styles from "../styles/files.module.css";
 import { formatBytes } from "../utils/bytes";
 import { type EntryNameProblem, validateEntryName } from "../utils/file-name";
 import { sortEntries } from "../utils/file-sort";
+import { openPathAfterRemove, openPathAfterRename } from "../utils/open-path";
 
 type Dialog = { mode: "rename"; entry: FileEntry } | { mode: "delete"; entry: FileEntry };
 
@@ -22,6 +24,9 @@ interface TreeProps {
   // The path whose preview is open, for the row highlight.
   selectedPath: string | null;
   onOpen: (entry: FileEntry) => void;
+  // After a delete or a rename through the tree: the open preview path closes
+  // when its entry is gone, or follows the rename to the new path.
+  onPreviewPathChanged: (path: string | null) => void;
 }
 
 // The label for a locally rejected name. The server's own sentences answer the
@@ -58,11 +63,13 @@ function DirNode({
   selectedPath,
   onOpen,
   onDialog,
+  copy,
   isRoot,
-}: TreeProps & {
+}: Omit<TreeProps, "onPreviewPathChanged"> & {
   path: string;
   depth: number;
   onDialog: (dialog: Dialog) => void;
+  copy: (text: string) => void;
   isRoot: boolean;
 }) {
   const { t } = useTranslation();
@@ -81,8 +88,12 @@ function DirNode({
   }
 
   const entries = sortEntries(query.data?.entries ?? []);
-  if (entries.length === 0 && isRoot) {
-    return <p className={styles.treeEmpty}>{t("No files in this project yet.")}</p>;
+  if (entries.length === 0) {
+    return (
+      <p className={styles.treeEmpty}>
+        {isRoot ? t("No files in this project yet.") : t("This folder is empty.")}
+      </p>
+    );
   }
 
   return (
@@ -135,11 +146,7 @@ function DirNode({
                     {t("Rename")}
                   </Menu.Item>
                   {entry.kind === "file" ? (
-                    <Menu.Item
-                      onClick={() => {
-                        void navigator.clipboard.writeText(entry.path);
-                      }}
-                    >
+                    <Menu.Item onClick={() => copy(entry.path)}>
                       {t("Copy relative path")}
                     </Menu.Item>
                   ) : null}
@@ -157,6 +164,7 @@ function DirNode({
                 selectedPath={selectedPath}
                 onOpen={onOpen}
                 onDialog={onDialog}
+                copy={copy}
                 isRoot={false}
               />
             ) : null}
@@ -167,7 +175,9 @@ function DirNode({
   );
 }
 
-export function FileTree({ projectId, selectedPath, onOpen }: TreeProps) {
+export function FileTree({ projectId, selectedPath, onOpen, onPreviewPathChanged }: TreeProps) {
+  const { t } = useTranslation();
+  const { copied, copy } = useCopy();
   const [dialog, setDialog] = useState<Dialog | null>(null);
 
   return (
@@ -179,12 +189,26 @@ export function FileTree({ projectId, selectedPath, onOpen }: TreeProps) {
         selectedPath={selectedPath}
         onOpen={onOpen}
         onDialog={setDialog}
+        copy={copy}
         isRoot
       />
+      {copied ? <p className={styles.treeEmpty}>{t("Copied.")}</p> : null}
       {dialog === null ? null : dialog.mode === "rename" ? (
-        <RenameDialog projectId={projectId} dialog={dialog} onClose={() => setDialog(null)} />
+        <RenameDialog
+          projectId={projectId}
+          dialog={dialog}
+          openPath={selectedPath}
+          onPreviewPathChanged={onPreviewPathChanged}
+          onClose={() => setDialog(null)}
+        />
       ) : (
-        <DeleteDialog projectId={projectId} dialog={dialog} onClose={() => setDialog(null)} />
+        <DeleteDialog
+          projectId={projectId}
+          dialog={dialog}
+          openPath={selectedPath}
+          onPreviewPathChanged={onPreviewPathChanged}
+          onClose={() => setDialog(null)}
+        />
       )}
     </div>
   );
@@ -193,10 +217,14 @@ export function FileTree({ projectId, selectedPath, onOpen }: TreeProps) {
 function RenameDialog({
   projectId,
   dialog,
+  openPath,
+  onPreviewPathChanged,
   onClose,
 }: {
   projectId: string;
   dialog: { mode: "rename"; entry: FileEntry };
+  openPath: string | null;
+  onPreviewPathChanged: (path: string | null) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -214,6 +242,9 @@ function RenameDialog({
     setProblem(null);
     try {
       await renameEntry({ projectId, path: dialog.entry.path, name: name.trim() }).unwrap();
+      // The open preview follows the rename (a preview under a renamed
+      // directory keeps its place); the listing refetches through the tag.
+      onPreviewPathChanged(openPathAfterRename(openPath, dialog.entry.path, name.trim()));
       onClose();
     } catch {
       // The error stays in the dialog through `mutation.error`.
@@ -252,10 +283,14 @@ function RenameDialog({
 function DeleteDialog({
   projectId,
   dialog,
+  openPath,
+  onPreviewPathChanged,
   onClose,
 }: {
   projectId: string;
   dialog: { mode: "delete"; entry: FileEntry };
+  openPath: string | null;
+  onPreviewPathChanged: (path: string | null) => void;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
@@ -264,6 +299,9 @@ function DeleteDialog({
   const confirm = async () => {
     try {
       await deleteEntry({ projectId, path: dialog.entry.path }).unwrap();
+      // The open preview closes when its file or a parent directory is gone;
+      // the listing refetches through the tag.
+      onPreviewPathChanged(openPathAfterRemove(openPath, dialog.entry.path));
       onClose();
     } catch {
       // The error stays in the dialog through `mutation.error`.

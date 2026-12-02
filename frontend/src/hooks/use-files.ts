@@ -15,7 +15,6 @@ export function useFiles(projectId: string): void {
   // React's double-mounted development effects do not invalidate fresh data.
   const lastSeen = useRef({ project: projectId, filesVersion, turnEnds });
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: filesVersion and turnEnds are the refetch triggers for files.changed and turn ends, not values the effect reads
   useEffect(() => {
     const previous = lastSeen.current;
     lastSeen.current = { project: projectId, filesVersion, turnEnds };

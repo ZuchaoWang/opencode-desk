@@ -22,7 +22,7 @@ import { sessionExpired } from "../../store/session";
 import { newChatPreviewChanged } from "../../store/ui-slice";
 import files from "../../styles/files.module.css";
 import { type EntryNameProblem, validateEntryName } from "../../utils/file-name";
-import { previewPath as previewHref } from "../../utils/path";
+import { filesPath, previewPath as previewHref } from "../../utils/path";
 import { PreviewView } from "./preview-view";
 
 export interface FilesViewProps {
@@ -52,6 +52,17 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
   const openFile = (entry: FileEntry) => {
     if (chatId !== null) navigate(previewHref(projectId, chatId, entry.path));
     else dispatch(newChatPreviewChanged(entry.path));
+  };
+
+  // Keeps the preview in step with the listing after a delete or a rename in
+  // the tree: the path closes (or follows the rename) in the URL, or in the
+  // New Chat state when no session exists.
+  const changePreviewPath = (next: string | null) => {
+    if (chatId !== null) {
+      navigate(next === null ? filesPath(projectId, chatId) : previewHref(projectId, chatId, next));
+    } else {
+      dispatch(newChatPreviewChanged(next));
+    }
   };
 
   const uploadPicked = async (picked: FileList | null) => {
@@ -104,7 +115,12 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
         }}
       />
       {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
-      <FileTree projectId={projectId} selectedPath={openPath} onOpen={openFile} />
+      <FileTree
+        projectId={projectId}
+        selectedPath={openPath}
+        onOpen={openFile}
+        onPreviewPathChanged={changePreviewPath}
+      />
       {openPath !== null ? (
         <PreviewView projectId={projectId} path={openPath} onBack={onBack} />
       ) : null}
