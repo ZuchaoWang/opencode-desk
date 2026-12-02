@@ -1,14 +1,14 @@
 # Tech stack
 
-Languages, runtimes, and libraries, with the reason each was chosen. Nothing is installed yet; versions are pinned when the project starts building.
+Planned application dependencies. Node's major version is recorded in `.nvmrc`. Record exact dependency versions when the application is scaffolded and the OpenCode pin after compatibility testing.
 
 ## 1. Runtime and language
 
 | Choice | Version | Why |
 |---|---|---|
-| Node.js | 24 (Active LTS, `.nvmrc`) | One runtime for frontend tooling and the backend; current LTS. |
+| Node.js | 24 (`.nvmrc`) | One runtime for frontend tooling and the backend. |
 | TypeScript | 7 (native port) | Types across the browser and server boundary; one toolchain, no second dependency system. |
-| OpenCode | Pinned V2 release | The engine. Pinned per deployment, recorded when chosen; see [architecture §7](architecture.md). |
+| OpenCode | V2, exact release pending | Agent engine; see [compatibility checks](architecture.md#7-compatibility-to-validate). |
 
 TypeScript everywhere is a deliberate reduction: a small self-hosted application with one maintainer gains nothing from a second ecosystem, and the frontend, backend, and shared API types stay in one language.
 
@@ -17,7 +17,7 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 | Choice | Why |
 |---|---|
 | React + Vite | Component model suits a chat UI with panels and streams; Vite gives a fast dev loop and a static build the backend can serve. |
-| Mantine | One component library for desktop and mobile: `AppShell`, `Drawer`, tabs, menus, forms, and notifications, with responsive props and a themeable visual system. One system avoids maintaining a desktop library plus a separate mobile one. The prototype defines structure and behaviour, not pixel-exact styling. |
+| Mantine | Shared components and theme for the desktop shell, mobile drawer, tabs, menus, and forms. |
 | Redux Toolkit, RTK Query | Shared state (auth, open conversation, live events, file tree) outlives components; RTK Query gives one place for fetch, cache, and response transforms. |
 | Hash routing | The build mounts under any prefix without server rewrite rules; deep links keep working. |
 | pdf.js | Renders PDFs and, after conversion, Office documents, without a server-rendered viewer. |
@@ -30,9 +30,8 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 |---|---|
 | Fastify | Small, fast HTTP server with first-class streaming; enough for auth, proxying, SSE fan-out, and file I/O without a framework's overhead. |
 | Stateless signed session tokens | No session store or table; the browser keeps the token and sends it as a bearer header. The signing key lives in process memory, so a restart invalidates every token. |
-| Native `fetch` and one HTTP client | Talk to OpenCode's HTTP API and stream its events. |
-| Outbound HTTP to per-user servers | One client per user's server endpoint, authenticated with that server's control password. Process lifecycle stays with the supervisor. |
-| Node filesystem APIs | File operations inside `~/workspace`, with paths resolved beneath it. |
+| Native `fetch` | Send authenticated requests to the user's OpenCode server and read its event stream. |
+| Node filesystem APIs | Resolve and perform file operations within the authenticated user's project directory. |
 | Git CLI | Commit boundaries, invoked per project and serialized. |
 
 No ORM, no database driver, and no queue library: the architecture has none of those components.
@@ -42,7 +41,7 @@ No ORM, no database driver, and no queue library: the architecture has none of t
 | Choice | Why |
 |---|---|
 | LibreOffice (headless) | Converts Word, PowerPoint, and Excel to PDF for preview; the same binary handles the three formats users actually produce. |
-| Client-side rendering | PDFs via pdf.js, Markdown and tables directly; no image pipeline server-side. |
+| Client-side rendering | pdf.js for PDFs, including converted Office files. The browser also renders Markdown, images, CSV tables, and plain text directly. |
 
 Previews are read-only by design, so a converter that produces a faithful PDF is sufficient; no round-trip editing is needed.
 
@@ -50,7 +49,7 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 
 | Choice | Why |
 |---|---|
-| `node:24-bookworm-slim` base | Same Node line as development; Debian packages for LibreOffice, Git, fonts, and account and ACL tools. |
+| `node:24-bookworm-slim` base | Same Node line as development; Debian packages for LibreOffice, Git, fonts, and account and ACL tools. The [base image](https://github.com/nodejs/docker-node/blob/main/24/bookworm-slim/Dockerfile) already assigns `1000:1000` to `node`. Repurpose that account and group as `desk` during the image build and disable interactive login. |
 | Docker Compose | One command to build and run; matches the deployment goal in [deploy.md](deploy.md). |
 | supervisord (or equivalent) | One backend process as `desk` and one `opencode serve` per user, each server under its own Linux account with `HOME` and a fixed port, with restart behavior and logs. |
 

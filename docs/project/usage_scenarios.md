@@ -6,22 +6,22 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** A researcher has five PDFs and a rough question. They have never used OpenCode.
 - **Goal:** Get a written summary without learning a tool.
-- **Action:** Log in, create a project, open *New chat* from its project page, upload the PDFs from the workspace panel, and type "Summarize these papers and compare their methods." Tools are not configured by them; nothing is installed.
+- **Action:** Log in, create a project, choose **New Chat** from Project Overview, upload the PDFs in Files, and send “Summarize these papers and compare their methods.”
 - **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. Input files appear in the workspace panel, and the agent writes an output document into the project directory.
 
-## 2. A quick question with no project
+## 2. A quick question in the default project
 
 - **Situation:** A user wants a one-off answer and does not care where it is stored.
 - **Goal:** Ask and read the reply immediately.
-- **Action:** Open *Default* in the sidebar, press *New chat* on its project page, and type. The session is created by that first message.
-- **Result:** The conversation appears under *Default*, which cannot be renamed or deleted. No project dialog interrupts them.
+- **Action:** Open `default` in the sidebar, choose **New Chat**, and send the question.
+- **Result:** The first message creates a conversation under `default` without creating another project.
 
 ## 3. A message while the agent is working
 
 - **Situation:** The agent is halfway through a task and the user sees it working from the wrong section of a paper.
 - **Goal:** Get the correction in without managing the run.
 - **Action:** Type the correction and press Send. Nothing else.
-- **Result:** The message is accepted immediately and appears as pending until the agent picks it up, then joins the transcript as an ordinary message. The agent takes it at its next opportunity and adjusts the work. Nothing about the running turn has to be understood or stopped, and the interface offers no delivery choice.
+- **Result:** Once accepted, the message appears in Status while it is pending and joins the transcript when the agent takes it. The user can send the correction without stopping the turn or choosing how to deliver it.
 
 ## 4. Seeing a pending message
 
@@ -41,15 +41,15 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** The user asks the agent to edit a file in another folder on the server.
 - **Goal:** Understand why the agent stops.
-- **Action:** Read the refusal, then move or copy the file into the project and send the request again.
-- **Result:** Operations outside the workspace that the tool policy checks are denied without a permission prompt, and nothing outside the project changes. Once the file is inside the workspace the agent proceeds, and all of its work stays in the project directory.
+- **Action:** After the attempted edit fails, upload a copy into the project through Files and send the request again.
+- **Result:** The checked tool operation outside the project directory fails without a permission prompt. Its tool row shows the failure. The follow-up can work on the copy inside the project.
 
 ## 7. Leaving in the middle of a long task
 
 - **Situation:** A report generation takes twenty minutes. The user closes the laptop and travels.
 - **Goal:** Have the work continue, then collect the result.
 - **Action:** Close the browser without stopping anything, and return an hour later on a phone.
-- **Result:** The conversation reopened from the project shows the turn finished, with the tool history, duration, and the output file. Connection status may show as reconnecting; execution status is independent of it. Nothing is lost that OpenCode persisted, and a pending question is still there waiting.
+- **Result:** When the conversation reloads, it shows the history and whatever state OpenCode reports: work in progress, a pending question, or a completed turn and its output file. A reconnecting browser does not imply the turn stopped.
 
 ## 8. Watching progress from a phone
 
@@ -63,7 +63,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** The agent produced `reports/methods-comparison.docx` and a slide deck.
 - **Goal:** Check the content and get the file out.
 - **Action:** Open the file from the workspace panel and preview it.
-- **Result:** The document renders read-only, paginated for PDF and slides, columns for spreadsheets. The download button always returns the original file, whether or not a preview exists.
+- **Result:** The Word document and presentation open as read-only PDF previews. Download returns the original `.docx` or slide file, even if conversion fails.
 
 ## 10. Replacing an input and rerunning
 
@@ -76,7 +76,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** A conversation from last week holds decisions and a half-finished outline.
 - **Goal:** Continue where it stopped.
-- **Action:** Find it by project or by search, open it, and send a message.
+- **Action:** Open its project, find the conversation in the list or search its title, and send a message.
 - **Result:** History renders as before, including tool rows and settled questions. The new turn continues the same conversation, not a copy.
 
 ## 12. Mistaken instruction, immediate recovery
@@ -90,15 +90,15 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** A new colleague needs access with their own LLM key.
 - **Goal:** Add an account without exposing anyone else's data or credentials.
-- **Action:** The administrator adds the account on the server, runs the provisioning step to create the Linux account, home, workspace, and server port, installs that user's OpenCode configuration and credential store as that account, starts or restarts that user's server, and gives the user their login.
-- **Result:** The user sees only their own projects, conversations, and files, and no key is ever shown in the interface, including their own. The backend never reads the key; that user's OpenCode server loads it from the private directories in the user's home. Users are separated by Linux accounts: one user's agent runs as that user and cannot read another user's home or workspace. Inside an account the permission policy is not an operating-system sandbox, so the deployment trusts its users; see [architecture §6](../implementation/architecture.md).
+- **Action:** The administrator adds the account and its home mount, follows the [provisioning steps](../implementation/deploy.md#3-configuration-and-administration), and gives the user their login. Recreating the container restarts all running servers.
+- **Result:** The new user sees only their own projects, conversations, and files. Their OpenCode server loads the provider key; the browser never receives it.
 
 ## 14. Administrator upgrades the deployment
 
 - **Situation:** A newer OpenCode Desk release fixes a bug.
 - **Goal:** Upgrade without losing work.
-- **Action:** Pull the new source and run `docker compose up -d --build`.
-- **Result:** Configuration, accounts, credentials, conversations, project files, and local Git history are unchanged. Only the container is replaced.
+- **Action:** Follow [Backup, restore, upgrade](../implementation/deploy.md#5-backup-restore-upgrade) to back up the mounted data, update the source, and rebuild.
+- **Result:** Existing accounts, conversations, project files, and local Git history are available after the rebuild. Users sign in again.
 
 ## 15. Changing the interface language
 

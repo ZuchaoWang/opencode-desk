@@ -30,23 +30,23 @@ flowchart LR
 
 Every user has exactly one Linux account, which owns their home and workspace and runs their OpenCode server; configuration and credentials in the home stay private. Every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. The application enforces that chain: it serves a user only their own workspace, projects, conversations, and files, and checks ownership on every request.
 
-The agent's permission policy is part of that boundary: it allows operations inside the project workspace and denies them outside it, so the interface never asks a user to approve an operation. Users are separated by Linux accounts and per-workspace groups, so a policy bypass reaches only that user's own account, not another user's private files or workspace. Inside an account the policy is not an operating-system sandbox. See [architecture §6](../implementation/architecture.md).
+Linux accounts and per-workspace groups separate users' files. Within a user's account, the OpenCode permission rules are intended to keep tool operations in the current project directory. The browser has no permission prompts. See the [security boundary](../implementation/architecture.md#6-security-boundary).
 
 ## 2. Core vocabulary
 
 | Term | Meaning | Where it appears |
 |---|---|---|
-| **Login name** | The public name a user signs in with. Mapped in the deployment configuration to an internal account and never used in a path, so it can be an email or display name. | Login page, deployment configuration |
+| **Login name** | The name a user signs in with. The application maps it to a stable internal ID, so a login name can be an email address without becoming part of a filesystem path. | Login page, deployment configuration |
 | **Linux account** | An unprivileged container account. `desk` runs the backend; one account per user, named `user-<id>`, runs that user's OpenCode server. No password, no login shell, no sudo; invisible in the interface. | Container, process supervision |
 | **User home** | The account's home, bind-mounted whole: OpenCode configuration, credentials, state, database, and workspace. Traverse-only to the backend; private directories are readable only by that account. | Filesystem |
-| **Workspace** | `~/workspace` in the user's home, holding their projects. Each has its own group, whose members are `desk` and the owning user, plus ACLs. Holds no configuration or credentials. | Filesystem, backend access checks |
-| **OpenCode configuration** | Files that set permissions, models, agents, commands, skills, providers, MCP servers, plugins, and limits for a user. They live in `~/.config/opencode` in the user's home, with optional project `.opencode/` overrides. The operator seeds them; the user may change them. OpenCode reads them; the backend never does. Not part of the interface. | Filesystem, server configuration |
-| **Credential store** | The user's native OpenCode auth store in their home, or a file their configuration references. Read by that user's OpenCode server at startup; the backend never reads it. | User home |
-| **Project** | One directory directly under the user's workspace, and one native OpenCode project. Its directory name is the project name, and the application never renames it. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |
-| **Default project** | Permanent project every user starts with, for questions that belong nowhere in particular. Like every project, it cannot be renamed, and it cannot be removed. | Left panel, first entry under the user |
-| **Project page** | The overview of one project: its name, a *New chat* action, a conversation search field, and the full conversation list. | Middle content area, `/projects/:projectId` |
+| **Workspace** | `~/workspace/` in the user's home. It contains project directories and is shared with `desk` for file management. | Filesystem, backend access checks |
+| **OpenCode configuration** | Administrator-seeded settings for permissions, models, agents, commands, skills, providers, MCP servers, and plugins. OpenCode reads the home configuration and any project overrides. | `~/.config/opencode/` and project configuration |
+| **Credential store** | The native OpenCode auth store, or a private file referenced from configuration. OpenCode reads it; `desk` does not. | User home |
+| **Project** | One directory directly under the user's workspace, mapped to an OpenCode project. The directory name is the project name. | Sidebar, workspace panel, `:projectId` route segment |
+| **Default project** | The permanent `default` project provisioned for each user. | Sidebar |
+| **Project Overview** | The page with a project's name, **New Chat** action, conversation search, and conversation list. | `/projects/:projectId` |
 | **Conversation** | One OpenCode session: an ordered exchange of user messages, agent responses, tool activity, questions, and control actions. Always belongs to exactly one project. | Center panel, left panel |
-| **Unsaved conversation** | The *New chat* view: a conversation interface bound to a project with no OpenCode session behind it. The first message creates the session. | Middle content area, `/projects/:projectId/new-chat` |
+| **Unsaved conversation** | The **New Chat** view before the first message creates an OpenCode session. It already belongs to a project. | `/projects/:projectId/new-chat` |
 | **Message** | A user message or an agent response inside a conversation. User messages are plain text. | Center panel |
 | **Turn** | One execution of the agent, from a delivered message to idle. A turn may span many tool calls and several messages. | Status view, tool rows |
 | **Tool activity** | A condensed row for a tool call: tool name, status, duration. Arguments and output are never shown. | Center panel |
@@ -54,16 +54,16 @@ The agent's permission policy is part of that boundary: it allows operations ins
 | **Pending message** | A message the user has sent that the agent has not taken yet. Visible in Status, but not cancellable or reorderable. | Status panel |
 | **Automatic retry** | The runtime repeating a failed step without user action. Shown as status, including the attempt when reported. | Status panel |
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
-| **Scheduled task** | A time- or event-triggered action attached to a project or conversation. Native OpenCode term: *automation*. | Status view |
+| **Scheduled task** | An OpenCode automation triggered by time or an event. Desk shows the tasks associated with the current conversation. | Status |
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |
-| **Permission policy** | Rules that allow the agent to operate inside the project workspace and deny operations outside it, carried in the user's OpenCode configuration. Users never approve or reject. | `~/.config/opencode` |
-| **Connection health** | Whether the browser currently receives live updates. Independent of execution state. | Status view, an indicator |
-| **Preview** | A read-only rendering of a project file produced for the browser and cached on the server. | Workspace panel |
+| **Permission policy** | Rules intended to limit agent tool operations to the current project directory. | OpenCode configuration |
+| **Connection state** | Whether the browser receives live updates from Desk. Desk can separately report that the user's OpenCode server is unavailable. Neither state tells whether a turn ended. | Status |
+| **Preview** | A read-only view of a project file. The backend caches converted Office previews; the browser renders the result. | Workspace panel |
 | **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |
 
 ## 3. Terms that differ from OpenCode
 
-- **Conversation vs session.** The UI says *conversation*; OpenCode says *session*. One conversation is one session. The UI never exposes session IDs.
+- **Conversation vs session.** The UI says *conversation*; OpenCode says *session*. One conversation is one session. Navigation uses an identifier in the URL; users select conversations by title.
 - **Project vs location.** OpenCode binds a session to a location, which is a directory and resolves to a project. The UI's *project* is that directory; the user does not see locations.
 - **Scheduled task vs automation.** The UI says *scheduled task*; the API calls it an automation.
 - **Agent vs assistant message.** The UI says *agent* for the running entity and *assistant response* for what it writes. There is no agent picker.
@@ -75,7 +75,6 @@ The agent's permission policy is part of that boundary: it allows operations ins
 - A conversation always belongs to a project, so files always have a home.
 - The workspace panel follows the conversation's project without an extra selection step.
 - Creating a conversation from inside a project does not ask for a project again.
-- Deleting a conversation leaves project files alone.
 - Two users may both have a project called `analysis`; they are unrelated directories.
 
 ## 5. What the product does not expose

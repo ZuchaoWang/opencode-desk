@@ -4,7 +4,7 @@ Instructions for coding agents working on OpenCode Desk.
 
 ## What this repository is
 
-A self-hosted web frontend for OpenCode, aimed at nontechnical users who research, investigate, analyze data, and produce documents. The project is in design and planning: the documentation is the deliverable, and there is no application code yet.
+A self-hosted web frontend for OpenCode, aimed at nontechnical users who research, investigate, analyze data, and produce documents. The repository contains design documents and a static UI prototype.
 
 Read [README.md](README.md) and [docs/index.md](docs/index.md) first. Before changing behavior or architecture, read [docs/project/mission.md](docs/project/mission.md) and [docs/implementation/architecture.md](docs/implementation/architecture.md).
 
@@ -23,19 +23,19 @@ Documentation only. Do not create application code until the architecture and in
 
 ## Planned repository layout
 
-Not yet created. Documents describe this layout; follow it when implementation starts.
+`docs/` and `frontend/design/` exist. Follow this layout when implementation starts:
 
 ```
 frontend/            # web interface: source, design mockups, tests
 backend/             # application backend: auth, adapter, files, previews, Git
 scripts/             # repo-level setup and build scripts
 docker/              # Dockerfile and entrypoint
-templates/           # example app, users, and OpenCode configuration
+templates/           # example application and per-user OpenCode configuration
 compose.yaml         # at the repository root
 docs/                # documentation (this repo's current content)
 ```
 
-`docker compose up -d --build` runs from the repository root, where `compose.yaml` sits. Live data does not live in the checkout: `config/` and `data/` are deployment paths outside the repository and are ignored by Git. The host holds only `app/`, `config/`, and `data/`; server passwords, previews, and logs stay container-local. The `templates/` directory holds the examples an operator copies there.
+The planned deployment keeps the checkout at `/opt/opencode-desk/app/`, with live configuration and user homes in sibling `config/` and `data/` directories. Operators will run Compose from `app/`. See [Deployment](docs/implementation/deploy.md) for the mounts and permissions.
 
 ## Commands
 
