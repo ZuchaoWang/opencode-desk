@@ -96,7 +96,7 @@ On desktop, Settings is available from the sidebar on every page. On mobile, the
 
 ### 4.1 Login
 
-The only unauthenticated page. The user enters a username and password configured on the server. There is no registration, password reset, or profile. After login the app opens Home. The session is kept in a server-side cookie.
+The only unauthenticated page. The user enters a username and password configured on the server. There is no registration, password reset, or profile. After login the app opens Home. The backend issues a session token; the browser stores it and sends it with every request.
 
 ### 4.2 Home
 
@@ -255,7 +255,7 @@ Reached from the sidebar on desktop and from the home page's drawer on mobile, w
 
 Two functions only:
 
-- **Language** — interface language, persisted. Switching changes interface labels; it does not translate existing conversations, project names, or file names.
-- **Session** — log out.
+- **Language** — interface language, stored in the browser and applied on load. Switching changes interface labels; it does not translate existing conversations, project names, or file names.
+- **Session** — log out, discarding the stored session token.
 
-Accounts, login credentials, LLM API keys, models, agents, skills, MCP servers, plugins, and permission policy are all configured server-side.
+Accounts and login credentials are deployment configuration, and LLM API keys are configured in deployment files. Models, agents, skills, MCP servers, plugins, and permission policy are configured outside the interface, in the managed OpenCode policy or the workspace's OpenCode configuration.

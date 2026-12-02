@@ -21,7 +21,7 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 | Redux Toolkit, RTK Query | Shared state (auth, open conversation, live events, file tree) outlives components; RTK Query gives one place for fetch, cache, and response transforms. |
 | Hash routing | The build mounts under any prefix without server rewrite rules; deep links keep working. |
 | pdf.js | Renders PDFs and, after conversion, Office documents, without a server-rendered viewer. |
-| Markdown renderer with math and tables | Agent responses are Markdown; math and tables are common in research output. |
+| Markdown renderer with math and tables, raw HTML off | Agent responses are Markdown; math and tables are common in research output. Raw HTML stays disabled and the result is sanitized with an allowlist, because agent output is untrusted. |
 | Biome | Lint and format in one tool; no ESLint + TypeScript API dependency. |
 
 ## 3. Backend
@@ -29,6 +29,7 @@ TypeScript everywhere is a deliberate reduction: a small self-hosted application
 | Choice | Why |
 |---|---|
 | Fastify | Small, fast HTTP server with first-class streaming; enough for auth, proxying, SSE fan-out, and file I/O without a framework's overhead. |
+| Stateless signed session tokens | No session store or table; the browser keeps the token and sends it as a bearer header. The signing key lives in process memory, so a restart invalidates every token. |
 | Native `fetch` and one HTTP client | Talk to OpenCode's HTTP API and stream its events. |
 | Node child process management | Start, supervise, and restart one OpenCode process per user. |
 | Node filesystem APIs | File operations inside user workspaces. |

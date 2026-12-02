@@ -28,7 +28,8 @@ The agent's permission policy is part of that boundary: it allows operations ins
 
 | Term | Meaning | Where it appears |
 |---|---|---|
-| **Workspace** | The permanent directory owner for one user; contains that user's projects and nothing else. | Filesystem, backend access checks |
+| **Workspace** | The permanent directory owner for one user; contains that user's OpenCode configuration and projects. | Filesystem, backend access checks |
+| **OpenCode configuration** | Files that set models, agents, commands, skills, MCP servers, plugins, and limits for a user. The managed policy is root-owned; the rest lives in `<workspace>/.opencode`. Not part of the interface. | Filesystem, server configuration |
 | **Project** | One directory directly under the user's workspace, and one native OpenCode project. Its directory name is the project name, and the application never renames it. Unit of file organization and local history. | Left panel, workspace panel, `<project>` route segment |
 | **Default project** | Permanent project every user starts with, for questions that belong nowhere in particular. Like every project, it cannot be renamed, and it cannot be removed. | Left panel, first entry under the user |
 | **Project page** | The overview of one project: its name, a *New chat* action, a conversation search field, and the full conversation list. | Middle content area, `/projects/:projectId` |
@@ -43,7 +44,7 @@ The agent's permission policy is part of that boundary: it allows operations ins
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
 | **Scheduled task** | A time- or event-triggered action attached to a project or conversation. Native OpenCode term: *automation*. | Status view |
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |
-| **Permission policy** | Predefined rules that allow the agent to operate inside the project workspace and deny operations outside it. Users never approve or reject. | Server configuration |
+| **Permission policy** | Predefined rules that allow the agent to operate inside the project workspace and deny operations outside it, carried in the managed OpenCode policy. Users never approve or reject. | Managed configuration (`/etc/opencode`) |
 | **Connection health** | Whether the browser currently receives live updates. Independent of execution state. | Status view, an indicator |
 | **Preview** | A read-only rendering of a project file produced for the browser and cached on the server. | Workspace panel |
 | **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |

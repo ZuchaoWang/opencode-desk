@@ -41,7 +41,7 @@ docker compose up -d --build
 docker compose down
 ```
 
-Startup prepares storage, verifies configuration, initializes the default project for each known user, then serves. Shutdown stops the application and its OpenCode servers.
+Startup prepares storage, verifies configuration, installs the managed OpenCode policy, initializes the default project for each known user, then serves. Shutdown stops the application and its OpenCode servers.
 
 Conversation history is durable in OpenCode's data directory across a restart. Whether a turn that was interrupted by a shutdown resumes, fails, or is reported as interrupted after the next start is not established yet; see [status](../project/status.md).
 
@@ -50,9 +50,9 @@ Conversation history is durable in OpenCode's data directory across a restart. W
 Everything a user would miss must live outside the container's disposable filesystem:
 
 - Application configuration and predefined user accounts.
-- OpenCode configuration.
+- The managed OpenCode policy.
+- Each user's `.opencode/` configuration, skills, plugins, and MCP servers.
 - Personal LLM credentials.
-- User-installed skills, plugins, and MCP configuration.
 - OpenCode conversation history and persistent state.
 - User workspaces and project files.
 - Local Git repositories and version history.
@@ -67,15 +67,16 @@ An example deployment, on the host:
 /opt/opencode-desk/
 ├── app/                  # cloned repository: compose.yaml, docker/, templates/
 ├── config/               # live configuration, copied from templates/
-│   ├── app.json          # ports, paths, session settings
+│   ├── app.json          # ports, paths, token lifetime
 │   ├── users.json        # predefined accounts and password hashes
-│   └── opencode.json     # shared OpenCode configuration
+│   └── opencode-managed.json  # installed as /etc/opencode/opencode.json, root-owned
 ├── credentials/
 │   └── <user>/           # per-user provider keys, restrictive permissions
 ├── state/
 │   └── opencode/         # OpenCode data: session records, message history, its own config state
 ├── workspaces/
 │   └── <user>/
+│       ├── .opencode/    # per-user OpenCode configuration, skills, and MCP servers
 │       ├── default/      # permanent default project, a Git repository
 │       └── <project>/    # one directory, one Git repository
 ├── cache/
@@ -86,32 +87,37 @@ An example deployment, on the host:
 Rules that hold for the layout:
 
 - Only `app/` is the Git checkout. `config/`, `credentials/`, `state/`, `workspaces/`, `cache/`, and `logs/` are live data, outside the repository and outside version control.
-- The repository's `templates/` holds the example `app.json`, `users.json`, and `opencode.json`; an operator copies them into `config/` and edits the copies.
+- The repository's `templates/` holds the example `app.json`, `users.json`, `opencode-managed.json`, and `workspace-opencode/`; an operator copies them into `config/` and each workspace and edits the copies. `opencode-managed.json` is installed at `/etc/opencode/opencode.json` and owned by root, so the service account reads it and cannot write it.
 - `state/opencode/` holds what makes a conversation restorable: OpenCode's durable session records. It is part of every backup.
 - A user's workspace root is never itself a Git repository; each project is one.
 - A project directory is fixed once created. The application never renames or deletes it, and neither does the file browser expose those actions for the project root.
 - `config/` and `credentials/` are never inside a workspace and are never served by the application.
+- A user's `.opencode/` belongs to that user's data: the operator seeds it from the template, then the user may change it. The application never writes it, and it is backed up with the workspace.
+- No user preferences are stored on the server. Language and the session token live in the browser.
 - Identically named projects of different users are different directories.
 
 ## 3. Configuration and administration
 
-Configuration is server-side, through files: the application reads its own configuration and provisions the OpenCode configuration and provider credentials that OpenCode reads when it starts. The application provides no administration or key-management interface.
+Configuration is server-side, through files: accounts and deployment settings in `config/`, the managed OpenCode policy at `/etc/opencode/opencode.json`, each user's `.opencode/` in their workspace, and provider credentials. The application holds no user preferences; language and the session token live in the browser. It provides no administration or key-management interface.
 
 The deployment documentation must explain how to:
 
 - Set the application port and the host paths used for persistent storage.
 - Add and remove user accounts.
 - Change a user's login credentials.
-- Configure LLM providers and the default model.
+- Configure LLM providers and the default model, in the managed policy and in a user's `.opencode/`.
 - Configure personal LLM API keys for a user.
 - Install and configure skills.
 - Install and configure MCP servers.
 - Install and configure OpenCode plugins.
-- Configure agents, permissions, compaction, and other native OpenCode settings.
+- Configure agents, commands, compaction, and other per-user OpenCode settings in `.opencode/`.
+- Configure permissions, policies, and the provider, MCP, skill, and plugin allowlists in the managed file.
 - Extend the container with additional execution dependencies.
 - Upgrade OpenCode and OpenCode Desk.
 - Back up and restore persistent data.
 - Put HTTPS in front of the application with an external reverse proxy.
+
+OpenCode watches configuration files and reloads models, agents, commands, skills, MCP servers, and plugins when they change in place; a restart is not required. The managed policy is copied from `config/` at startup, so a change to that host file takes effect after the container restarts. A credential change still takes effect per process.
 
 Account provisioning and configuration are administrator actions: no public registration, no password reset, no profile editing, and no self-service account changes.
 
@@ -155,6 +161,7 @@ From there, users research, investigate, analyze, and produce documents without 
 
 - One Linux host with Docker and Compose; no orchestration, no horizontal scaling.
 - A small number of trusted users. Accounts are provisioned by the administrator, not self-registered.
+- The application and its OpenCode servers run as an unprivileged service account. Only the entrypoint starts as root, to install the managed policy and fix ownership before dropping privileges.
 - User separation is at the application level. Containers are not per-user, so agents in the same container share an execution environment and may reach files outside their assigned workspace. Strict tenant isolation would need one container or operating-system account per user, which this project does not provide.
 - Document conversion runs inside the container with the privileges of the service account and treats every input as untrusted.
 - The pinned OpenCode release is the boundary of supported behavior. A different release is unsupported until the compatibility list in [architecture §7](architecture.md) is re-checked.

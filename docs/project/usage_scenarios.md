@@ -90,7 +90,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 
 - **Situation:** A new colleague needs access with their own LLM key.
 - **Goal:** Add an account without exposing anyone else's data or credentials.
-- **Action:** The administrator adds the account on the server, sets that user's provider key, restarts or reloads the service, and gives the user their login.
+- **Action:** The administrator adds the account on the server, sets that user's provider key, copies the OpenCode configuration template into the user's workspace, reloads the service, and gives the user their login.
 - **Result:** The user sees only their own projects, conversations, and files, and no key is ever shown in the interface, including their own. This is an authorization boundary on what the application serves: agents of different users still share one operating-system identity, so a key file readable by the service account is not protected from another user's agent. The deployment therefore trusts its users; see [architecture §6](../implementation/architecture.md).
 
 ## 14. Administrator upgrades the deployment
@@ -105,4 +105,4 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** A user works more comfortably in Chinese than in English.
 - **Goal:** Read the interface in Chinese without changing anything about the work.
 - **Action:** Settings, then Language, then 简体中文.
-- **Result:** Labels, buttons, and messages switch immediately and stay that way after a reload. Existing conversations, project names, and file names remain exactly as written; nothing on disk changes.
+- **Result:** Labels, buttons, and messages switch immediately and stay that way after a reload on that browser. Existing conversations, project names, and file names remain exactly as written; nothing on disk changes.
