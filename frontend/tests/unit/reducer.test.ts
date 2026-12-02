@@ -1,12 +1,16 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   defaultUiState,
+  isProjectExpanded,
   languageChanged,
   loadUiState,
-  projectExpandedToggled,
+  mobilePanelChanged,
+  panelWidthChanged,
+  projectExpansionSet,
   sidebarLayoutChanged,
   sidePanelClosed,
   sidePanelOpened,
+  sidePanelToggled,
   uiReducer,
 } from "../../src/store/ui-slice";
 
@@ -81,12 +85,30 @@ describe("ui reducer", () => {
     expect(storage.getItem("desk.language")).toBe("zh");
   });
 
-  it("toggles a project expansion", () => {
-    const expanded = uiReducer(defaultUiState, projectExpandedToggled("default"));
-    expect(expanded.expandedProjects.default).toBe(true);
+  it("sets a project expansion explicitly, so one click matches the rendered state", () => {
+    const active = isProjectExpanded({}, "default", true);
+    expect(active).toBe(true);
 
-    const collapsed = uiReducer(expanded, projectExpandedToggled("default"));
+    const collapsed = uiReducer(
+      defaultUiState,
+      projectExpansionSet({ id: "default", expanded: !active }),
+    );
     expect(collapsed.expandedProjects.default).toBe(false);
+    expect(isProjectExpanded(collapsed.expandedProjects, "default", true)).toBe(false);
+
+    const reopened = uiReducer(collapsed, projectExpansionSet({ id: "default", expanded: true }));
+    expect(isProjectExpanded(reopened.expandedProjects, "default", true)).toBe(true);
+  });
+
+  it("starts an inactive project collapsed and expands it in one click", () => {
+    const inactive = isProjectExpanded({}, "other", false);
+    expect(inactive).toBe(false);
+
+    const expanded = uiReducer(
+      defaultUiState,
+      projectExpansionSet({ id: "other", expanded: !inactive }),
+    );
+    expect(isProjectExpanded(expanded.expandedProjects, "other", false)).toBe(true);
   });
 
   it("opens and closes the side panel", () => {
@@ -97,6 +119,28 @@ describe("ui reducer", () => {
     const closed = uiReducer(open, sidePanelClosed());
     expect(closed.sidePanel).toBe("status");
     expect(closed.sidePanelOpen).toBe(false);
+
+    expect(uiReducer(closed, sidePanelToggled()).sidePanelOpen).toBe(true);
+  });
+
+  it("tracks the mobile panel choice", () => {
+    const files = uiReducer(defaultUiState, mobilePanelChanged("files"));
+    expect(files.mobilePanel).toBe("files");
+
+    const chat = uiReducer(files, mobilePanelChanged("chat"));
+    expect(chat.mobilePanel).toBe("chat");
+  });
+
+  it("clamps and persists the panel width", () => {
+    const storage = memoryStorage();
+    vi.stubGlobal("localStorage", storage);
+
+    const wide = uiReducer(defaultUiState, panelWidthChanged(900));
+    expect(wide.panelWidth).toBe(560);
+    expect(JSON.parse(storage.getItem("desk.panel") ?? "{}")).toEqual({ width: 560 });
+
+    const narrow = uiReducer(wide, panelWidthChanged(10));
+    expect(narrow.panelWidth).toBe(240);
   });
 
   it("clamps and persists the sidebar layout", () => {

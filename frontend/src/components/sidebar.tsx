@@ -10,7 +10,7 @@ import { Link } from "react-router-dom";
 import { useProjectQuery, useProjectsQuery } from "../api/deskApi";
 import { useTranslation } from "../hooks/use-language";
 import { useAppDispatch, useAppSelector } from "../store";
-import { projectExpandedToggled, sidebarLayoutChanged } from "../store/ui-slice";
+import { isProjectExpanded, projectExpansionSet, sidebarLayoutChanged } from "../store/ui-slice";
 import styles from "../styles/sidebar.module.css";
 import type { AppRoute } from "../utils/path";
 import { chatPath, projectPath } from "../utils/path";
@@ -36,7 +36,7 @@ function SidebarProject({
       ? route.projectId
       : null;
   const active = activeProjectId === project.id;
-  const expanded = expandedProjects[project.id] ?? active;
+  const expanded = isProjectExpanded(expandedProjects, project.id, active);
   const currentChatId = activeConversationId(route);
   const projectQuery = useProjectQuery(project.id, { skip: !expanded });
   const conversations = projectQuery.data?.conversations.slice(0, MAX_SIDEBAR_CONVERSATIONS) ?? [];
@@ -49,7 +49,7 @@ function SidebarProject({
           className={styles.expandButton}
           aria-expanded={expanded}
           aria-label={expanded ? t("Collapse project") : t("Expand project")}
-          onClick={() => dispatch(projectExpandedToggled(project.id))}
+          onClick={() => dispatch(projectExpansionSet({ id: project.id, expanded: !expanded }))}
         >
           {expanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
         </button>

@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { newClientId } from "../../src/utils/ids";
 import {
+  type AppRoute,
   chatPath,
   filesPath,
+  parseAppRoute,
   parseRelativePath,
   previewPath,
   projectPath,
@@ -62,4 +64,69 @@ describe("newClientId", () => {
     const ids = new Set(Array.from({ length: 200 }, () => newClientId("ses")));
     expect(ids.size).toBe(200);
   });
+});
+
+describe("parseAppRoute", () => {
+  const cases: { path: string; expected: AppRoute }[] = [
+    { path: "/login", expected: { kind: "login" } },
+    { path: "/", expected: { kind: "home" } },
+    { path: "/new-project", expected: { kind: "new-project" } },
+    { path: "/settings", expected: { kind: "settings" } },
+    {
+      path: "/projects/Diabetes%20research",
+      expected: { kind: "project", projectId: "Diabetes research" },
+    },
+    {
+      path: "/projects/p/new-chat",
+      expected: { kind: "new-chat", projectId: "p" },
+    },
+    {
+      path: "/projects/p/chats/ses_abc12345",
+      expected: {
+        kind: "conversation",
+        projectId: "p",
+        chatId: "ses_abc12345",
+        panel: "chat",
+        previewPath: null,
+      },
+    },
+    {
+      path: "/projects/p/chats/ses_abc12345/files",
+      expected: {
+        kind: "conversation",
+        projectId: "p",
+        chatId: "ses_abc12345",
+        panel: "files",
+        previewPath: null,
+      },
+    },
+    {
+      path: "/projects/p/chats/ses_abc12345/status",
+      expected: {
+        kind: "conversation",
+        projectId: "p",
+        chatId: "ses_abc12345",
+        panel: "status",
+        previewPath: null,
+      },
+    },
+    {
+      path: "/projects/p/chats/ses_abc12345/files/a%20b/report.pdf",
+      expected: {
+        kind: "conversation",
+        projectId: "p",
+        chatId: "ses_abc12345",
+        panel: "preview",
+        previewPath: "a b/report.pdf",
+      },
+    },
+    { path: "/projects", expected: { kind: "unknown" } },
+    { path: "/nonsense/deep", expected: { kind: "unknown" } },
+  ];
+
+  for (const { path, expected } of cases) {
+    it(`parses ${path}`, () => {
+      expect(parseAppRoute(path)).toEqual(expected);
+    });
+  }
 });

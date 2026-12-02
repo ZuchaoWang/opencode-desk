@@ -1,6 +1,7 @@
 import { configureStore } from "@reduxjs/toolkit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { authReducer, initAuth, signIn, signOut } from "../../src/store/auth-slice";
+import { deskApi } from "../../src/api/deskApi";
+import { type AuthState, authReducer, initAuth, signIn, signOut } from "../../src/store/auth-slice";
 
 const user = { id: "01", username: "demo" };
 
@@ -33,6 +34,17 @@ function jsonResponse(status: number, body: unknown): Response {
 
 function makeStore() {
   return configureStore({ reducer: { auth: authReducer } });
+}
+
+const signedIn: AuthState = { token: "tok_live", user, status: "authenticated" };
+const anonymous: AuthState = { token: null, user: null, status: "anonymous" };
+
+function makeApiStore(auth: AuthState = anonymous) {
+  return configureStore({
+    reducer: { auth: authReducer, [deskApi.reducerPath]: deskApi.reducer },
+    middleware: (getDefault) => getDefault().concat(deskApi.middleware),
+    preloadedState: { auth },
+  });
 }
 
 function stubSessionMe() {
@@ -100,6 +112,24 @@ describe("auth slice", () => {
     expect(storage.getItem("desk.session")).toBeNull();
   });
 
+  it("keeps the stored token when the session check fails without an answer", async () => {
+    const storage = memoryStorage();
+    storage.setItem("desk.session", "tok_offline");
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("network offline");
+      }),
+    );
+    const store = makeStore();
+
+    await store.dispatch(initAuth()).unwrap();
+
+    expect(store.getState().auth.status).toBe("anonymous");
+    expect(storage.getItem("desk.session")).toBe("tok_offline");
+  });
+
   it("stores the token and user on login", async () => {
     const storage = memoryStorage();
     vi.stubGlobal("localStorage", storage);
@@ -153,5 +183,81 @@ describe("auth slice", () => {
 
     expect(store.getState().auth).toMatchObject({ token: null, user: null, status: "anonymous" });
     expect(storage.getItem("desk.session")).toBeNull();
+  });
+});
+
+describe("session expiry on API requests", () => {
+  it("signs out when a request that carried a token answers 401", async () => {
+    const storage = memoryStorage();
+    storage.setItem("desk.session", "tok_live");
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse(401, { error: "unauthorized", message: "expired" })),
+    );
+    const store = makeApiStore(signedIn);
+    await store
+      .dispatch(deskApi.util.upsertQueryData("projects", undefined, { projects: [] }))
+      .unwrap();
+    const seeded = Object.keys(store.getState().deskApi.queries);
+    expect(seeded).toHaveLength(1);
+
+    const result = await store.dispatch(deskApi.endpoints.me.initiate());
+
+    expect(result.error).toMatchObject({ status: 401, code: "unauthorized" });
+    expect(store.getState().auth).toMatchObject({
+      token: null,
+      user: null,
+      status: "anonymous",
+    });
+    expect(storage.getItem("desk.session")).toBeNull();
+    // The cache reset is deferred until the rejected query has settled.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(Object.keys(store.getState().deskApi.queries)).toHaveLength(0);
+  });
+
+  it("does not sign out when the token-less login request answers 401", async () => {
+    const storage = memoryStorage();
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse(401, {
+          error: "unauthorized",
+          message: "the username or password is incorrect",
+        }),
+      ),
+    );
+    const store = makeApiStore(anonymous);
+    await store
+      .dispatch(deskApi.util.upsertQueryData("projects", undefined, { projects: [] }))
+      .unwrap();
+    const seeded = Object.keys(store.getState().deskApi.queries);
+    expect(seeded).toHaveLength(1);
+
+    const result = await store.dispatch(
+      deskApi.endpoints.login.initiate({ username: "demo", password: "wrong" }),
+    );
+
+    expect(result.error).toMatchObject({ status: 401 });
+    expect(store.getState().auth.status).toBe("anonymous");
+    expect(store.getState().deskApi.queries[seeded[0] ?? ""]).toBeDefined();
+    expect(storage.getItem("desk.session")).toBeNull();
+  });
+
+  it("clears the cached API data on logout", async () => {
+    const storage = memoryStorage();
+    storage.setItem("desk.session", "tok_logout");
+    vi.stubGlobal("localStorage", storage);
+    const store = makeApiStore(signedIn);
+    await store
+      .dispatch(deskApi.util.upsertQueryData("projects", undefined, { projects: [] }))
+      .unwrap();
+    expect(Object.keys(store.getState().deskApi.queries)).toHaveLength(1);
+
+    await store.dispatch(signOut()).unwrap();
+
+    expect(storage.getItem("desk.session")).toBeNull();
+    expect(Object.keys(store.getState().deskApi.queries)).toHaveLength(0);
   });
 });

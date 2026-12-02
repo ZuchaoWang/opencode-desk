@@ -1,6 +1,7 @@
 .page {
   display: grid;
   flex: 1;
+  min-height: 100dvh;
   place-items: center;
   padding: 24px;
   background: var(--desk-bg);

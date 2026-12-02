@@ -19,6 +19,9 @@ rm -f "$DEV_DIR/mock.json" "$DEV_DIR/backend.log" "$DEV_DIR/vite.log"
 
 PIDS=()
 cleanup() {
+  # The EXIT trap also runs after `exit 1`; keep the script's status so a
+  # failing start does not look like success to `bash scripts/dev.sh && …`.
+  local status=$?
   trap - INT TERM EXIT
   local pid
   for pid in "${PIDS[@]}"; do
@@ -27,7 +30,7 @@ cleanup() {
   for pid in "${PIDS[@]}"; do
     wait "$pid" 2>/dev/null || true
   done
-  exit 0
+  exit "$status"
 }
 trap cleanup INT TERM EXIT
 
@@ -102,8 +105,10 @@ node "$ROOT/node_modules/vite/bin/vite.js" "$ROOT/frontend" \
 VITE_PID=$!
 PIDS+=("$VITE_PID")
 
+vite_up=0
 for _ in $(seq 1 100); do
   if curl -fsS "http://127.0.0.1:5173/api/health" >/dev/null 2>&1; then
+    vite_up=1
     break
   fi
   if ! kill -0 "$VITE_PID" 2>/dev/null; then
@@ -113,6 +118,11 @@ for _ in $(seq 1 100); do
   fi
   sleep 0.1
 done
+if [ "$vite_up" -ne 1 ]; then
+  echo "Vite did not answer on http://127.0.0.1:5173/api/health" >&2
+  tail -n 20 "$DEV_DIR/vite.log" >&2
+  exit 1
+fi
 
 echo "OpenCode Desk development stack"
 echo "  app:   http://127.0.0.1:5173/"

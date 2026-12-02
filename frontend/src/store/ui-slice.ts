@@ -48,6 +48,18 @@ export function clampPanelWidth(width: number): number {
   return Math.min(PANEL_MAX_WIDTH, Math.max(PANEL_MIN_WIDTH, Math.round(width)));
 }
 
+// A project is expanded when the user set it explicitly; otherwise the project
+// whose page is open renders expanded. The sidebar uses this for both the
+// rendered state and the next toggle value, so one click always flips what the
+// user sees.
+export function isProjectExpanded(
+  expandedProjects: Record<string, boolean>,
+  id: string,
+  active: boolean,
+): boolean {
+  return expandedProjects[id] ?? active;
+}
+
 function storage(): Storage | null {
   try {
     return typeof localStorage === "undefined" ? null : localStorage;
@@ -133,9 +145,8 @@ const uiSlice = createSlice({
       state.panelWidth = clampPanelWidth(action.payload);
       writeJson(PANEL_STORAGE_KEY, { width: state.panelWidth });
     },
-    projectExpandedToggled(state, action: PayloadAction<string>) {
-      const id = action.payload;
-      state.expandedProjects[id] = !state.expandedProjects[id];
+    projectExpansionSet(state, action: PayloadAction<{ id: string; expanded: boolean }>) {
+      state.expandedProjects[action.payload.id] = action.payload.expanded;
     },
     sidePanelOpened(state, action: PayloadAction<SidePanel>) {
       state.sidePanel = action.payload;
@@ -157,7 +168,7 @@ export const {
   languageChanged,
   sidebarLayoutChanged,
   panelWidthChanged,
-  projectExpandedToggled,
+  projectExpansionSet,
   sidePanelOpened,
   sidePanelClosed,
   sidePanelToggled,

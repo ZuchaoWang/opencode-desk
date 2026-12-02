@@ -11,6 +11,7 @@ import type {
 } from "@desk/contract";
 import { type BaseQueryFn, createApi } from "@reduxjs/toolkit/query/react";
 import type { z } from "zod";
+import { clearStoredToken, sessionExpired } from "../store/session";
 import { ApiError, apiFetch } from "./client";
 
 type ProjectsResponse = z.infer<typeof projectsResponseSchema>;
@@ -46,6 +47,16 @@ const baseQuery: BaseQueryFn<string | DeskRequest, unknown, DeskQueryError> = as
     return { data };
   } catch (error) {
     if (error instanceof ApiError) {
+      // A token that the server rejects is dead: end the session so the guard
+      // sends the user back to Login. The token-less login request also answers
+      // 401 for a wrong password, and that must keep its message.
+      if (token !== null && error.status === 401) {
+        clearStoredToken();
+        api.dispatch(sessionExpired());
+        // Reset after this request has settled; resetting inside the base query
+        // aborts the in-flight query with an AbortError instead of the 401.
+        setTimeout(() => api.dispatch(deskApi.util.resetApiState()), 0);
+      }
       return { error: { status: error.status, code: error.code, message: error.message } };
     }
     return {

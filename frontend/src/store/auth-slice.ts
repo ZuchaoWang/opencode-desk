@@ -2,8 +2,9 @@ import type { LoginResponse, MeResponse, PublicUser } from "@desk/contract";
 import { createAsyncThunk, createSlice } from "@reduxjs/toolkit";
 import { ApiError, apiFetch } from "../api/client";
 import { deskApi } from "../api/deskApi";
+import { clearStoredToken, readStoredToken, sessionExpired, writeStoredToken } from "./session";
 
-export const SESSION_STORAGE_KEY = "desk.session";
+export { SESSION_STORAGE_KEY } from "./session";
 
 export type AuthStatus = "idle" | "authenticating" | "authenticated" | "anonymous";
 
@@ -22,41 +23,6 @@ export interface AuthState {
 }
 
 const initialState: AuthState = { token: null, user: null, status: "idle" };
-
-// localStorage can be absent (unit tests, privacy modes) and can throw when it
-// is full or blocked; a missing token simply means "not signed in".
-function storage(): Storage | null {
-  try {
-    return typeof localStorage === "undefined" ? null : localStorage;
-  } catch {
-    return null;
-  }
-}
-
-export function readStoredToken(): string | null {
-  try {
-    const token = storage()?.getItem(SESSION_STORAGE_KEY) ?? null;
-    return token === "" ? null : token;
-  } catch {
-    return null;
-  }
-}
-
-function writeStoredToken(token: string): void {
-  try {
-    storage()?.setItem(SESSION_STORAGE_KEY, token);
-  } catch {
-    // The in-memory session still works for this page load.
-  }
-}
-
-export function clearStoredToken(): void {
-  try {
-    storage()?.removeItem(SESSION_STORAGE_KEY);
-  } catch {
-    // Nothing to do: there is no readable token store.
-  }
-}
 
 // Restores the persisted token and validates it against the API. A 401 clears
 // the token; a network failure keeps it so a reload can retry, but the user
@@ -138,6 +104,11 @@ const authSlice = createSlice({
         state.status = "anonymous";
       })
       .addCase(signOut.fulfilled, (state) => {
+        state.token = null;
+        state.user = null;
+        state.status = "anonymous";
+      })
+      .addCase(sessionExpired, (state) => {
         state.token = null;
         state.user = null;
         state.status = "anonymous";
