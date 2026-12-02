@@ -14,13 +14,13 @@ flowchart TD
   P -->|HTTP, internal port| B["Backend<br/>desk"]
   subgraph C["Container: OpenCode Desk"]
     B
-    O1["opencode serve<br/>user-a"]
-    O2["opencode serve<br/>user-b"]
+    O1["opencode serve<br/>user-01"]
+    O2["opencode serve<br/>user-02"]
     B <-->|loopback| O1
     B <-->|loopback| O2
   end
-  O1 --> H1["/home/user-a<br/>private dirs + workspace"]
-  O2 --> H2["/home/user-b<br/>private dirs + workspace"]
+  O1 --> H1["/home/user-01<br/>private dirs + workspace"]
+  O2 --> H2["/home/user-02<br/>private dirs + workspace"]
   B -.->|workspace only| H1
   B -.->|workspace only| H2
 ```
@@ -58,7 +58,7 @@ Startup runs as root once, in this order:
 
 1. Read `/etc/opencode-desk/config.json`, mounted from `config/`.
 2. Create the `desk` account and group with the image's fixed IDs (`1000:1000`) if absent.
-3. For each application user, create the workspace group (`gid` from `config.json`, for example `workspace-a`) and the locked Linux account with the configured UID and no login shell. Add the user and `desk` to the workspace group. Set the bind-mounted home to `0711`, keep `.config/`, `.local/`, and `.cache/` at `0700`, create `workspace/` at `2770` owned by the user with that workspace group and default ACLs, and add the default project. Existing data is left in place and ownership is reconciled. A UID or GID conflict is reported, not fixed by moving files.
+3. For each application user, derive the internal account, group, and paths from `id`: account `user-<id>`, group `workspace-<id>`, home `/home/user-<id>`, workspace `/home/user-<id>/workspace`. Create the workspace group with the configured `gid`, the locked Linux account with the configured `uid` and no login shell, and add both the user and `desk` to the group. Set the bind-mounted home to `0711`, keep `.config/`, `.local/`, and `.cache/` at `0700`, create `workspace/` at `2770` owned by the user with that workspace group and default ACLs, and add the default project. Existing data is left in place and ownership is reconciled. A UID or GID conflict is reported, not fixed by moving files.
 4. Generate a random control password for each server.
 5. Render the supervisor configuration and start the backend and one `opencode serve` per user, with `HOME` set to that user's home, its fixed port, and its control password in the environment. The backend receives the same passwords.
 6. Direct application and server output to stdout and stderr; Docker captures it.
@@ -83,9 +83,9 @@ An example deployment, on the host:
 /opt/opencode-desk/
 ├── app/                  # cloned repository: compose.yaml, docker/, templates/
 ├── config/               # configuration files, read-only mounted into the container
-│   └── config.json       # application port, accounts, UIDs, workspace groups, home and server URLs
-└── data/                 # one whole home per user, bind-mounted at /home/<user>
-    └── <user>/
+│   └── config.json       # application port, login names, ids, uids/gids, server URLs
+└── data/                 # one whole home per user, bind-mounted at /home/user-<id>
+    └── user-01/
         ├── .config/opencode/       # personal configuration, permissions, providers, skills
         ├── .local/share/opencode/  # native database, session records, auth store
         ├── .local/state/opencode/  # native service state
@@ -100,26 +100,27 @@ The matching Compose mounts:
 ```yaml
 volumes:
   - ./config:/etc/opencode-desk:ro
-  - ./data/user-a:/home/user-a
-  - ./data/user-b:/home/user-b
+  - ./data/user-01:/home/user-01
+  - ./data/user-02:/home/user-02
 ```
 
-The host file and the container path are the same file, not two copies: the administrator edits `/opt/opencode-desk/config/config.json` and the backend reads it at `/etc/opencode-desk/config.json` through the read-only mount. Add one `data/<user>:/home/<user>` line per provisioned user; the Dockerfile does not change when a user is added.
+The host file and the container path are the same file, not two copies: the administrator edits `/opt/opencode-desk/config/config.json` and the backend reads it at `/etc/opencode-desk/config.json` through the read-only mount. Add one `data/user-<id>:/home/user-<id>` line per provisioned user; the Dockerfile does not change when a user is added.
 
 Rules that hold for the layout:
 
 - `app/`, `config/`, and `data/` are the only host directories. Only `app/` is the Git checkout; `config/` and `data/` are live data, outside the repository and outside version control.
-- The repository's `templates/` holds the example `config.json` and a home skeleton; an operator copies them into `config/` and each `data/<user>/` and edits the copies.
+- The repository's `templates/` holds the example `config.json` and a home skeleton; an operator copies them into `config/` and each `data/user-<id>/` and edits the copies.
 - The backend reads `/etc/opencode-desk/config.json` and receives the server control passwords through its environment. It never opens `.config/`, `.local/`, `.cache/`, an OpenCode configuration file, or a credential file.
 - `config/` on the host is `0750`, owned by `root` with group `desk`, and `config.json` is `0640`. The image fixes `desk` at UID/GID `1000`; the bind mount preserves that ownership, so `desk` can read the file while the user accounts cannot. The entrypoint reads it as root.
-- `data/<user>/` (the home) is `0711`, owned by that user and their own group. It is traverse-only to `desk`: the backend can reach `workspace/` but cannot list the home. `.config/`, `.local/`, and `.cache/` are `0700`, owned by the user. `workspace/` is `2770`, owned by the user with group `workspace-<user>`, whose members are `desk` and that user, plus default ACLs for both, so files created by either side stay accessible to both. Other application users are not in that group.
-- UIDs, workspace GIDs, and the `desk` IDs come from `config.json` and are reused on every rebuild. Provisioning matches accounts and groups to the existing files; it does not renumber a home that is already owned.
-- The backend runs as `desk`, with primary group `desk` and supplementary membership in every `workspace-<user>` group. It can traverse every home and read and write every `workspace/` by design. It cannot read private configuration, credentials, or databases.
+- `data/user-<id>/` (the home) is `0711`, owned by that user and their own group. It is traverse-only to `desk`: the backend can reach `workspace/` but cannot list the home. `.config/`, `.local/`, and `.cache/` are `0700`, owned by the user. `workspace/` is `2770`, owned by the user with group `workspace-<id>`, whose members are `desk` and that user, plus default ACLs for both, so files created by either side stay accessible to both. Other application users are not in that group.
+- The internal account is `user-<id>`, its group `workspace-<id>`, its home `/home/user-<id>`, and its workspace that home's `workspace/`. The public `username` is a login label only and never appears in a path, so changing it does not touch files or ownership. An `id`, `uid`, or `gid` is never reused; allocate the next one, or a new user inherits the old user's home.
+- Per-user UIDs and workspace GIDs come from `config.json`; the `desk` IDs are fixed in the image. All are reused on every rebuild. Provisioning matches accounts and groups to the existing files; it does not renumber a home that is already owned.
+- The backend runs as `desk`, with primary group `desk` and supplementary membership in every `workspace-<id>` group. It can traverse every home and read and write every `workspace/` by design. It cannot read private configuration, credentials, or databases.
 - A user's workspace root is never itself a Git repository; each project is one. The backend marks each workspace as a safe Git directory for its account.
 - A project directory is fixed once created. The application never renames or deletes it, and neither does the file browser expose those actions for the project root.
-- Per-user OpenCode configuration — permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills — lives in `data/<user>/.config/opencode/`, with optional project `.opencode/` overrides. The operator seeds it from the template; the user may change it. There is no central OpenCode policy.
+- Per-user OpenCode configuration — permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills — lives in `data/user-<id>/.config/opencode/`, with optional project `.opencode/` overrides. The operator seeds it from the template; the user may change it. There is no central OpenCode policy.
 - Server control passwords exist only in process environments for the life of the container. They authenticate the backend to OpenCode and are separate from application login passwords and LLM keys.
-- Previews are written to `/tmp/opencode-desk/previews/<user>/` inside the container, separated by user. They are disposable and cleared on restart.
+- Previews are written to `/tmp/opencode-desk/previews/user-<id>/` inside the container, separated by user. They are disposable and cleared on restart.
 - No user preferences are stored by the backend. Language and the session token live in the browser.
 - Identically named projects of different users are different directories.
 
@@ -129,7 +130,7 @@ Configuration is server-side, through files. The application reads `/etc/opencod
 
 | Path in the container | Holds | Read by |
 |---|---|---|
-| `/etc/opencode-desk/config.json` | Application port, accounts, password hashes, UIDs, workspace group names and GIDs, home and workspace paths, OpenCode URLs | Entrypoint and backend |
+| `/etc/opencode-desk/config.json` | Application port, login names, internal IDs, password hashes, UIDs, workspace GIDs, OpenCode URLs | Entrypoint and backend |
 | `~/.config/opencode/` | Permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills | That user's OpenCode server |
 | `~/.local/share/opencode/` | Native database and credential store | That user's OpenCode server |
 
@@ -142,20 +143,18 @@ The application configuration does not contain LLM keys. An example `config.json
   "port": 8080,
   "users": [
     {
-      "username": "user-a",
+      "username": "alice@example.com",
+      "id": "01",
       "passwordHash": "...",
       "uid": 1001,
-      "workspaceGroup": "workspace-a",
       "gid": 2001,
-      "home": "/home/user-a",
-      "workspace": "/home/user-a/workspace",
       "opencodeUrl": "http://127.0.0.1:4096"
     }
   ]
 }
 ```
 
-This schema is this project's own format, not an OpenCode specification. It is defined during implementation; the fields above are the intended minimum.
+This schema is this project's own format, not an OpenCode specification. It is defined during implementation; the fields above are the intended minimum. `user-01`, `workspace-01`, and `/home/user-01` are derived from a two-digit `id`; they are not separate config fields.
 
 The deployment documentation must explain how to:
 
@@ -173,9 +172,9 @@ The deployment documentation must explain how to:
 
 Adding a user is an administrator action:
 
-1. Add the account, password hash, UID, workspace group name and GID, home, workspace, and server URL to `config/config.json`.
-2. Add the home bind mount to `compose.yaml`.
-3. Run the provisioning step (a container start, or the entrypoint's provision command). It creates the workspace group, adds the user and `desk` to it, creates the locked Linux account, sets home and workspace permissions and ACLs, and adds the default project.
+1. Allocate the next `id`, `uid`, and `gid`, then add the login name, password hash, and server URL to `config/config.json`.
+2. Add `data/user-<id>:/home/user-<id>` to `compose.yaml`.
+3. Run the provisioning step (a container start, or the entrypoint's provision command). It derives `user-<id>` and `workspace-<id>`, creates the group and locked Linux account, adds both to the group, sets home and workspace permissions and ACLs, and adds the default project.
 4. Install that user's OpenCode configuration and credentials as that Linux account.
 5. Restart the supervisor so that user's server starts.
 

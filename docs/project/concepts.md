@@ -36,7 +36,8 @@ The agent's permission policy is part of that boundary: it allows operations ins
 
 | Term | Meaning | Where it appears |
 |---|---|---|
-| **Linux account** | An unprivileged container account. `desk` runs the backend; one account per user runs that user's OpenCode server. No password, no login shell, no sudo; invisible in the interface. | Container, process supervision |
+| **Login name** | The public name a user signs in with. Mapped in the deployment configuration to an internal account and never used in a path, so it can be an email or display name. | Login page, deployment configuration |
+| **Linux account** | An unprivileged container account. `desk` runs the backend; one account per user, named `user-<id>`, runs that user's OpenCode server. No password, no login shell, no sudo; invisible in the interface. | Container, process supervision |
 | **User home** | The account's home, bind-mounted whole: OpenCode configuration, credentials, state, database, and workspace. Traverse-only to the backend; private directories are readable only by that account. | Filesystem |
 | **Workspace** | `~/workspace` in the user's home, holding their projects. Each has its own group, whose members are `desk` and the owning user, plus ACLs. Holds no configuration or credentials. | Filesystem, backend access checks |
 | **OpenCode configuration** | Files that set permissions, models, agents, commands, skills, providers, MCP servers, plugins, and limits for a user. They live in `~/.config/opencode` in the user's home, with optional project `.opencode/` overrides. The operator seeds them; the user may change them. OpenCode reads them; the backend never does. Not part of the interface. | Filesystem, server configuration |

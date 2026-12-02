@@ -78,7 +78,7 @@ Configuration is split by reader:
 
 The container has N+1 unprivileged Linux accounts: `desk` for the web application, and one per application user. The `desk` account runs the backend. Each user account runs that user's `opencode serve` process. None has a password, a login shell, or sudo; users reach the system only through the web interface.
 
-Each user's whole home is bind-mounted from the host and holds OpenCode configuration, credentials, state, database, and the `workspace/` directory. The home is `0711`, owned by the user: `desk` can traverse it to reach the workspace but cannot list it. `.config/`, `.local/`, and `.cache/` are `0700` and stay private. `workspace/` is `2770` with a per-user group such as `workspace-a`, whose members are `desk` and that user, plus default ACLs, so the backend can list, read, write, preview, and commit project files without access to the private directories. UIDs and GIDs are fixed in the application configuration and reused across rebuilds, so bind-mounted ownership survives container replacement.
+Each user's whole home is bind-mounted from the host and holds OpenCode configuration, credentials, state, database, and the `workspace/` directory. The home is `0711`, owned by the user: `desk` can traverse it to reach the workspace but cannot list it. `.config/`, `.local/`, and `.cache/` are `0700` and stay private. `workspace/` is `2770` with a per-user group such as `workspace-01`, whose members are `desk` and that user, plus default ACLs, so the backend can list, read, write, preview, and commit project files without access to the private directories. UIDs and GIDs are fixed in the application configuration and reused across rebuilds, so bind-mounted ownership survives container replacement.
 
 The backend resolves every file path beneath `~/workspace`; it never reads `.config`, `.local`, or a credential file. A user's server hosts all of that user's projects and conversations. Each server has its own home, configuration, data, state, database, and port, and no database is shared.
 
@@ -134,7 +134,7 @@ The persistent kinds, all outside the container's disposable filesystem:
 
 - **User homes** — one whole home per user, bind-mounted from the host, holding OpenCode configuration, credentials, state, database, and `workspace/`. The home is traverse-only to `desk`; `.config/`, `.local/`, and `.cache/` are private to the user, and `workspace/` carries the group and ACL that let the backend manage files.
 - **Workspaces** — `~/workspace/` holds project directories directly below it, each with its own Git repository; a project's name is its directory name. Each workspace has its own group, and `desk` is a member of every one.
-- **Application configuration** — `/etc/opencode-desk/config.json`, bind-mounted read-only: application port and predefined accounts with their UID, workspace group name and GID, home, workspace, and server URL. The `desk` account has fixed IDs in the image; only the per-user IDs are configured.
+- **Application configuration** — `/etc/opencode-desk/config.json`, bind-mounted read-only: application port and predefined accounts with their login name, internal `id`, UID, workspace GID, and server URL. The account `user-<id>`, group `workspace-<id>`, and their paths are derived. The `desk` account has fixed IDs in the image; only the per-user IDs are configured.
 - **Server control passwords** — generated at container start, held in process environments, never written to disk.
 - **Preview cache** — derived artifacts under `/tmp/opencode-desk/previews/`, separated by user, disposable and rebuilt on demand.
 
@@ -150,13 +150,13 @@ No state is stored twice. The rule for adding anything is that the owner below a
 | Execution status of a turn | OpenCode | Durable in session records and events |
 | Project files and deliverables | Filesystem | User workspace |
 | Local version history | Git | `.git` inside each project |
-| Accounts, uids, workspace paths, server URLs | Backend and entrypoint, from `/etc/opencode-desk/config.json` | Bind-mounted read-only |
+| Accounts, internal ids, uids, workspace gids, server URLs | Backend and entrypoint, from `/etc/opencode-desk/config.json` | Bind-mounted read-only |
 | Server control passwords | Entrypoint generates; backend and servers hold | Process environment, container lifetime only |
 | Permission rules and provider, MCP, and plugin definitions | Operator seeds; the user may change; OpenCode reads | `~/.config/opencode` in the user's home |
 | Per-user OpenCode configuration | User or operator; OpenCode reads | `~/.config/opencode` in the user's home |
 | Language and session token | Browser | `localStorage`, not durable server state |
 | Personal LLM keys | OpenCode, from the user's own credential store | `~/.local/share/opencode` |
-| Preview artifacts | Backend | `/tmp/opencode-desk/previews/<user>/`, disposable |
+| Preview artifacts | Backend | `/tmp/opencode-desk/previews/user-<id>/`, disposable |
 | Live connection and subscriptions | Backend | Memory only |
 | Open panel, open conversation, draft input | Browser | Memory, with the URL carrying the view |
 
@@ -274,10 +274,11 @@ Each decision records what was chosen, what was rejected, and why. The dated lis
 - **Native API only.** Rejected: terminal scraping (fragile, no state model), a subprocess wrapper per turn (no steering, no shared session), ACP (narrower surface than the web API, aimed at editors), direct database access (couples to internals). The HTTP API exposes execution control, interaction, and replay, which is exactly the surface this product needs.
 - **OpenCode owns conversation state.** Rejected: a mirror database. A mirror doubles writes, needs conflict resolution, and would drift from the engine's notion of a turn.
 - **One Linux account and one persistent server per user, plus `desk` for the application.** Rejected: one shared process, and multiple processes under one account with separate homes, which gives weaker filesystem separation. Accepted cost: one idle server's memory per user and a fixed port per user.
+- **Internal accounts are `user-<id>`, mapped from the login name.** Linux account names have charset and length limits that login names do not, and putting an email or display name into a path invites escaping and renaming problems. The config maps a public `username` to a stable `id`; the account `user-01`, group `workspace-01`, home `/home/user-01`, and workspace path are derived. Rejected: using the login name as the Linux name (constrains the login and couples a rename to ownership) and deriving the ID from array position (deleting a user renumbers the rest). IDs are never reused.
 - **Git per project.** Rejected: snapshot archives (opaque, space-heavy) and no history (data loss after a bad agent action). Git gives inspectable, deduplicated history with no service to run.
 - **Files as the exchange channel.** Rejected: chat attachments, which need their own storage, lifetime, and reference syntax, and duplicate what the project directory already does.
 - **Foreground `opencode serve` under the container supervisor.** Rejected: `--standalone` (the server ends with its client), `opencode run` (one-shot, no shared session), the native service manager (competes with the container supervisor), and a shared database (two servers can resume each other's sessions).
-- **Whole home per user, workspace shared by a per-user group and ACL.** Rejected: one shared `desk` workspace group (membership would grant every user's workspace to the same group) and a group-readable home (exposes configuration and keys). The home is traverse-only, private directories are `0700`, and only `workspace/` carries `workspace-<user>` with `desk` and that user as members.
+- **Whole home per user, workspace shared by a per-user group and ACL.** Rejected: one shared `desk` workspace group (membership would grant every user's workspace to the same group) and a group-readable home (exposes configuration and keys). The home is traverse-only, private directories are `0700`, and only `workspace/` carries `workspace-<id>` with `desk` and that user as members.
 - **Single container.** Rejected: separate application and database containers. There is no database, and the backend and one server per user belong in the same image so versions and Linux accounts are provisioned together.
 - **Three host directories: `app/`, `config/`, `data/`.** Server control passwords are generated at container start, previews go to `/tmp`, and logs go to stdout and stderr. Rejected: persisted server passwords, a host preview cache, a host log volume, and a shared `/etc/opencode` policy. The cost of the last is that permission rules and allowlists are user-level and editable.
 - **Server-side configuration, per user.** Rejected: a settings UI for providers, agents, skills, and permissions. It would grow without bound, expose privileged state, and duplicate OpenCode's own configuration.
@@ -291,7 +292,7 @@ Each decision records what was chosen, what was rejected, and why. The dated lis
 - **Backend trust.** The backend can traverse every home and read every workspace by design; it must resolve every path beneath `~/workspace` and never open `.config/` or `.local/`. A bug that exposes one user's workspace to another is an authorization failure, not a sandbox escape.
 - **UID stability.** Bind-mounted files carry numeric owners. Provision each account with the UID from the application configuration and reuse it on rebuild, or files become unreadable to their user.
 - **No central policy.** A user can edit the permission rules and allowlists in their own configuration. The design relies on trusted users; it does not enforce a policy against the account owner.
-- **Workspace group membership.** `desk` is in every `workspace-<user>` group by design. Adding a user means creating that group with a stable GID, adding both accounts, and applying the directory's group and default ACLs. A missing step shows up as permission denied, not as data loss.
+- **Workspace group membership.** `desk` is in every `workspace-<id>` group by design. Adding a user means creating that group with a stable GID, adding both accounts, and applying the directory's group and default ACLs. A missing step shows up as permission denied, not as data loss.
 - **Generated passwords.** Server control passwords exist only in process environments. A backend restart without restarting the servers loses them, so the supervisor restarts both together.
 - **Git ownership.** Shared workspace ownership trips Git's safe.directory check; mark each workspace explicitly and keep file modes group-writable.
 - **Git is infrastructure.** Commits must never surprise a user by appearing in their file tree, must never include credentials or caches, and must never be attempted while another commit in the same project is running.
