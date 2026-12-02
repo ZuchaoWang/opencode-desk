@@ -56,7 +56,9 @@ fi
 
 # --- backend configuration --------------------------------------------------
 DEMO_HASH="$(node backend/dist/cli/hash-password.js demo-pass)"
-CONTROL_PASSWORD="$(node -e 'process.stdout.write(require("node:crypto").randomBytes(24).toString("hex"))')"
+# The mock above was started with DESK_MOCK_PASSWORD="mock": the backend must
+# present that same control password, or every call to the mock answers 401.
+CONTROL_PASSWORD="mock"
 DESK_OPENCODE_PASSWORDS="$(node -e 'process.stdout.write(JSON.stringify({[process.argv[1]]:process.argv[2]}))' "01" "$CONTROL_PASSWORD")"
 node - "$DEV_DIR/config.json" "$DEMO_HASH" "$DEV_DIR/home" "$DEV_DIR/previews" "$MOCK_URL" <<'NODE'
 const fs = require("node:fs");
