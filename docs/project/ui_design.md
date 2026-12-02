@@ -35,7 +35,7 @@ The same pages and interaction logic, presented one panel at a time:
 | Area | Presentation |
 |---|---|
 | Sidebar | Navigation drawer, closed by tapping outside it, pressing Escape, or choosing a destination |
-| Home | Welcome page |
+| Home | Project and conversation navigation, including Settings; no welcome text |
 | Project overview | Full-screen conversation list |
 | New project | Full-screen form |
 | New chat | Full-screen chat |
@@ -54,7 +54,7 @@ While a conversation or New Chat is open, bottom navigation switches between Cha
 | Page | Route | Main content |
 |---|---|---|
 | Login | `/login` | Login name and password |
-| Home | `/` | Welcome message |
+| Home | `/` | Project navigation; welcome message on a wide screen |
 | New Project | `/new-project` | Project name input |
 | Project Overview | `/projects/:projectId` | New Chat button and conversation list |
 | New Chat | `/projects/:projectId/new-chat` | Unsaved conversation interface |
@@ -98,9 +98,11 @@ The user enters their administrator-provisioned login name and password. On succ
 
 ### 4.2 Home
 
-No project or conversation is selected. Every project remains available in the sidebar. The content area shows:
+No project or conversation is selected. Every project remains available in the sidebar. On a wide screen the content area shows:
 
 > Select or create a project to continue.
+
+On a narrow screen there is no content area: Home shows the sidebar itself, with the brand, the project list, and Settings, and no welcome text.
 
 ### 4.3 New Project
 
@@ -158,7 +160,7 @@ The sidebar contains:
 - A **New Project** button.
 - Every project belonging to the authenticated user.
 - Expandable conversation lists under each project.
-- A **Settings** button at the bottom. On mobile it appears only in the Home drawer.
+- A **Settings** button at the bottom. On mobile it appears only on Home, which shows the sidebar itself.
 
 Each expanded project shows at most **five** recent conversations. If more exist, a **Show more** entry opens the project overview.
 
