@@ -2,12 +2,16 @@ import { configureStore } from "@reduxjs/toolkit";
 import { useDispatch, useSelector } from "react-redux";
 import { deskApi } from "../api/deskApi";
 import { authReducer } from "./auth-slice";
+import { connectionReducer } from "./connection-slice";
+import { conversationReducer } from "./conversation-slice";
 import { loadUiState, uiReducer } from "./ui-slice";
 
 export const store = configureStore({
   reducer: {
     auth: authReducer,
     ui: uiReducer,
+    connection: connectionReducer,
+    conversation: conversationReducer,
     [deskApi.reducerPath]: deskApi.reducer,
   },
   // Language and panel sizes are restored before the first render so the
