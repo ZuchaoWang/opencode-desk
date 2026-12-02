@@ -68,6 +68,40 @@ describe("loadConfig", () => {
     expect(() => loadConfig(path)).toThrow(/loopback/);
   });
 
+  it("rejects a duplicate user id, uid, or gid", async () => {
+    const second = { ...validConfig.users[0], username: "bob" };
+    const duplicateId = await writeConfig({ users: [validConfig.users[0], second] });
+    expect(() => loadConfig(duplicateId)).toThrow(/duplicate user id/);
+
+    const duplicateUid = await writeConfig({
+      users: [validConfig.users[0], { ...second, id: "02" }],
+    });
+    expect(() => loadConfig(duplicateUid)).toThrow(/duplicate uid/);
+
+    const duplicateGid = await writeConfig({
+      users: [validConfig.users[0], { ...second, id: "02", uid: 1002 }],
+    });
+    expect(() => loadConfig(duplicateGid)).toThrow(/duplicate gid/);
+  });
+
+  it("accepts distinct ids, uids, and gids across users", async () => {
+    const path = await writeConfig({
+      users: [
+        validConfig.users[0],
+        {
+          username: "bob",
+          id: "02",
+          passwordHash: "scrypt$32768$8$1$c2FsdQ$c2FsdQ",
+          uid: 1002,
+          gid: 2002,
+          opencodeUrl: "http://127.0.0.1:4097",
+        },
+      ],
+    });
+    const config = loadConfig(path);
+    expect(config.users.map((user) => user.id)).toEqual(["01", "02"]);
+  });
+
   it("rejects an id that is not two digits", async () => {
     for (const id of ["1", "abc", "001"]) {
       const path = await writeConfig({ users: [{ ...validConfig.users[0], id }] });
@@ -91,6 +125,11 @@ describe("parsePasswordsEnv", () => {
 
   it("returns an empty map when the variable is unset", () => {
     expect(parsePasswordsEnv(undefined)).toEqual({});
+  });
+
+  it("treats an empty string like an unset variable", () => {
+    // Compose interpolates an unset DESK_OPENCODE_PASSWORDS= as "".
+    expect(parsePasswordsEnv("")).toEqual({});
   });
 
   it("rejects non-string values", () => {

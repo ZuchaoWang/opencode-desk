@@ -59,7 +59,7 @@ export type AssistantMessage = {
   agent: string;
   model: { id: string; providerID: string };
   content: (TextPart | ToolPart)[];
-  finish?: "stop" | "error";
+  finish?: "stop" | "error" | "tool-calls";
   cost: number;
   tokens: TokenUsage;
 };
@@ -94,7 +94,10 @@ export function cancelTree(run: TurnRun): void {
   run.sleepers.clear();
   run.formWait?.resolve("cancelled");
   run.formWait = null;
-  run.session.run = null;
+  // Only clear the active flag while this run is still the session's turn:
+  // finishTurn may already have delivered the next queued item, and that new
+  // turn must keep running.
+  if (run.session.run === run) run.session.run = null;
   for (const child of run.children) cancelTree(child);
   run.children.clear();
 }
@@ -168,7 +171,7 @@ export function startTurn(
         return;
       }
     } else {
-      await runSteps(state, session, run, run.assistant, mode.steps);
+      await runSteps(state, session, run, mode.steps);
     }
     if (!run.cancelled && session.run === run) {
       finishTurn(state, session, run, run.assistant, "succeeded");
@@ -177,11 +180,60 @@ export function startTurn(
   return { run, done };
 }
 
+// Steer delivery (the default): before the agent's next model call, the
+// steered prompt joins the work even mid-turn. At a step boundary the
+// current assistant message is closed, the user message joins the
+// transcript, and the remaining steps continue in a new assistant message;
+// the turn's single idle record covers everything. Queue items wait for the
+// turn to end (see deliverNext).
+function deliverSteerItems(state: MockState, session: MockSession, run: TurnRun): number {
+  let delivered = 0;
+  for (;;) {
+    const next = session.inbox[0];
+    if (next === undefined || next.type !== "user") return delivered;
+    const item = next as InboxUser;
+    if (item.delivery === "queue") return delivered;
+    session.inbox.shift();
+    state.emitFor(
+      session,
+      "session.inbox.delivered",
+      { sessionID: session.id, inboxID: item.id },
+      true,
+    );
+    const finished = run.assistant;
+    finished.time.completed = Date.now();
+    finished.finish = "tool-calls";
+    session.messages.push({
+      id: item.id,
+      type: "user",
+      time: { created: item.time.created },
+      text: item.payload.text,
+    });
+    session.time.updated = Date.now();
+    const assistant = createAssistantMessage(state);
+    run.assistant = assistant;
+    session.messages.push(assistant);
+    state.emitFor(
+      session,
+      "session.step.started",
+      {
+        sessionID: session.id,
+        assistantMessageID: assistant.id,
+        agent: MOCK_AGENT,
+        model: { ...MOCK_MODEL },
+        snapshot: "",
+        started: Date.now(),
+      },
+      true,
+    );
+    delivered += 1;
+  }
+}
+
 async function runSteps(
   state: MockState,
   session: MockSession,
   run: TurnRun,
-  assistant: AssistantMessage,
   steps: ScriptStep[],
 ): Promise<void> {
   let ordinal = 0;
@@ -193,7 +245,7 @@ async function runSteps(
         state.emitFor(
           session,
           "session.text.started",
-          { sessionID: session.id, assistantMessageID: assistant.id, ordinal },
+          { sessionID: session.id, assistantMessageID: run.assistant.id, ordinal },
           true,
         );
         const chunkSize = Math.max(1, step.chunkSize ?? 12);
@@ -204,20 +256,25 @@ async function runSteps(
           const delta = step.text.slice(offset, offset + chunkSize);
           if (part === null) {
             part = { type: "text", text: "" };
-            assistant.content.push(part);
+            run.assistant.content.push(part);
           }
           part.text += delta;
           state.emitFor(
             session,
             "session.text.delta",
-            { sessionID: session.id, assistantMessageID: assistant.id, ordinal, delta },
+            { sessionID: session.id, assistantMessageID: run.assistant.id, ordinal, delta },
             false,
           );
         }
         state.emitFor(
           session,
           "session.text.ended",
-          { sessionID: session.id, assistantMessageID: assistant.id, ordinal },
+          {
+            sessionID: session.id,
+            assistantMessageID: run.assistant.id,
+            ordinal,
+            text: part?.text ?? "",
+          },
           true,
         );
         break;
@@ -232,13 +289,13 @@ async function runSteps(
           state: { status: "running", input: {}, metadata: {} },
           time: { created: Date.now() },
         };
-        assistant.content.push(part);
+        run.assistant.content.push(part);
         state.emitFor(
           session,
           "session.tool.called",
           {
             sessionID: session.id,
-            assistantMessageID: assistant.id,
+            assistantMessageID: run.assistant.id,
             id: callId,
             input: {},
             executed: true,
@@ -256,7 +313,7 @@ async function runSteps(
             "session.tool.success",
             {
               sessionID: session.id,
-              assistantMessageID: assistant.id,
+              assistantMessageID: run.assistant.id,
               id: callId,
               content,
               executed: true,
@@ -272,7 +329,7 @@ async function runSteps(
             "session.tool.failed",
             {
               sessionID: session.id,
-              assistantMessageID: assistant.id,
+              assistantMessageID: run.assistant.id,
               id: callId,
               error,
               content,
@@ -318,10 +375,14 @@ async function runSteps(
         break;
       }
       case "end": {
-        finishTurn(state, session, run, assistant, step.outcome, step.error);
+        finishTurn(state, session, run, run.assistant, step.outcome, step.error);
         return;
       }
     }
+    if (run.cancelled) return;
+    // Step boundary: steered prompts join before the next model call. The
+    // ordinal restarts with the new assistant message.
+    if (deliverSteerItems(state, session, run) > 0) ordinal = 0;
   }
 }
 
@@ -387,8 +448,9 @@ export function finishTurn(
   deliverNext(state, session);
 }
 
-// Interrupt appends the idle record and emits execution.interrupted before
-// session.idle, matching the observed native order for a user stop.
+// Interrupt ends the turn the same way a natural end does: the idle record
+// first, then the execution event. (The original brief listed the reverse
+// order; the fix review asked for one consistent order for the pair.)
 function appendInterrupted(state: MockState, session: MockSession): void {
   const idle: NativeMessage = {
     id: state.nextMessageId(),
@@ -399,13 +461,13 @@ function appendInterrupted(state: MockState, session: MockSession): void {
   session.messages.push(idle);
   session.outcome = "interrupted";
   session.time.updated = Date.now();
+  state.emitFor(session, "session.idle", { sessionID: session.id }, false);
   state.emitFor(
     session,
     "session.execution.interrupted",
     { sessionID: session.id, reason: "user" },
     true,
   );
-  state.emitFor(session, "session.idle", { sessionID: session.id }, false);
 }
 
 export function interruptTurn(state: MockState, session: MockSession): boolean {
@@ -472,15 +534,26 @@ export function enqueuePrompt(
     type: "user",
     time: { created: Date.now() },
     payload: { text: input.text },
-    ...(input.delivery !== undefined ? { delivery: input.delivery } : {}),
+    // The recorded Session.Inbox.Item requires a delivery; steer is the
+    // native default when the prompt omits it.
+    delivery: input.delivery ?? "steer",
   };
   session.promptIndex.set(item.id, item);
   state.promptOwners.set(item.id, session.id);
   session.inbox.push(item);
+  // The event carries the slim item the native server emits (recorded
+  // Session.Inbox.Item: type, payload, delivery); the full item with id,
+  // sessionID and time is what the inbox and the prompt response return.
   state.emitFor(
     session,
     "session.inbox.enqueued",
-    { sessionID: session.id, inboxID: item.id, item },
+    {
+      sessionID: session.id,
+      inboxID: item.id,
+      // The event carries the slim recorded Session.Inbox.Item; the full
+      // record (id, sessionID, time) is what the prompt endpoint returns.
+      item: { type: item.type, payload: item.payload, delivery: item.delivery },
+    },
     true,
   );
   deliverNext(state, session);

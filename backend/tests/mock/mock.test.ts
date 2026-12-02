@@ -202,6 +202,139 @@ class EventStream {
   }
 }
 
+// Exact payload shapes for every event type the mock can emit, taken from
+// docs/implementation/opencode-2.4.3.openapi.json (data.required and the
+// Event.*.data property lists). snapshot on step.started and content on
+// tool.failed are optional in the recorded schema but the mock always
+// emits them, so they are part of the expected set.
+const EVENT_SHAPES: Record<string, { data: string[]; durable: boolean; location: boolean }> = {
+  "server.connected": { data: ["stream"], durable: false, location: false },
+  "session.created": {
+    data: ["location", "projectID", "sessionID", "slug", "version"],
+    durable: true,
+    location: true,
+  },
+  "session.renamed": { data: ["sessionID", "title"], durable: true, location: true },
+  "session.deleted": { data: ["sessionID"], durable: true, location: true },
+  "session.execution.started": { data: ["sessionID"], durable: true, location: true },
+  "session.execution.succeeded": { data: ["sessionID"], durable: true, location: true },
+  "session.execution.failed": { data: ["error", "sessionID"], durable: true, location: true },
+  "session.execution.interrupted": { data: ["reason", "sessionID"], durable: true, location: true },
+  "session.idle": { data: ["sessionID"], durable: false, location: true },
+  "session.inbox.enqueued": {
+    data: ["inboxID", "item", "sessionID"],
+    durable: true,
+    location: true,
+  },
+  "session.inbox.delivered": { data: ["inboxID", "sessionID"], durable: true, location: true },
+  "session.step.started": {
+    data: ["agent", "assistantMessageID", "model", "sessionID", "snapshot", "started"],
+    durable: true,
+    location: true,
+  },
+  "session.step.ended": {
+    data: ["assistantMessageID", "cost", "finish", "sessionID", "tokens"],
+    durable: true,
+    location: true,
+  },
+  "session.text.started": {
+    data: ["assistantMessageID", "ordinal", "sessionID"],
+    durable: true,
+    location: true,
+  },
+  "session.text.delta": {
+    data: ["assistantMessageID", "delta", "ordinal", "sessionID"],
+    durable: false,
+    location: true,
+  },
+  "session.text.ended": {
+    data: ["assistantMessageID", "ordinal", "sessionID", "text"],
+    durable: true,
+    location: true,
+  },
+  "session.tool.called": {
+    data: ["assistantMessageID", "executed", "id", "input", "sessionID"],
+    durable: true,
+    location: true,
+  },
+  "session.tool.success": {
+    data: ["assistantMessageID", "content", "executed", "id", "sessionID"],
+    durable: true,
+    location: true,
+  },
+  "session.tool.failed": {
+    data: ["assistantMessageID", "content", "error", "executed", "id", "sessionID"],
+    durable: true,
+    location: true,
+  },
+  "form.created": { data: ["form"], durable: false, location: true },
+  "form.replied": { data: ["answer", "id", "sessionID"], durable: false, location: true },
+  "form.cancelled": { data: ["id", "sessionID"], durable: false, location: true },
+  "filesystem.changed": { data: ["event", "file"], durable: false, location: true },
+};
+
+function sortedKeys(value: unknown): string[] {
+  return Object.keys(asRecord(value)).sort();
+}
+
+// Asserts every captured frame against the recorded shapes: envelope keys,
+// exact data key set, durable presence/absence with the recorded version (1,
+// or 2 for tool results and session deletion), and the session directory
+// location.
+const DURABLE_VERSION_2: ReadonlySet<string> = new Set([
+  "session.tool.success",
+  "session.tool.failed",
+  "session.deleted",
+]);
+
+function checkFrames(frames: NativeEvent[]): void {
+  const seen = new Map<string, NativeEvent>();
+  for (const frame of frames) {
+    if (seen.has(frame.type)) continue;
+    seen.set(frame.type, frame);
+  }
+  for (const [type, frame] of seen) {
+    const shape = EVENT_SHAPES[type];
+    expect(shape, `no recorded shape for emitted event ${type}`).toBeDefined();
+    if (shape === undefined) continue;
+    expect(sortedKeys(frame.data), `data keys of ${type}`).toEqual([...shape.data].sort());
+    if (shape.location) {
+      expect(typeof asRecord(frame.location).directory, `location of ${type}`).toBe("string");
+    } else {
+      expect(frame.location, `${type} must not carry a location`).toBeUndefined();
+    }
+    if (frame.type === "server.connected") {
+      expect(frame.created, `server.connected carries no created timestamp`).toBeUndefined();
+    } else {
+      expect(typeof frame.created, `created on ${type}`).toBe("number");
+    }
+    if (shape.durable) {
+      expect(sortedKeys(frame.durable), `durable keys of ${type}`).toEqual([
+        "aggregateID",
+        "seq",
+        "version",
+      ]);
+      const durable = asRecord(frame.durable);
+      expect(durable.version, `durable.version of ${type}`).toBe(
+        DURABLE_VERSION_2.has(type) ? 2 : 1,
+      );
+      expect(typeof durable.seq, `durable.seq of ${type}`).toBe("number");
+      const sessionID = asRecord(frame.data).sessionID;
+      if (typeof sessionID === "string")
+        expect(durable.aggregateID, `durable aggregate of ${type}`).toBe(sessionID);
+    } else {
+      expect(frame.durable, `${type} must not carry durable`).toBeUndefined();
+    }
+  }
+  const enqueued = seen.get("session.inbox.enqueued");
+  if (enqueued !== undefined) {
+    // Session.Inbox.Item is exactly { type, payload, delivery }.
+    const item = asRecord(asRecord(enqueued.data).item);
+    expect(sortedKeys(item)).toEqual(["delivery", "payload", "type"]);
+    expect(item.delivery === "steer" || item.delivery === "queue").toBe(true);
+  }
+}
+
 // --- tests ---------------------------------------------------------------------
 
 test("rejects requests without valid Basic auth and serves /api/info", async () => {
@@ -355,6 +488,7 @@ test("SIMPLE_REPLY streams deltas into the transcript and ends with a succeeded 
 
   const newestFirst = await api(mock, "GET", "/api/session/ses_chat/message");
   expect(asArray(asRecord(newestFirst.body).data)[0]).toMatchObject({ type: "idle" });
+  checkFrames(events.frames);
   await events.close();
 });
 
@@ -366,7 +500,7 @@ test("queues prompts during a turn and delivers them in order afterwards", async
   });
   controlSession(mock, "ses_q").script([{ type: "wait", ms: 120 }]);
   await api(mock, "POST", "/api/session/ses_q/prompt", { text: "first" });
-  await api(mock, "POST", "/api/session/ses_q/prompt", { text: "second" });
+  await api(mock, "POST", "/api/session/ses_q/prompt", { text: "second", delivery: "queue" });
   const inboxDuring = asArray(
     asRecord((await api(mock, "GET", "/api/session/ses_q/inbox")).body).data,
   );
@@ -538,6 +672,77 @@ test("ASK_QUESTION emits form.created and form.replied with schema-valid payload
   expect(asRecord(replied.data)).toEqual({ id: form.id, sessionID: "ses_ask", answer });
   await events.waitFor("session.idle");
   for (const frame of events.frames) nativeEventSchema.parse(frame);
+  checkFrames(events.frames);
+  await events.close();
+});
+
+test("every emitted event type matches the recorded 2.4.3 payload shape", async () => {
+  const mock = await start();
+  const events = await EventStream.open(mock);
+  const dir = "/tmp/opencode-mock/shapes";
+  // session.created
+  await api(mock, "POST", "/api/session", { id: "ses_ok", location: { directory: dir } });
+  // session.renamed, filesystem.changed
+  mock.control.renameSession("ses_ok", "Shape probe");
+  mock.control.touchFile(dir, "notes.txt", "add");
+  // execution.started, step.started/ended, text.*, tool.called/success/failed,
+  // inbox.enqueued/delivered, idle, execution.succeeded
+  controlSession(mock, "ses_ok").script(TOOL_THEN_REPLY);
+  await api(mock, "POST", "/api/session/ses_ok/prompt", { text: "tools" });
+  await events.waitFor("session.idle", (e) => asRecord(e.data).sessionID === "ses_ok");
+  // session.execution.failed
+  controlSession(mock, "ses_ok").script(FAILED_TURN);
+  await api(mock, "POST", "/api/session/ses_ok/prompt", { text: "fail" });
+  await eventually(() =>
+    expect(
+      events.frames.filter(
+        (e) => e.type === "session.idle" && asRecord(e.data).sessionID === "ses_ok",
+      ),
+    ).toHaveLength(2),
+  );
+  // form.created, form.replied
+  await api(mock, "POST", "/api/session", { id: "ses_ask", location: { directory: dir } });
+  controlSession(mock, "ses_ask").script(ASK_QUESTION);
+  await api(mock, "POST", "/api/session/ses_ask/prompt", { text: "ask" });
+  const created = await events.waitFor("form.created");
+  const formId = asRecord(asRecord(created.data).form).id;
+  const reply = await api(mock, "POST", `/api/session/ses_ask/form/${String(formId)}/reply`, {
+    answer: { mode: "a", count: 2, confirm: true, tags: ["x"] },
+  });
+  expect(reply.status).toBe(204);
+  await events.waitFor("form.replied");
+  // form.cancelled, session.execution.interrupted
+  await api(mock, "POST", "/api/session", { id: "ses_stop", location: { directory: dir } });
+  controlSession(mock, "ses_stop").script([
+    {
+      type: "form",
+      title: "Interrupt me",
+      fields: [{ key: "a", type: "string", title: "A" }],
+    },
+    { type: "text", text: "never" },
+  ]);
+  await api(mock, "POST", "/api/session/ses_stop/prompt", { text: "go" });
+  const stopForm = await events.waitFor(
+    "form.created",
+    (e) => asRecord(e.data).form.sessionID === "ses_stop",
+  );
+  const cancelled = await api(
+    mock,
+    "DELETE",
+    `/api/session/ses_stop/form/${String(asRecord(stopForm.data).form.id)}`,
+  );
+  expect(cancelled.status).toBe(204);
+  const stopped = await api(mock, "POST", "/api/session/ses_stop/interrupt");
+  expect(stopped.body).toEqual({ interrupted: true });
+  await events.waitFor("session.execution.interrupted");
+  // session.deleted
+  mock.control.deleteSession("ses_ok");
+  await events.waitFor("session.deleted");
+  // The capture must cover every event type the mock emits.
+  expect([...new Set(events.frames.map((f) => f.type))].sort()).toEqual(
+    Object.keys(EVENT_SHAPES).sort(),
+  );
+  checkFrames(events.frames);
   await events.close();
 });
 
@@ -564,6 +769,7 @@ test("TOOL_THEN_REPLY reports tool success and failure in events and the transcr
     "error",
   ]);
   for (const message of messages) nativeMessageSchema.parse(message);
+  checkFrames(events.frames);
   await events.close();
 });
 
@@ -908,4 +1114,159 @@ test("control methods work over HTTP without auth", async () => {
     body: JSON.stringify({ id: "ses_absent" }),
   });
   expect(errorCall.status).toBe(500);
+});
+
+test("steer delivery lands at the next step boundary inside the same turn", async () => {
+  const mock = await start();
+  const events = await EventStream.open(mock);
+  await api(mock, "POST", "/api/session", {
+    id: "ses_steer",
+    location: { directory: "/tmp/opencode-mock/steer" },
+  });
+  controlSession(mock, "ses_steer").script([
+    { type: "text", text: "before" },
+    { type: "wait", ms: 150 },
+    { type: "text", text: "after" },
+  ]);
+  await api(mock, "POST", "/api/session/ses_steer/prompt", { text: "first" });
+  await new Promise((resolve) => setTimeout(resolve, 40)); // park inside the wait step
+  const second = await api(mock, "POST", "/api/session/ses_steer/prompt", { text: "second" });
+  expect(second.status).toBe(200);
+  // steer is the default delivery when the prompt omits it
+  expect(asRecord(asRecord(second.body).data).delivery).toBe("steer");
+  await events.waitFor("session.idle");
+  const messages = asArray(
+    asRecord((await api(mock, "GET", "/api/session/ses_steer/message?order=asc")).body).data,
+  );
+  // the whole turn produces exactly one idle record
+  expect(messages.filter((m) => asRecord(m).type === "idle")).toHaveLength(1);
+  // the steered user message sits between the two assistant messages
+  expect(messages.map((m) => asRecord(m).type)).toEqual([
+    "user",
+    "assistant",
+    "user",
+    "assistant",
+    "idle",
+  ]);
+  const firstAssistant = asRecord(messages[1]);
+  expect(firstAssistant.finish).toBe("tool-calls");
+  expect(typeof asRecord(firstAssistant.time).completed).toBe("number");
+  expect(messages[2]).toMatchObject({ type: "user", text: "second" });
+  const secondAssistant = asRecord(messages[3]);
+  expect(
+    asArray(secondAssistant.content)
+      .map((part) => asRecord(part).text)
+      .join(""),
+  ).toBe("after");
+  // inbox.delivered for the steered item is emitted before session.idle
+  const steeredId = asRecord(asRecord(second.body).data).id;
+  const deliveredIndex = events.frames.findIndex(
+    (e) => e.type === "session.inbox.delivered" && asRecord(e.data).inboxID === steeredId,
+  );
+  const idleIndex = events.frames.findIndex((e) => e.type === "session.idle");
+  expect(deliveredIndex).toBeGreaterThan(-1);
+  expect(deliveredIndex).toBeLessThan(idleIndex);
+  checkFrames(events.frames);
+  await events.close();
+});
+
+test("queue delivery waits for the idle record and starts a second turn", async () => {
+  const mock = await start();
+  const events = await EventStream.open(mock);
+  await api(mock, "POST", "/api/session", {
+    id: "ses_q2",
+    location: { directory: "/tmp/opencode-mock/queue2" },
+  });
+  controlSession(mock, "ses_q2").script([
+    { type: "text", text: "before" },
+    { type: "wait", ms: 150 },
+    { type: "text", text: "after" },
+  ]);
+  await api(mock, "POST", "/api/session/ses_q2/prompt", { text: "first" });
+  await new Promise((resolve) => setTimeout(resolve, 40)); // park inside the wait step
+  const second = await api(mock, "POST", "/api/session/ses_q2/prompt", {
+    text: "second",
+    delivery: "queue",
+  });
+  expect(asRecord(asRecord(second.body).data).delivery).toBe("queue");
+  const queuedId = asRecord(asRecord(second.body).data).id;
+  // the queued item is still in the inbox while the turn is running
+  const inboxDuring = asArray(
+    asRecord((await api(mock, "GET", "/api/session/ses_q2/inbox")).body).data,
+  );
+  expect(inboxDuring).toHaveLength(1);
+  await events.waitFor("session.idle");
+  // the queued item is delivered only after the first idle record
+  const firstIdleIndex = events.frames.findIndex((e) => e.type === "session.idle");
+  const deliveredIndex = events.frames.findIndex(
+    (e) => e.type === "session.inbox.delivered" && asRecord(e.data).inboxID === queuedId,
+  );
+  expect(deliveredIndex).toBeGreaterThan(firstIdleIndex);
+  await eventually(async () => {
+    const messages = asArray(
+      asRecord((await api(mock, "GET", "/api/session/ses_q2/message?order=asc")).body).data,
+    );
+    expect(messages.filter((m) => asRecord(m).type === "idle")).toHaveLength(2);
+    expect(messages.map((m) => asRecord(m).type)).toEqual([
+      "user",
+      "assistant",
+      "idle",
+      "user",
+      "assistant",
+      "idle",
+    ]);
+  });
+  checkFrames(events.frames);
+  await events.close();
+});
+
+test("finish() lets the next queued turn run to completion", async () => {
+  const mock = await start();
+  await api(mock, "POST", "/api/session", {
+    id: "ses_fin2",
+    location: { directory: "/tmp/opencode-mock/fin2" },
+  });
+  controlSession(mock, "ses_fin2").script([{ type: "wait", ms: 400 }]);
+  await api(mock, "POST", "/api/session/ses_fin2/prompt", { text: "first" });
+  await api(mock, "POST", "/api/session/ses_fin2/prompt", { text: "second", delivery: "queue" });
+  controlSession(mock, "ses_fin2").finish("succeeded");
+  await eventually(async () => {
+    const messages = asArray(
+      asRecord((await api(mock, "GET", "/api/session/ses_fin2/message?order=asc")).body).data,
+    );
+    const idles = messages.filter((m) => asRecord(m).type === "idle");
+    expect(idles).toHaveLength(2);
+    for (const idle of idles) expect(asRecord(idle).outcome).toBe("succeeded");
+    const assistants = messages.filter((m) => asRecord(m).type === "assistant");
+    expect(assistants).toHaveLength(2);
+    for (const assistant of assistants) {
+      expect(typeof asRecord(asRecord(assistant).time).completed).toBe("number");
+    }
+  });
+  const active = asRecord(asRecord((await api(mock, "GET", "/api/session/active")).body).data);
+  expect(active).toEqual({});
+});
+
+test("setBehavior works over HTTP with the durationMs form", async () => {
+  const mock = await start();
+  await api(mock, "POST", "/api/session", {
+    id: "ses_hang",
+    location: { directory: "/tmp/opencode-mock/hang" },
+  });
+  expect(
+    await controlCall(mock, "setBehavior", { sessionId: "ses_hang", durationMs: 120 }),
+  ).toBeNull();
+  await api(mock, "POST", "/api/session/ses_hang/prompt", { text: "delayed" });
+  // the turn is running during the behavior window
+  await eventually(async () => {
+    const active = asRecord(asRecord((await api(mock, "GET", "/api/session/active")).body).data);
+    expect(Object.keys(active)).toEqual(["ses_hang"]);
+  });
+  // and resolves to a succeeded turn afterwards
+  await eventually(async () => {
+    const messages = asArray(
+      asRecord((await api(mock, "GET", "/api/session/ses_hang/message?order=asc")).body).data,
+    );
+    expect(messages.at(-1)).toMatchObject({ type: "idle", outcome: "succeeded" });
+  });
 });

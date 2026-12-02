@@ -1,5 +1,6 @@
-import { type Dirent, statSync } from "node:fs";
+import { type Dirent, realpathSync, statSync } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
+import { isAbsolute, relative } from "node:path";
 import { errorCodes, type ProjectSummary } from "@desk/contract";
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
@@ -84,11 +85,17 @@ export function createProjectService(): ProjectService {
       if (validateProjectName(projectId, []) !== null) return null;
       const dir = user.projectDir(projectId);
       try {
-        if (!statSync(dir).isDirectory()) return null;
+        // Symlinks are resolved before the containment check, so an entry that
+        // points outside the workspace never counts as a project directory.
+        const real = realpathSync(dir);
+        const realWorkspace = realpathSync(user.workspace);
+        const rel = relative(realWorkspace, real);
+        if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
+        if (!statSync(real).isDirectory()) return null;
+        return dir;
       } catch {
         return null;
       }
-      return dir;
     },
   };
 }

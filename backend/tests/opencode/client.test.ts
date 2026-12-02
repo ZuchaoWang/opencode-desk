@@ -233,6 +233,22 @@ describe("OpenCodeClient", () => {
     });
   });
 
+  it("throws OpenCodeError when the event stream answers non-200", async () => {
+    respond = (_req, res) =>
+      json(res, 503, { _tag: "ServiceUnavailableError", message: "activating" });
+    const outcome = await client()
+      .events([])
+      .next()
+      .then(() => null)
+      .catch((caught: unknown) => caught);
+    expect(outcome).toMatchObject({
+      name: "OpenCodeError",
+      kind: "http",
+      status: 503,
+      tag: "ServiceUnavailableError",
+    });
+  });
+
   it("yields parsed event frames then ends", async () => {
     respond = (_req, res) => {
       res.writeHead(200, { "content-type": "text/event-stream" });

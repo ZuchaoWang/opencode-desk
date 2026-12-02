@@ -40,15 +40,31 @@ export function meResponse(user: UserConfig) {
 
 const RATE_WINDOW_MS = 60_000;
 const RATE_MAX_FAILURES = 10;
+// Upper bound on tracked keys. A key whose window has expired is dropped the
+// next time it is touched, but a username tried once and never again would
+// stay forever: spraying distinct usernames grows the map without a cap.
+const RATE_MAX_KEYS = 10_000;
 
 // In-memory sliding window keyed by `ip + username`; no dependency, no store.
-class LoginRateLimiter {
+// Past `maxKeys` the least recently updated key is dropped, so one failed
+// login can evict at most one tracked attacker.
+export class LoginRateLimiter {
   private readonly failures = new Map<string, number[]>();
+
+  constructor(private readonly maxKeys = RATE_MAX_KEYS) {}
+
+  get size(): number {
+    return this.failures.size;
+  }
 
   private recent(key: string): number[] {
     const cutoff = Date.now() - RATE_WINDOW_MS;
     const recent = (this.failures.get(key) ?? []).filter((at) => at > cutoff);
-    this.failures.set(key, recent);
+    if (recent.length === 0) {
+      this.failures.delete(key);
+    } else {
+      this.failures.set(key, recent);
+    }
     return recent;
   }
 
@@ -60,7 +76,13 @@ class LoginRateLimiter {
     const key = `${ip}\n${username}`;
     const recent = this.recent(key);
     recent.push(Date.now());
+    // Re-insert so the key counts as most recently updated.
+    this.failures.delete(key);
     this.failures.set(key, recent);
+    if (this.failures.size > this.maxKeys) {
+      const oldest = this.failures.keys().next().value;
+      if (oldest !== undefined) this.failures.delete(oldest);
+    }
   }
 }
 

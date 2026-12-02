@@ -42,7 +42,12 @@ const bootstrap = async (): Promise<void> => {
     if (closing) return;
     closing = true;
     app.log.info(`received ${signal}, shutting down`);
-    void app.close().then(() => process.exit(0));
+    void app
+      .close()
+      .catch((error) => {
+        app.log.warn({ err: error }, "error while closing the application");
+      })
+      .finally(() => process.exit(0));
   };
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));

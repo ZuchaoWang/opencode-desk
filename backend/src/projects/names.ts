@@ -1,3 +1,5 @@
+import { PROJECT_NAME_MAX_LENGTH } from "@desk/contract";
+
 // Validates a new project name, which becomes a directory directly under the
 // user's workspace. Returns a stable error code, or null when the name is fine.
 // `existing` holds the current directory names; the comparison ignores case.
@@ -20,7 +22,7 @@ export function validateProjectName(
 ): ProjectNameProblem | null {
   if (name.trim().length === 0) return "empty";
   if (name === "." || name === "..") return "reserved";
-  if (name.length > 80) return "too_long";
+  if (name.length > PROJECT_NAME_MAX_LENGTH) return "too_long";
   if (name.includes("/") || name.includes("\\")) return "separator";
   if (name.startsWith(".")) return "leading_dot";
   for (const char of name) {

@@ -21,6 +21,19 @@ import {
 
 export const MOCK_VERSION = "mock-2.4.3";
 
+// Recorded 2.4.3 schemas: every durable event carries version 1
+// (Event.VersionEncoded_48) except tool results and session deletion, which
+// carry version 2 (Event.VersionEncoded_38).
+const DURABLE_VERSION_2 = new Set([
+  "session.tool.success",
+  "session.tool.failed",
+  "session.deleted",
+]);
+
+function durableVersion(type: string): 1 | 2 {
+  return DURABLE_VERSION_2.has(type) ? 2 : 1;
+}
+
 export type SessionOutcome = "succeeded" | "failed" | "interrupted";
 export type FailNextMatch = { method: string; pathPart: string };
 export type FailNextFailure = { status: number } | { drop: true };
@@ -233,7 +246,11 @@ export class MockState {
       type: "session.deleted",
       data: { sessionID: id },
       directory: session.directory,
-      durable: { aggregateID: id, seq: session.takeDurableSeq() },
+      durable: {
+        aggregateID: id,
+        seq: session.takeDurableSeq(),
+        version: durableVersion("session.deleted"),
+      },
     });
   }
 
@@ -282,7 +299,9 @@ export class MockState {
       type,
       data,
       directory: session.directory,
-      durable: durable ? { aggregateID: session.id, seq: session.takeDurableSeq() } : undefined,
+      durable: durable
+        ? { aggregateID: session.id, seq: session.takeDurableSeq(), version: durableVersion(type) }
+        : undefined,
     });
   }
 
@@ -290,7 +309,7 @@ export class MockState {
     type: string;
     data: Record<string, unknown>;
     directory?: string | undefined;
-    durable?: { aggregateID: string; seq: number } | undefined;
+    durable?: { aggregateID: string; seq: number; version: number } | undefined;
   }): void {
     // Key order mirrors the observed native frames: id, created, type,
     // location, data, durable. Session events carry the session's directory;

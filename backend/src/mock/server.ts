@@ -506,8 +506,9 @@ async function replyToForm(
 // --- /__control surface -------------------------------------------------------
 //
 // POST /__control/<method> with the arguments as a JSON object, loopback only,
-// no auth. Methods that take functions (setBehavior) are in-process only;
-// `script` accepts a scenario name or raw JSON steps instead of the constant.
+// no auth. Functions cannot cross JSON, so `setBehavior` takes named
+// behaviors ("hang", "default", durationMs) and `script` takes a scenario
+// name or raw JSON steps; everything else maps to its MockControl method.
 
 function requireString(args: JsonObject, key: string): string {
   const value = args[key];
@@ -588,6 +589,38 @@ const CONTROL_HANDLERS: Record<string, (state: MockState, args: JsonObject) => u
   openStreams: (state) => state.subscribers.size,
   requests: (state) =>
     state.requestLog.map((entry) => ({ method: entry.method, path: entry.path })),
+  // Functions cannot cross JSON, so the HTTP form takes named behaviors:
+  // "hang" = a turn that never ends (until finish() or interrupt),
+  // "default" = back to scripted execution, durationMs = hang for that long.
+  setBehavior: (state, args) => {
+    const sessionId = requireString(args, "sessionId");
+    if (!state.sessions.has(sessionId)) throw new Error(`unknown session: ${sessionId}`);
+    if (args.behavior !== undefined && args.durationMs !== undefined) {
+      throw new Error("setBehavior takes behavior or durationMs, not both");
+    }
+    if (args.behavior === "hang") {
+      state.setBehavior(sessionId, () => new Promise<void>(() => {}));
+      return;
+    }
+    if (args.behavior === "default") {
+      state.behaviors.delete(sessionId);
+      return;
+    }
+    if (args.durationMs !== undefined) {
+      const ms = Number(args.durationMs);
+      if (!Number.isInteger(ms) || ms < 0)
+        throw new Error("durationMs must be a non-negative integer");
+      state.setBehavior(
+        sessionId,
+        () =>
+          new Promise<void>((resolve) => {
+            setTimeout(resolve, ms);
+          }),
+      );
+      return;
+    }
+    throw new Error(`setBehavior requires behavior "hang"|"default" or durationMs`);
+  },
   script: (state, args) => {
     const sessionId = requireString(args, "sessionId");
     const session = state.sessions.get(sessionId);

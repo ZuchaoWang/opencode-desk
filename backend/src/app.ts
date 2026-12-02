@@ -1,4 +1,4 @@
-import { type AppConfig, errorCodes } from "@desk/contract";
+import { type AppConfig, type ErrorCode, errorCodes } from "@desk/contract";
 import fastifyStatic from "@fastify/static";
 import fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
@@ -17,6 +17,40 @@ export interface BuildAppOptions {
   logLevel?: string | undefined;
 }
 
+// Client errors Fastify raises before a handler runs, mapped to the contract.
+// Unknown 4xx codes fall back to invalid_request: still a client fault.
+function statusCodeToErrorCode(status: number): ErrorCode {
+  switch (status) {
+    case 401:
+      return errorCodes.unauthorized;
+    case 403:
+      return errorCodes.forbidden;
+    case 404:
+      return errorCodes.notFound;
+    case 409:
+      return errorCodes.conflict;
+    case 413:
+      return errorCodes.tooLarge;
+    case 415:
+      return errorCodes.unsupported;
+    case 429:
+      return errorCodes.tooManyRequests;
+    default:
+      return errorCodes.invalidRequest;
+  }
+}
+
+function clientErrorMessage(status: number): string {
+  switch (status) {
+    case 413:
+      return "this request body is too large";
+    case 415:
+      return "the request content type is not supported";
+    default:
+      return "the request is invalid";
+  }
+}
+
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const staticDir = options.staticDir;
   const app = fastify({
@@ -24,6 +58,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     trustProxy: false,
     bodyLimit: 1024 * 1024,
   });
+  // The API speaks JSON only. Dropping Fastify's built-in text/plain parser
+  // makes any non-JSON content type a client error (415 unsupported media
+  // type) instead of a parsed string that would fail schema validation with a
+  // confusing message.
+  app.removeContentTypeParser(["text/plain"]);
 
   // Security headers on every response, including errors and static files.
   // A route marks itself with `x-desk-sandbox: 1` to opt into the sandbox CSP
@@ -41,10 +80,18 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if (error instanceof ZodError) {
       return jsonError(reply, 400, errorCodes.invalidRequest, formatZodError(error));
     }
-    // Fastify's body-limit failure carries statusCode 413 (FastifyError is a
-    // type-only export, so the check stays structural).
-    if (error instanceof Error && (error as FastifyError).statusCode === 413) {
-      return jsonError(reply, 413, errorCodes.tooLarge, "this request body is too large");
+    // Client errors Fastify raises while routing or parsing (malformed JSON,
+    // unsupported media type, body over the limit): answer with the status
+    // code and a generic message. Fastify's own message can echo body
+    // fragments, so neither it nor the error object reaches the browser, and
+    // only the code goes to the log.
+    if (error instanceof Error) {
+      const statusCode = (error as FastifyError).statusCode;
+      if (typeof statusCode === "number" && statusCode >= 400 && statusCode < 500) {
+        const code = statusCodeToErrorCode(statusCode);
+        request.log.warn({ statusCode, code }, "client request rejected");
+        return jsonError(reply, statusCode, code, clientErrorMessage(statusCode));
+      }
     }
     // The message goes to the log only; the browser gets no internals.
     request.log.error({ err: error }, "unhandled request error");
