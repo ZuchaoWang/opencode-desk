@@ -23,6 +23,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     acl \
+    bash \
     ca-certificates \
     curl \
     fonts-dejavu-core \
@@ -31,7 +32,9 @@ RUN apt-get update \
     libreoffice-calc \
     libreoffice-impress \
     libreoffice-writer \
+    passwd \
     tini \
+    util-linux \
   && rm -rf /var/lib/apt/lists/*
 
 # The base image owns 1000:1000 as `node`; repurpose it as the backend account.

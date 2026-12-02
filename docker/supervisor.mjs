@@ -39,17 +39,21 @@ function programsFromEnv() {
         "--init-groups",
         "--inh-caps=-all",
         "--",
-        "env",
-        "HOME=/home/desk",
-        `DESK_CONFIG=${process.env.DESK_CONFIG ?? "/etc/opencode-desk/config.json"}`,
-        `DESK_OPENCODE_PASSWORDS=${JSON.stringify(passwords)}`,
-        `DESK_LOG_LEVEL=${process.env.DESK_LOG_LEVEL ?? "info"}`,
-        // The image sets this ENV; the explicit env list below drops everything
-        // else, so the static frontend directory must be forwarded by name.
-        `DESK_STATIC_DIR=${process.env.DESK_STATIC_DIR ?? "/opt/opencode-desk/frontend/dist"}`,
         "node",
         `${APP}/backend/dist/main.js`,
       ],
+      // Secrets travel in the child's environment, never in argv: /proc/<pid>/cmdline
+      // is readable by every account in the container. setpriv inherits and passes
+      // this environment through to the program it execs.
+      env: {
+        HOME: "/home/desk",
+        DESK_CONFIG: process.env.DESK_CONFIG ?? "/etc/opencode-desk/config.json",
+        DESK_OPENCODE_PASSWORDS: JSON.stringify(passwords),
+        DESK_LOG_LEVEL: process.env.DESK_LOG_LEVEL ?? "info",
+        // The image sets this ENV; the explicit env list below means it must be
+        // forwarded or the backend serves no UI.
+        DESK_STATIC_DIR: process.env.DESK_STATIC_DIR ?? `${APP}/frontend/dist`,
+      },
     },
   ];
   for (const user of users.users) {
@@ -71,19 +75,21 @@ function programsFromEnv() {
         "--init-groups",
         "--inh-caps=-all",
         "--",
-        "env",
-        `HOME=${home}`,
-        `XDG_CONFIG_HOME=${home}/.config`,
-        `XDG_DATA_HOME=${home}/.local/share`,
-        `XDG_STATE_HOME=${home}/.local/state`,
-        `XDG_CACHE_HOME=${home}/.cache`,
-        `OPENCODE_PASSWORD=${password}`,
-        // The image ENV does not survive the supervisor's minimal child env.
-        "OPENCODE_DISABLE_AUTOUPDATE=1",
         "sh",
         "-c",
         `umask 002 && exec opencode serve --hostname 127.0.0.1 --port ${port}`,
       ],
+      // The control password lives here, in the child's environment, so it
+      // never appears in a /proc/<pid>/cmdline.
+      env: {
+        HOME: home,
+        XDG_CONFIG_HOME: `${home}/.config`,
+        XDG_DATA_HOME: `${home}/.local/share`,
+        XDG_STATE_HOME: `${home}/.local/state`,
+        XDG_CACHE_HOME: `${home}/.cache`,
+        OPENCODE_PASSWORD: password,
+        OPENCODE_DISABLE_AUTOUPDATE: "1",
+      },
     });
   }
   return list;
@@ -128,7 +134,11 @@ class Supervisor {
     log(`starting ${program.name}`);
     const child = spawn(program.command, program.args, {
       stdio: ["ignore", "pipe", "pipe"],
-      env: { PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin", LANG: "C.UTF-8" },
+      env: {
+        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+        LANG: "C.UTF-8",
+        ...program.env,
+      },
     });
     state.child = child;
     state.startedAt = Date.now();
@@ -138,18 +148,29 @@ class Supervisor {
         out.write(`[${program.name}] ${redact(line)}\n`);
       });
     }
-    child.on("error", (error) => log(`${program.name} could not be started: ${error.message}`));
-    child.on("exit", (code, signal) => this.#onExit(program, code, signal));
+    // A spawn error (for example a missing setpriv) never fires "exit"; count
+    // it as an instant exit so the program goes through the startup-failure
+    // path instead of staying silently dead. The guard keeps "error" + "exit"
+    // from counting one death twice.
+    child.on("error", (error) => {
+      if (state.child !== child) return;
+      log(`${program.name} could not be started: ${error.message}`);
+      this.#onExit(program, null, null, error.message);
+    });
+    child.on("exit", (code, signal) => {
+      if (state.child !== child) return;
+      this.#onExit(program, code, signal);
+    });
   }
 
-  #onExit(program, code, signal) {
+  #onExit(program, code, signal, errorNote) {
     const state = this.states.get(program.name);
     state.child = null;
     if (this.stopping) return;
     const withinStartupWindow = Date.now() - state.startedAt < STARTUP_WINDOW_MS;
     if (withinStartupWindow) state.startupFailures += 1;
     else state.startupFailures = 0;
-    const reason = signal ? `signal ${signal}` : `code ${code ?? "?"}`;
+    const reason = errorNote ?? (signal ? `signal ${signal}` : `code ${code ?? "?"}`);
     if (state.startupFailures >= MAX_STARTUP_FAILURES) {
       state.failed = true;
       log(

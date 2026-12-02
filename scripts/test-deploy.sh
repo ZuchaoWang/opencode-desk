@@ -28,7 +28,13 @@ check_fails() { # the command is expected to fail
   if "$@" >/dev/null 2>&1; then fail "$desc (command unexpectedly succeeded)"; else pass "$desc"; fi
 }
 cleanup() {
-  if [ "$CONTAINER_STARTED" = 1 ]; then sudo -n docker logs "$NAME" > "$WORK/container.log" 2>&1 || true; fi
+  local code=$?
+  # On a failure, show the container's last log lines before removing
+  # everything; the script still leaves nothing behind.
+  if [ "$code" -ne 0 ] && [ "$CONTAINER_STARTED" = 1 ]; then
+    log "the container's last 20 log lines:"
+    sudo -n docker logs --tail 20 "$NAME" 2>&1 || true
+  fi
   sudo -n docker rm -f "$NAME" >/dev/null 2>&1 || true
   sudo -n rm -rf "$WORK"
 }
@@ -98,7 +104,6 @@ export PORT # used inside sh -c below
 for _ in $(seq 1 60); do
   if api GET /api/health | grep -q '"ok"'; then break; fi
   if [ "$(sudo -n docker inspect -f '{{.State.Running}}' "$NAME")" != true ]; then
-    sudo -n docker logs "$NAME" 2>&1 | tail -20
     fail "container exited during startup"
   fi
   sleep 1
@@ -170,27 +175,56 @@ check "user-01's server is not reachable with user-02's password" sudo -n docker
   if curl -fsS -u "opencode:$PW" http://127.0.0.1:4096/api/info >/dev/null; then exit 1; fi
   exit 0'
 check "servers run under their own accounts" sudo -n docker exec "$NAME" sh -c '
-  found=0
+  found4096=0
+  found4097=0
   for p in /proc/[0-9]*; do
     if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4096"; then
-      found=1; test "$(stat -c %u "$p")" = 1001 || exit 1
+      found4096=1; test "$(stat -c %u "$p")" = 1001 || exit 1
     fi
     if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
-      found=1; test "$(stat -c %u "$p")" = 1002 || exit 1
+      found4097=1; test "$(stat -c %u "$p")" = 1002 || exit 1
     fi
-  done; test "$found" = 1'
+  done
+  [ "$found4096" = 1 ] && [ "$found4097" = 1 ]'
 check "the backend runs as desk" sudo -n docker exec "$NAME" sh -c '
   for p in /proc/[0-9]*; do
     if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^node /opt/opencode-desk/backend/dist/main.js"; then test "$(stat -c %u "$p")" = 1000 || exit 1; exit 0; fi
   done; exit 1'
 PWS_JSON="$(supervisor_pw_json)" || fail "cannot read the supervisor's password map"
+PW_01="$(pw_of "$PWS_JSON" "01")"
+PW_02="$(pw_of "$PWS_JSON" "02")"
+[ -n "$PW_01" ] || fail "could not extract user 01's control password from the supervisor's environment"
+[ -n "$PW_02" ] || fail "could not extract user 02's control password from the supervisor's environment"
 LEAK=0
-for ID in 01 02; do
-  PW="$(pw_of "$PWS_JSON" "$ID")"
-  [ -n "$PW" ] || continue
+for PW in "$PW_01" "$PW_02"; do
   if sudo -n docker logs "$NAME" 2>&1 | grep -qF -- "$PW"; then LEAK=1; fi
 done
 [ "$LEAK" = 0 ] && pass "no control password appears in the container log" || fail "a control password appears in the container log"
+# No password may be an argument of any process either: /proc/<pid>/cmdline is
+# readable by every account in the container. The patterns travel through
+# stdin into a 0600 file on the container's RAM-backed /dev/shm (removed with
+# the scan) so no command line ever contains them, and the scanner cannot
+# match itself.
+if sudo -n docker exec -i "$NAME" sh -c 'umask 077; cat > /dev/shm/desk-pw-patterns' <<EOF
+$PW_01
+$PW_02
+EOF
+then
+  if sudo -n docker exec "$NAME" sh -c '
+    found=0
+    for p in /proc/[0-9]*; do
+      if grep -qf /dev/shm/desk-pw-patterns "$p/cmdline" 2>/dev/null; then found=1; break; fi
+    done
+    rm -f /dev/shm/desk-pw-patterns
+    [ "$found" = 0 ]
+  '; then
+    pass "no control password appears in a process argument"
+  else
+    fail "a control password appears in a process argument"
+  fi
+else
+  fail "could not stage the password patterns inside the container"
+fi
 
 # --- 4. the backend API end to end ---------------------------------------------------------
 log "waiting for OpenCode to load its model catalog"
