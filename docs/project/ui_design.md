@@ -89,7 +89,7 @@ flowchart TD
   settings --> logout["Logout"]
 ```
 
-Settings is available from the sidebar on every page; the diagram shows it from Home.
+Settings is available from the sidebar on every page; the diagram shows it from Home. The Login → Home edge is the no-destination path: a request for a protected page returns to that page after login.
 
 ## 4. Pages
 
@@ -211,7 +211,7 @@ Permissions are predefined by the deployment. Inside the project workspace the a
 
 ## 7. Workspace Panel
 
-Two tabs: **Files** and **Status**. On desktop the panel sits beside the conversation; on mobile each tab is a full-screen page at the routes in §3.1.
+Two tabs: **Files** and **Status**. On desktop the panel sits beside the conversation; on mobile each tab is a full-screen page at the routes in §3.1, or opens in place inside an unsaved New Chat (§4.5).
 
 ### 7.1 Files
 
