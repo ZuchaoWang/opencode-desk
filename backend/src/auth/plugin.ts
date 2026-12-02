@@ -4,6 +4,7 @@ import {
   loginRequestSchema,
   loginResponseSchema,
   meResponseSchema,
+  type OpencodeState,
   type UserConfig,
 } from "@desk/contract";
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
@@ -27,14 +28,16 @@ export interface AuthPluginOptions {
   // Per-user OpenCode control passwords (`{ "<userId>": "<password>" }`).
   // Task 4 uses them to probe each user's server; this task never logs them.
   passwords: Record<string, string>;
+  // The user's OpenCode readiness, read from the same tracker the send gate
+  // uses (Task 4).
+  stateFor: (user: UserContext) => OpencodeState;
 }
 
-// Browser-visible identity for a user, with the OpenCode connection state.
-// Task 4 replaces the fixed "unavailable" with a real readiness probe.
-export function meResponse(user: UserConfig) {
+// Browser-visible identity for a user, with the user's OpenCode state.
+export function meResponse(user: UserConfig, state: OpencodeState) {
   return meResponseSchema.parse({
     user: { id: user.id, username: user.username },
-    opencode: { state: "unavailable" },
+    opencode: { state },
   });
 }
 
@@ -145,5 +148,7 @@ export const authPlugin: FastifyPluginAsync<AuthPluginOptions> = async (app, opt
     });
   });
 
-  app.get("/api/auth/session", async (request) => meResponse(request.user.config));
+  app.get("/api/auth/session", async (request) =>
+    meResponse(request.user.config, opts.stateFor(request.user)),
+  );
 };

@@ -1,12 +1,16 @@
+import { isAbsolute, relative, sep } from "node:path";
 import { type AppConfig, type ErrorCode, errorCodes } from "@desk/contract";
 import fastifyStatic from "@fastify/static";
 import fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { authPlugin, meResponse } from "./auth/plugin.js";
+import { userContext } from "./common/config.js";
 import { DeskError, formatZodError } from "./common/errors.js";
 import { applySecurityHeaders, jsonError } from "./common/http.js";
 import { conversationRoutes } from "./conversations/routes.js";
 import { type ConversationService, createConversationService } from "./conversations/service.js";
+import { EventsHub } from "./events/hub.js";
+import { eventRoutes } from "./events/routes.js";
 import { type FileHooks, filesRoutes } from "./files/routes.js";
 import { createFileService } from "./files/service.js";
 import { previewRoutes } from "./previews/routes.js";
@@ -25,6 +29,8 @@ export interface BuildAppOptions {
   conversations?: ConversationService;
   // Replaces the default no-op write hook; tests pass a spy.
   fileHooks?: FileHooks | undefined;
+  // Test seam: a short heartbeat for the browser event stream.
+  events?: { heartbeatMs?: number } | undefined;
 }
 
 // Client errors Fastify raises before a handler runs, mapped to the contract.
@@ -126,20 +132,54 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     return jsonError(reply, 404, errorCodes.notFound, "this page does not exist");
   });
 
+  // The conversation service owns the per-user clients, readiness trackers and
+  // the send gate. It is built before the auth plugin so `/api/me` and
+  // `/api/auth/session` report the same state the send path enforces.
+  const projects = createProjectService();
+  const conversations =
+    options.conversations ?? createConversationService({ projects, passwords: options.passwords });
+  const files = createFileService(projects);
+
   // Called directly so the auth guard and `request.user` apply app-wide.
   await authPlugin(app, {
     tokenSecret: options.tokenSecret,
     config: options.config,
     passwords: options.passwords,
+    stateFor: (user) => conversations.readiness(user),
   });
 
   app.get("/api/health", async () => ({ status: "ok" }));
-  app.get("/api/me", async (request) => meResponse(request.user.config));
+  app.get("/api/me", async (request) =>
+    meResponse(request.user.config, conversations.readiness(request.user)),
+  );
 
-  const projects = createProjectService();
-  const files = createFileService(projects);
-  const conversations =
-    options.conversations ?? createConversationService({ projects, passwords: options.passwords });
+  // One upstream per configured user, shared by every browser of that user.
+  // Registering all users at start keeps each user's event stream warm and
+  // gives a fresh browser a current status frame without a cold connection.
+  const hub = new EventsHub({
+    clientFor: (user) => conversations.clientFor(user),
+    readinessFor: (user) => conversations.trackerFor(user),
+    userFor: (userId) => {
+      const user = options.config.users.find((candidate) => candidate.id === userId);
+      return user === undefined ? undefined : userContext(options.config, user);
+    },
+    projectForDirectory: (user, directory) => {
+      const rel = relative(user.workspace, directory);
+      if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
+      const projectId = rel.split(sep)[0];
+      if (projectId === undefined || projectId.startsWith(".")) return null;
+      // Only a real project directory of this user counts, so a path in the
+      // workspace that is not a project never becomes a files.changed event.
+      return projects.resolveDir(user, projectId) === null ? null : projectId;
+    },
+    log: (message) => {
+      app.log.warn(message);
+    },
+  });
+  for (const user of options.config.users) hub.register(userContext(options.config, user));
+  app.addHook("onClose", async () => {
+    await hub.close();
+  });
 
   await app.register(projectRoutes, { projects, conversations });
   await app.register(conversationRoutes, { conversations });
@@ -151,6 +191,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     hooks: options.fileHooks ?? { afterWrite: () => {} },
   });
   await app.register(previewRoutes, { projects, files, config: options.config });
+  await app.register(eventRoutes, {
+    hub,
+    tokenSecret: options.tokenSecret,
+    ...(options.events?.heartbeatMs !== undefined
+      ? { heartbeatMs: options.events.heartbeatMs }
+      : {}),
+  });
 
   if (staticDir !== undefined) {
     await app.register(fastifyStatic, {
