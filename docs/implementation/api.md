@@ -15,7 +15,7 @@ The HTTP API between the browser and the OpenCode Desk backend. Every payload is
 | 403 | `forbidden` | The path resolves outside the project or into Git metadata |
 | 404 | `not_found` | Unknown or inaccessible project, conversation, file, or form |
 | 409 | `conflict` | A project or file with that name already exists |
-| 413 | `too_large` | An upload exceeded `maxUploadBytes` |
+| 413 | `too_large` | A file exceeded `maxUploadBytes`, or a request exceeded its file count or total size |
 | 415 | `unsupported` | The file has no preview |
 | 422 | `conversion_failed` | Office to PDF conversion failed |
 | 429 | `too_many_requests` | Too many failed logins |
@@ -112,6 +112,8 @@ All paths are project-relative with `/` separators; the empty string is the proj
 ```ts
 type FileEntry = { name: string; path: string; kind: "file" | "dir"; size: number | null; modifiedAt: number | null };
 ```
+
+An upload is atomic. Every part is staged to a temporary file beside its target and committed only once the last part has been staged, so either every file lands and one `files.changed` event fires, or nothing lands and the request answers its first error; the remaining parts are read to their end, so that error is always delivered. The per-file limit is `maxUploadBytes` (100 MiB by default). One request may carry at most 20 files and 400 MiB in total (`maxUploadFiles` and `maxUploadTotalBytes`, both in the application configuration); past either cap it answers 413 and lands nothing. Two parts with the same name keep the last one's content.
 
 Rename and delete never target the project root. File and preview responses carry `Content-Security-Policy: sandbox; default-src 'none'` so a project file can never run script on the Desk origin, where the session token lives in `localStorage`.
 
