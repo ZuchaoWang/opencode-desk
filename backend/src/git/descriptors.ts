@@ -8,7 +8,9 @@ import { type FileHandle, lstat, mkdir, open, readlink, rename, unlink } from "n
 //
 // A descriptor pins the inode it was opened on. Whoever renames or replaces a
 // directory afterwards, the descriptor still refers to the directory Desk
-// opened, and `O_NOFOLLOW` refuses a symbolic link at every component.
+// opened, and `O_NOFOLLOW` refuses a symbolic link at every component. `O_NOFOLLOW`
+// does not stop `.` or `..`, which the kernel resolves inside the pinned
+// directory's parent, so no chain accepts either: a component is a name.
 
 // A path that could not be opened because it changed during the snapshot
 // (removed, replaced by a link, no longer a directory). Such a path is left out
@@ -44,10 +46,17 @@ export function isPathChanged(error: unknown, code?: string): error is PathChang
 // `/proc/self/fd/<fd>/<name>`: the kernel resolves the descriptor to the
 // directory it pins, so no ancestor of `name` is looked up by path.
 function procPath(fd: number, name: Buffer | string): Buffer {
-  return Buffer.concat([
-    Buffer.from(`/proc/self/fd/${fd}/`),
-    typeof name === "string" ? Buffer.from(name) : name,
-  ]);
+  const bytes = typeof name === "string" ? Buffer.from(name) : name;
+  // `.` and `..` would walk the chain out of the directory its descriptor pins,
+  // and an empty component names the directory itself. Neither is a path a
+  // caller builds, so the primitive refuses both instead of resolving them.
+  if (
+    bytes.length === 0 ||
+    (bytes[0] === 0x2e && (bytes.length === 1 || (bytes.length === 2 && bytes[1] === 0x2e)))
+  ) {
+    throw new Error("a path component is empty, `.` or `..`");
+  }
+  return Buffer.concat([Buffer.from(`/proc/self/fd/${fd}/`), bytes]);
 }
 
 export function splitPath(path: Buffer): Buffer[] {

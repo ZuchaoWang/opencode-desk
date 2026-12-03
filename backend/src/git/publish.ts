@@ -23,6 +23,7 @@ import {
 // receives the write.
 
 const HEAD = Buffer.from("HEAD");
+const BRANCH_PREFIX = Buffer.from("refs/heads/");
 const INDEX = Buffer.from("index");
 const PACKED_REFS = Buffer.from("packed-refs");
 const OBJECT_TAIL = /^[0-9a-f]{38,62}$/;
@@ -55,6 +56,24 @@ function parseId(data: Buffer, what: string): string | null {
   return text;
 }
 
+// The branch name is the owner's bytes and its components become descriptor
+// paths, so it is validated before it is used anywhere: a branch under
+// `refs/heads/`, with every component non-empty and neither `.` nor `..`, and
+// no control byte. Non-ASCII names stay supported. Anything else refuses the
+// snapshot, because a crafted `HEAD` must not be able to walk a write out of
+// the repository.
+function usableBranch(ref: Buffer): boolean {
+  if (ref.length <= BRANCH_PREFIX.length) return false;
+  if (!ref.subarray(0, BRANCH_PREFIX.length).equals(BRANCH_PREFIX)) return false;
+  if (ref.some((byte) => byte < 0x20 || byte === 0x7f)) return false;
+  return splitPath(ref).every(
+    (part) =>
+      part.length > 0 &&
+      !(part.length === 1 && part[0] === 0x2e) &&
+      !(part.length === 2 && part[0] === 0x2e && part[1] === 0x2e),
+  );
+}
+
 // Reads `HEAD` through the repository descriptor: a symref under
 // `refs/heads/`, or a detached object id. A symlinked HEAD is refused.
 export async function readHead(gitFd: number): Promise<HeadState> {
@@ -68,8 +87,8 @@ export async function readHead(gitFd: number): Promise<HeadState> {
   const text = data.toString("latin1").trim();
   if (text.startsWith("ref: ")) {
     const ref = Buffer.from(text.slice(5).trim(), "latin1");
-    if (!ref.subarray(0, 11).equals(Buffer.from("refs/heads/"))) {
-      throw new Error("the repository HEAD does not name a branch under refs/heads");
+    if (!usableBranch(ref)) {
+      throw new Error("the repository HEAD does not name a usable branch");
     }
     return { ref, id: await readRef(gitFd, ref) };
   }
@@ -112,6 +131,8 @@ async function packedRef(gitFd: number, ref: Buffer): Promise<string | null> {
     if (isPathChanged(error, "ENOENT")) return null;
     throw unsupported(error);
   }
+  // The id from a pack line never enters a path: it is validated here and used
+  // as a value only. The ref name did enter one, and the caller validated it.
   const wanted = ref.toString("latin1");
   for (const line of data.toString("latin1").split("\n")) {
     if (line === "" || line.startsWith("#") || line.startsWith("^")) continue;
