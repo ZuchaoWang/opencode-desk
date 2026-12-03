@@ -65,6 +65,12 @@ const HARDENING_FLAGS = [
 
 const GIT_TIMEOUT_MS = 60_000;
 const GIT_MAX_BUFFER = 32 * 1024 * 1024;
+// Caps on the repository files Desk copies into memory. An index this large
+// cannot be snapshotted anyway (its `ls-files --debug` output would exceed
+// `GIT_MAX_BUFFER`); the copy refuses it before reading instead of exhausting
+// the backend's memory first.
+const INDEX_MAX = 64 * 1024 * 1024;
+const EXCLUDE_MAX = 16 * 1024 * 1024;
 const HASH_BATCH = 64;
 
 const NANOS_PER_SECOND = 1_000_000_000n;
@@ -612,11 +618,17 @@ async function hashRegularFiles(
             parent === null ? rootFd : parent.fd,
             parts[parts.length - 1]!,
           );
-          const stat = await handle.stat({ bigint: true });
-          if (!stat.isFile()) {
-            await handle.close();
-            log.debug?.(`snapshot: skipped a path that changed during the snapshot in ${name}`);
-            continue;
+          try {
+            const stat = await handle.stat({ bigint: true });
+            if (!stat.isFile()) {
+              await handle.close();
+              log.debug?.(`snapshot: skipped a path that changed during the snapshot in ${name}`);
+              continue;
+            }
+          } catch (error) {
+            // A stat failure must not keep the descriptor it was called on.
+            await handle.close().catch(() => {});
+            throw error;
           }
           opened.push({ file, handle });
         } catch (error) {
@@ -713,7 +725,7 @@ async function createPrivateRepo(gitFd: number): Promise<string> {
     const indexStat = await lstatOrNullChain(gitFd, [INDEX]);
     if (indexStat !== null) {
       if (!indexStat.isFile()) throw new Error("the repository index is not a regular file");
-      const index = await readFileChain(gitFd, INDEX);
+      const index = await readFileChain(gitFd, INDEX, INDEX_MAX, "repository index");
       const copy = join(dir, "index");
       await writeFile(copy, index, { mode: 0o644 });
       try {
@@ -728,7 +740,12 @@ async function createPrivateRepo(gitFd: number): Promise<string> {
     try {
       const info = await openDirectoryChain(gitFd, [INFO]);
       try {
-        const exclude = await readFileChain(info.fd, EXCLUDE);
+        const exclude = await readFileChain(
+          info.fd,
+          EXCLUDE,
+          EXCLUDE_MAX,
+          "repository info/exclude",
+        );
         await mkdir(join(dir, "info"));
         await writeFile(join(dir, "info", "exclude"), exclude, { mode: 0o644 });
       } catch (error) {

@@ -27,6 +27,11 @@ const BRANCH_PREFIX = Buffer.from("refs/heads/");
 const INDEX = Buffer.from("index");
 const PACKED_REFS = Buffer.from("packed-refs");
 const OBJECT_TAIL = /^[0-9a-f]{38,62}$/;
+// Caps on the project-controlled files Desk reads into memory. A file above
+// its cap fails the snapshot loudly instead of being read.
+const HEAD_MAX = 4 * 1024;
+const REF_MAX = 1024;
+const PACKED_REFS_MAX = 64 * 1024 * 1024;
 const FANOUT = /^[0-9a-f]{2}$/;
 const OBJECT_ID = /^[0-9a-f]{40,64}$/;
 
@@ -57,20 +62,34 @@ function parseId(data: Buffer, what: string): string | null {
 }
 
 // The branch name is the owner's bytes and its components become descriptor
-// paths, so it is validated before it is used anywhere: a branch under
-// `refs/heads/`, with every component non-empty and neither `.` nor `..`, and
-// no control byte. Non-ASCII names stay supported. Anything else refuses the
-// snapshot, because a crafted `HEAD` must not be able to walk a write out of
-// the repository.
+// paths, so it is validated before it is used anywhere. The rules are
+// `git check-ref-format`'s, so Desk accepts exactly the branch names Git could
+// have written: a branch under `refs/heads/`; no component empty, beginning
+// with `.` or ending with `.lock`; no `..`, no `@{`; no ASCII control
+// character, space, `~`, `^`, `:`, `?`, `*`, `[`, or backslash; the name does
+// not end with `.`. Git's rule that the whole refname is not `@` cannot apply
+// to a name under `refs/heads/`. Bytes at or above `0x80` stay allowed.
+// Anything else refuses the snapshot, because a crafted `HEAD` must not walk a
+// write out of the repository and a ref Git would ignore must not be written.
+const REF_FORBIDDEN = new Set([0x20, 0x7e, 0x5e, 0x3a, 0x3f, 0x2a, 0x5b, 0x5c]);
+
 function usableBranch(ref: Buffer): boolean {
-  if (ref.length <= BRANCH_PREFIX.length) return false;
-  if (!ref.subarray(0, BRANCH_PREFIX.length).equals(BRANCH_PREFIX)) return false;
-  if (ref.some((byte) => byte < 0x20 || byte === 0x7f)) return false;
-  return splitPath(ref).every(
+  const prefix = BRANCH_PREFIX.length;
+  if (ref.length <= prefix) return false;
+  if (!ref.subarray(0, prefix).equals(BRANCH_PREFIX)) return false;
+  const name = ref.subarray(prefix);
+  if (name[0] === 0x2e) return false;
+  if (name[name.length - 1] === 0x2e) return false;
+  if (name.some((byte) => byte < 0x20 || byte === 0x7f || REF_FORBIDDEN.has(byte))) return false;
+  const text = name.toString("latin1");
+  // The full ref is never `@` here (it starts with `refs/heads/`), so only the
+  // rules on the rest of the name are left.
+  if (text.includes("..") || text.includes("@{")) return false;
+  return splitPath(name).every(
     (part) =>
       part.length > 0 &&
-      !(part.length === 1 && part[0] === 0x2e) &&
-      !(part.length === 2 && part[0] === 0x2e && part[1] === 0x2e),
+      part[0] !== 0x2e &&
+      !(part.length > 5 && part.subarray(part.length - 5).equals(Buffer.from(".lock"))),
   );
 }
 
@@ -79,7 +98,7 @@ function usableBranch(ref: Buffer): boolean {
 export async function readHead(gitFd: number): Promise<HeadState> {
   let data: Buffer;
   try {
-    data = await readFileChain(gitFd, HEAD);
+    data = await readFileChain(gitFd, HEAD, HEAD_MAX, "repository HEAD");
   } catch (error) {
     if (isPathChanged(error, "ENOENT")) throw new Error("the repository has no HEAD");
     throw unsupported(error);
@@ -112,7 +131,7 @@ export async function readRef(gitFd: number, ref: Buffer): Promise<string | null
     throw unsupported(error);
   }
   try {
-    const value = await readFileChain(dir.fd, parts[parts.length - 1]!);
+    const value = await readFileChain(dir.fd, parts[parts.length - 1]!, REF_MAX, "reference value");
     return parseId(value, "reference");
   } catch (error) {
     if (isPathChanged(error, "ENOENT")) return packedRef(gitFd, ref);
@@ -126,7 +145,7 @@ export async function readRef(gitFd: number, ref: Buffer): Promise<string | null
 async function packedRef(gitFd: number, ref: Buffer): Promise<string | null> {
   let data: Buffer;
   try {
-    data = await readFileChain(gitFd, PACKED_REFS);
+    data = await readFileChain(gitFd, PACKED_REFS, PACKED_REFS_MAX, "packed references");
   } catch (error) {
     if (isPathChanged(error, "ENOENT")) return null;
     throw unsupported(error);
@@ -193,10 +212,11 @@ export async function publishObjects(gitFd: number, privateDir: string): Promise
           }
           const data = await readFile(join(privateObjects, entry.name, file.name));
           const temporary = Buffer.from(`${file.name}.desk-${process.pid}-${Date.now()}`);
-          await writeNewFileChain(fanout.fd, temporary, data, 0o444);
           try {
+            await writeNewFileChain(fanout.fd, temporary, data, 0o444);
             await renameChain(fanout.fd, temporary, fanout.fd, name);
           } catch (error) {
+            // The helper may have created the temporary before failing.
             await unlinkChain(fanout.fd, temporary).catch(() => {});
             throw error;
           }
@@ -229,15 +249,17 @@ export async function publishIndex(gitFd: number, privateDir: string): Promise<v
     if (codeOf(error) === "EEXIST") throw new Error("the repository index is locked");
     throw unsupported(error);
   }
+  let closed = false;
   try {
     await handle.writeFile(data);
     await handle.chmod(0o644);
-  } finally {
     await handle.close();
-  }
-  try {
+    closed = true;
     await renameChain(gitFd, lock, gitFd, INDEX);
   } catch (error) {
+    // A lock left behind would block the user's own Git and every later
+    // snapshot, so any failure after the lock was taken removes it.
+    if (!closed) await handle.close().catch(() => {});
     await unlinkChain(gitFd, lock).catch(() => {});
     throw error;
   }

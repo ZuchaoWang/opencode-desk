@@ -112,8 +112,15 @@ export async function openDirectoryChain(
       current = next.fd;
     }
     const last = opened.pop();
-    for (const handle of opened) await handle.close();
     if (last === undefined) throw new Error("an empty directory chain was requested");
+    try {
+      for (const handle of opened) await handle.close();
+    } catch (error) {
+      // A failed close of an intermediate must not leak the handle the caller
+      // was about to receive.
+      await last.close().catch(() => {});
+      throw error;
+    }
     return last;
   } catch (error) {
     for (const handle of opened) await handle.close().catch(() => {});
@@ -164,9 +171,21 @@ export async function readLinkChain(dirFd: number, name: Buffer): Promise<Buffer
   }
 }
 
-export async function readFileChain(dirFd: number, name: Buffer): Promise<Buffer> {
+// Reads a whole file that Desk is about to parse as bytes. Desk owns the
+// maximum: the file is project-controlled, and a huge one would be read into
+// the backend's memory. The refusal names the role, never a path.
+export async function readFileChain(
+  dirFd: number,
+  name: Buffer,
+  maxBytes: number,
+  what: string,
+): Promise<Buffer> {
   const handle = await openFileChain(dirFd, name);
   try {
+    const stat = await handle.stat({ bigint: true });
+    if (stat.size > BigInt(maxBytes)) {
+      throw new Error(`the ${what} is larger than ${maxBytes} bytes`);
+    }
     return await handle.readFile();
   } finally {
     await handle.close();
