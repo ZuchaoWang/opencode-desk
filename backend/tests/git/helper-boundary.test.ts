@@ -742,14 +742,22 @@ describe("a repository pinned to its own directories", () => {
 });
 
 // A recording confinement program: it logs its own arguments (the rules and
-// then Git's command line) and the environment, then executes the real
-// program. The snapshot starts this instead of the real path through the
-// module mock above, so both the rules and Git's command line are pinned.
+// then Git's command line), the environment, and the device, inode, and type
+// of every descriptor from fd 3 up to the `--ro-fd` number, then executes the
+// real program with the inherited descriptors handed on. The snapshot starts
+// this instead of the real path through the module mock above, so the rules,
+// Git's command line, and the descriptors are pinned. The descriptors pass
+// through `exec` untouched; the enumeration holds no descriptor of its own,
+// because `stat` opens none and the recorder's script and log descriptors sit
+// above the `--ro-fd` number. `stat -L` resolves `/proc/self/fd/<n>` to the
+// descriptor's target: this host's uutils stat answers with the magic link
+// itself without it, and a dangling descriptor answers `missing`.
 interface RecordedCall {
   rules: string[];
   program: string;
   args: string[];
   env: Record<string, string>;
+  fds: string[];
 }
 
 async function recordGitCalls(run: () => Promise<void>): Promise<RecordedCall[]> {
@@ -757,6 +765,22 @@ async function recordGitCalls(run: () => Promise<void>): Promise<RecordedCall[]>
   const log = join(dir, "calls.log");
   const recorder = join(dir, "desk-confine-record");
   const envPrint = RECORDED_ENV.map((key) => `  printf '\\t%s' "$${key}"`).join("\n");
+  const fdPrint = [
+    '  prev=""',
+    '  fdn=""',
+    '  for a in "$@"; do',
+    '    if [ "$prev" = "--ro-fd" ]; then fdn="$a"; fi',
+    '    prev="$a"',
+    "  done",
+    '  if [ -n "$fdn" ]; then',
+    "    n=3",
+    '    while [ "$n" -le "$fdn" ]; do',
+    "      info=$(stat -L -c '%d:%i:%F' \"/proc/self/fd/$n\" 2>/dev/null) || info=missing",
+    "      printf '\\t%s' \"$info\"",
+    "      n=$((n + 1))",
+    "    done",
+    "  fi",
+  ].join("\n");
   await writeFile(
     recorder,
     [
@@ -767,6 +791,8 @@ async function recordGitCalls(run: () => Promise<void>): Promise<RecordedCall[]>
       "  printf '\\nENV'",
       envPrint,
       "  printf '\\t%s' \"$PWD\"",
+      "  printf '\\nFDS'",
+      fdPrint,
       "  printf '\\n'",
       `} >> '${log}'`,
       `exec '${REAL_CONFINE}' "$@"`,
@@ -780,11 +806,14 @@ async function recordGitCalls(run: () => Promise<void>): Promise<RecordedCall[]>
     const text = await readFile(log, "utf8");
     const lines = text.split("\n").filter((line) => line !== "");
     const calls: RecordedCall[] = [];
-    for (let index = 0; index + 1 < lines.length; index += 2) {
+    for (let index = 0; index + 2 < lines.length; index += 3) {
       const rawArgs = lines[index]!.replace(/^ARGV\t?/, "")
         .split("\t")
         .filter((arg) => arg !== "");
       const values = lines[index + 1]!.replace(/^ENV\t?/, "").split("\t");
+      const fds = lines[index + 2]!.replace(/^FDS\t?/, "")
+        .split("\t")
+        .filter((entry) => entry !== "");
       const env: Record<string, string> = {};
       RECORDED_ENV.forEach((key, position) => {
         env[key] = values[position] ?? "";
@@ -800,6 +829,7 @@ async function recordGitCalls(run: () => Promise<void>): Promise<RecordedCall[]>
         program: rawArgs[separator + 1] ?? "",
         args: rawArgs.slice(separator + 2),
         env,
+        fds,
       });
     }
     return calls;
@@ -860,7 +890,8 @@ describe("the snapshot's Git command line", () => {
       privateDirs.add(namedGitDir);
       expect(call.args).toContain(`--work-tree=${dir}`);
       // The recorded rules are the confinement's boundary: the system
-      // directories that exist, the project read-only, the private repository
+      // directories that exist, the project through the descriptor the child
+      // holds as its last inherited descriptor, the private repository
       // writable, /dev/null, the random device, and the local timezone when
       // they exist.
       const systemRules = ["/usr", "/lib", "/lib64", "/bin", "/sbin"]
@@ -868,8 +899,8 @@ describe("the snapshot's Git command line", () => {
         .flatMap((path) => ["--rx", path]);
       const expectedRules = [
         ...systemRules,
-        "--ro",
-        dir,
+        "--ro-fd",
+        String(call.fds.length + 2),
         "--rw",
         namedGitDir,
         "--rw",
@@ -907,6 +938,61 @@ describe("the snapshot's Git command line", () => {
     expect(refresh, "the snapshot ran no update-index --refresh").toBeDefined();
     for (const flag of ["core.attributesFile=/dev/null", "core.autocrlf=false", "core.eol=lf"]) {
       expect(refresh?.args, `missing ${flag} on the refresh`).toContain(flag);
+    }
+  });
+
+  it("grants the project through exactly one descriptor rule and no rule names its path", async () => {
+    const dir = await newProject({ "a.txt": "one" });
+    const calls = await recordGitCalls(async () => {
+      expect(await snapshot(dir, "first")).toBe(true);
+      await writeFile(join(dir, "a.txt"), "two");
+      expect(await snapshot(dir, "second")).toBe(true);
+    });
+    const project = statSync(dir, { bigint: true });
+    const projectEntry = `${project.dev}:${project.ino}:directory`;
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      const command = subcommand(call.args);
+      const fdValues: string[] = [];
+      for (let index = 0; index < call.rules.length; index += 1) {
+        if (call.rules[index] === "--ro-fd") fdValues.push(call.rules[index + 1] ?? "");
+      }
+      expect(fdValues, `exactly one --ro-fd on ${command}`).toHaveLength(1);
+      expect(call.fds.length, `recorded descriptors on ${command}`).toBeGreaterThan(0);
+      expect(Number(fdValues[0]), `the granted descriptor number on ${command}`).toBe(
+        call.fds.length + 2,
+      );
+      expect(
+        call.fds[call.fds.length - 1],
+        `the granted descriptor is not the project directory on ${command}`,
+      ).toBe(projectEntry);
+      for (const rule of call.rules) {
+        expect(rule.includes(dir), `a rule of ${command} names the project: ${rule}`).toBe(false);
+      }
+    }
+  });
+
+  it("hands hash-object its input descriptors first and the project descriptor last", async () => {
+    const dir = await newProject({ "a.txt": "one", "sub/b.txt": "two" });
+    const project = statSync(dir, { bigint: true });
+    const projectEntry = `${project.dev}:${project.ino}:directory`;
+    const calls = await recordGitCalls(async () => {
+      expect(await snapshot(dir, "first")).toBe(true);
+    });
+    const hashes = calls.filter(
+      (call) => subcommand(call.args) === "hash-object" && call.args.includes("--stdin-paths"),
+    );
+    expect(hashes.length, "the snapshot hashed nothing").toBeGreaterThan(0);
+    for (const call of hashes) {
+      expect(call.fds.length, "inputs plus the project descriptor").toBeGreaterThan(1);
+      for (const entry of call.fds.slice(0, -1)) {
+        expect(entry.endsWith(":regular file"), `an input is not a regular file: ${entry}`).toBe(
+          true,
+        );
+      }
+      expect(call.fds[call.fds.length - 1], "the project descriptor is not last").toBe(
+        projectEntry,
+      );
     }
   });
 

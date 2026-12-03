@@ -1,13 +1,14 @@
 // desk-confine: runs one program confined to the paths it is given.
 //
-//   desk-confine [--rx PATH]... [--ro PATH]... [--rw PATH]... [--sock PATH]... -- PROGRAM [ARG]...
+//   desk-confine [--rx PATH]... [--ro PATH]... [--ro-fd FD]... [--rw PATH]... [--sock PATH]... -- PROGRAM [ARG]...
 //   desk-confine --selftest
 //   desk-confine --abi
 //
 // The confinement is Linux Landlock. The program and everything it starts can
-// read and list under every --ro path, read, list and execute under every --rx
-// path, and do anything under every --rw path; under every --sock path it can
-// create a socket and remove a file, nothing else. Every other path is
+// read and list under every --ro path and on every --ro-fd directory, read,
+// list and execute under every --rx path, and do anything under every --rw
+// path; under every --sock path it can create a socket and remove a file,
+// nothing else. Every other path is
 // refused, including the /proc entries of other processes, where environments
 // live. Where the kernel offers it (ABI 4 and later) the program cannot open a
 // TCP connection or bind a TCP port, and (ABI 6 and later) cannot signal a
@@ -16,12 +17,17 @@
 // descriptors without a path: ptrace, process_vm_readv, process_vm_writev and
 // pidfd_getfd, plus io_uring, which runs its calls outside any filter.
 //
+// A --ro-fd grant is added on the descriptor itself: no path is opened, so a
+// symbolic link planted at a replaced name cannot redirect the grant, and the
+// descriptor is closed before the program starts.
+//
 // The program is started only after every restriction holds. When one of them
 // cannot be set, the program is not started and the exit status is 125. The
 // messages on stderr name no path.
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <netinet/in.h>
@@ -105,6 +111,9 @@ struct path_beneath_attr {
 struct rule {
   uint64_t access;
   const char *path;
+  // Non-negative for a --ro-fd rule: the grant is added on this descriptor
+  // itself, and `path` is unused. -1 for a path rule.
+  int fd;
 };
 
 #define MAX_RULES 64
@@ -294,18 +303,35 @@ static long restrict_self(const struct rule *rules, size_t count) {
     return -1;
   }
   for (size_t i = 0; i < count; i++) {
-    int fd = open(rules[i].path, O_PATH | O_CLOEXEC);
-    if (fd < 0) {
-      fprintf(stderr, "desk-confine: a granted path cannot be opened (%s)\n", strerror(errno));
-      close(ruleset);
-      return -1;
-    }
+    int fd;
     struct stat info;
-    if (fstat(fd, &info) != 0) {
-      fprintf(stderr, "desk-confine: a granted path cannot be read (%s)\n", strerror(errno));
-      close(fd);
-      close(ruleset);
-      return -1;
+    if (rules[i].fd >= 0) {
+      // The grant is added on the descriptor itself: no path lookup, so a
+      // symbolic link planted at a replaced name cannot redirect it.
+      fd = rules[i].fd;
+      if (fstat(fd, &info) != 0) {
+        fprintf(stderr, "desk-confine: a granted descriptor cannot be read (%s)\n", strerror(errno));
+        close(ruleset);
+        return -1;
+      }
+      if (!S_ISDIR(info.st_mode)) {
+        fprintf(stderr, "desk-confine: a granted descriptor is not a directory\n");
+        close(ruleset);
+        return -1;
+      }
+    } else {
+      fd = open(rules[i].path, O_PATH | O_CLOEXEC);
+      if (fd < 0) {
+        fprintf(stderr, "desk-confine: a granted path cannot be opened (%s)\n", strerror(errno));
+        close(ruleset);
+        return -1;
+      }
+      if (fstat(fd, &info) != 0) {
+        fprintf(stderr, "desk-confine: a granted path cannot be read (%s)\n", strerror(errno));
+        close(fd);
+        close(ruleset);
+        return -1;
+      }
     }
     struct path_beneath_attr beneath;
     memset(&beneath, 0, sizeof(beneath));
@@ -315,6 +341,8 @@ static long restrict_self(const struct rule *rules, size_t count) {
     beneath.parent_fd = fd;
     long result = syscall(__NR_landlock_add_rule, ruleset, RULE_PATH_BENEATH, &beneath, 0);
     int saved = errno;
+    // For a descriptor rule this is the caller's descriptor: closing it here
+    // keeps the confined program from inheriting the granted directory.
     close(fd);
     if (result != 0) {
       fprintf(stderr, "desk-confine: a rule cannot be added (%s)\n", strerror(saved));
@@ -355,7 +383,7 @@ static void clean_selftest(const char *scratch, const char *outside) {
 
 // The child of the selftest: restricts itself, then runs the checks.
 static int selftest_child(const char *scratch, const char *outside) {
-  struct rule rules[1] = { { MODE_RW, scratch } };
+  struct rule rules[1] = { { MODE_RW, scratch, -1 } };
   long abi = restrict_self(rules, 1);
   if (abi < 0) return 2;
   int failed = 0;
@@ -499,7 +527,7 @@ static int selftest(void) {
 }
 
 static int usage(void) {
-  fprintf(stderr, "usage: desk-confine [--rx PATH]... [--ro PATH]... [--rw PATH]... [--sock PATH]... -- PROGRAM [ARG]...\n"
+  fprintf(stderr, "usage: desk-confine [--rx PATH]... [--ro PATH]... [--ro-fd FD]... [--rw PATH]... [--sock PATH]... -- PROGRAM [ARG]...\n"
                   "       desk-confine --selftest | --abi\n");
   return EXIT_CANNOT_CONFINE;
 }
@@ -525,10 +553,14 @@ int main(int argc, char **argv) {
       break;
     }
     uint64_t access;
+    int by_fd = 0;
     if (strcmp(argv[at], "--rx") == 0) {
       access = MODE_RX;
     } else if (strcmp(argv[at], "--ro") == 0) {
       access = MODE_RO;
+    } else if (strcmp(argv[at], "--ro-fd") == 0) {
+      access = MODE_RO;
+      by_fd = 1;
     } else if (strcmp(argv[at], "--rw") == 0) {
       access = MODE_RW;
     } else if (strcmp(argv[at], "--sock") == 0) {
@@ -539,7 +571,17 @@ int main(int argc, char **argv) {
     if (at + 1 >= argc || count == MAX_RULES) return usage();
     at++;
     rules[count].access = access;
-    rules[count].path = argv[at];
+    if (by_fd) {
+      // A descriptor number: whole decimal digits only, and never negative.
+      char *end = NULL;
+      long value = strtol(argv[at], &end, 10);
+      if (end == argv[at] || *end != '\0' || value < 0 || value > INT_MAX) return usage();
+      rules[count].fd = (int)value;
+      rules[count].path = NULL;
+    } else {
+      rules[count].fd = -1;
+      rules[count].path = argv[at];
+    }
     count++;
   }
   if (at >= argc) return usage();
