@@ -47,9 +47,8 @@ export function AppHeader({ route }: { route: AppRoute }) {
   const sidebarWidth = useAppSelector((state) => state.ui.sidebarWidth);
   const sidePanelOpen = useAppSelector((state) => state.ui.sidePanelOpen);
   // The header is mounted on every signed-in page, so the live stream opens
-  // once per session and survives navigation between pages. It reads the
-  // project on screen through this argument at a turn's end.
-  const live = useEventStream(projectIdOf(route));
+  // once per session and survives navigation between pages.
+  const live = useEventStream();
 
   const projectId = projectIdOf(route);
   const projects = useProjectsQuery(undefined, { skip: projectId === null });

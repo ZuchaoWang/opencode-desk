@@ -1,4 +1,4 @@
-import { type Page, type Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { type DeskEnv, deskEnv } from "./fixtures";
 import { apiGet, control, expect, login, sendDraft, test } from "./helpers";
 
