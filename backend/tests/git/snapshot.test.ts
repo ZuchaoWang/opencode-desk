@@ -134,7 +134,7 @@ describe("snapshot", () => {
     }
     // The step and the exit status are the evidence; git's stderr, which
     // names the file and its path, is not.
-    expect(lines.join("\n")).toContain("git add failed");
+    expect(lines.join("\n")).toContain("git hash-object failed");
     expect(lines.join("\n")).toMatch(/exit 128/);
     warn.mockRestore();
     await chmod(join(dir, "locked.txt"), 0o644);

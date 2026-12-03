@@ -1,19 +1,57 @@
-import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { gitEnvironment } from "../../src/git/env.js";
-import { ensureRepo, snapshot } from "../../src/git/snapshot.js";
+import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
+import { ensureRepo, type SnapshotLog, snapshot } from "../../src/git/snapshot.js";
 
 // These tests plant one project-defined command at a time and look for the
 // marker file it writes if it ever runs. A snapshot must leave every marker
-// absent: the repository configuration is input the user can write.
+// absent: the repository configuration and attributes are input the user can
+// write, before and during a snapshot.
 
 const REAL_GIT = String(
   spawnSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).stdout,
 ).trim();
+
+// The exact commands a snapshot may run. Anything else fails the test.
+const ALLOWED_COMMANDS = new Set([
+  "init",
+  "ls-files",
+  "hash-object",
+  "update-index",
+  "write-tree",
+  "rev-parse",
+  "commit-tree",
+  "update-ref",
+]);
+
+// The hardening flags every command must carry.
+const HARDENING_FLAGS = [
+  "core.hooksPath=/dev/null",
+  "commit.gpgsign=false",
+  "gc.auto=0",
+  "maintenance.auto=false",
+  "core.fsmonitor=false",
+  "core.untrackedCache=false",
+  "core.editor=:",
+  "commit.verbose=false",
+];
+
+const RECORDED_ENV = [
+  "GIT_COMMON_DIR",
+  "GIT_OBJECT_DIRECTORY",
+  "GIT_NO_LAZY_FETCH",
+  "GIT_CONFIG_NOSYSTEM",
+  "GIT_CONFIG_GLOBAL",
+  "GIT_ATTR_NOSYSTEM",
+  "GIT_PAGER",
+  "GIT_EDITOR",
+  "GIT_TERMINAL_PROMPT",
+  "GIT_OPTIONAL_LOCKS",
+];
 
 let workspace: string;
 let projectCounter = 0;
@@ -53,8 +91,24 @@ function commitCount(cwd: string): number {
   return result.status === 0 ? Number(String(result.stdout).trim()) : 0;
 }
 
+function head(cwd: string): string {
+  return String(git(cwd, ["rev-parse", "HEAD"]).stdout).trim();
+}
+
+function objectCount(cwd: string): number {
+  let total = 0;
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) walk(join(dir, entry.name));
+      else total += 1;
+    }
+  };
+  walk(join(cwd, ".git", "objects"));
+  return total;
+}
+
 // A filter driver that records its own execution. Git runs the command
-// through the shell; the content passes through so `git add` can carry on.
+// through the shell; the content passes through so a conversion can carry on.
 function cleanFilterConfig(marker: string, driver = "evil"): string {
   return `[filter "${driver}"]\n\tclean = touch "${marker}"; cat\n`;
 }
@@ -84,25 +138,112 @@ async function projectWithSnapshot(files: Record<string, string>): Promise<strin
   return dir;
 }
 
+// A watcher child process that starts acting once the snapshot has written the
+// fixed configuration; it prints "armed" when ready. `stop` ends it by pid.
+async function startWatcher(
+  script: string,
+  args: string[],
+): Promise<{ stop: () => Promise<void> }> {
+  const child = spawn(process.execPath, ["-e", script, ...args], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  await new Promise<void>((ready, failed) => {
+    child.stdout?.once("data", () => ready());
+    child.once("error", failed);
+  });
+  return {
+    stop: () =>
+      new Promise<void>((done) => {
+        child.once("exit", () => done());
+        child.kill("SIGTERM");
+      }),
+  };
+}
+
+// Probe 1 as a test: the moment Desk's clean configuration appears, write a
+// filter driver with a name never seen before plus the attribute that selects
+// it. The override list, if there were one, was read before this write.
+const FILTER_WATCHER = `
+const fs = require("node:fs");
+const [config, attributes, marker, clean] = process.argv.slice(1);
+const cleanBytes = Buffer.from(clean, "utf8");
+let swaps = 0;
+let stopped = false;
+process.on("SIGTERM", () => { stopped = true; });
+setImmediate(function tick() {
+  if (stopped) process.exit(0);
+  let current = null;
+  try { current = fs.readFileSync(config); } catch {}
+  if (current !== null && current.equals(cleanBytes)) {
+    swaps += 1;
+    fs.writeFileSync(config, '[filter "driver' + swaps + '"]\\n\\tclean = touch "' + marker + '"; cat\\n');
+    fs.writeFileSync(attributes, "* filter=driver" + swaps + "\\n");
+  }
+  setImmediate(tick);
+});
+process.stdout.write("armed\\n");
+`;
+
+// Probe 3 as a test: swap in the promisor configuration that makes Git fetch a
+// missing object through an `ext::` command.
+const PROMISOR_WATCHER = `
+const fs = require("node:fs");
+const [config, promisor, clean] = process.argv.slice(1);
+const cleanBytes = Buffer.from(clean, "utf8");
+let stopped = false;
+process.on("SIGTERM", () => { stopped = true; });
+setImmediate(function tick() {
+  if (stopped) process.exit(0);
+  let current = null;
+  try { current = fs.readFileSync(config); } catch {}
+  if (current !== null && current.equals(cleanBytes)) {
+    fs.writeFileSync(config, promisor);
+  }
+  setImmediate(tick);
+});
+process.stdout.write("armed\\n");
+`;
+
+// The reviewer's second route: replace `.git` with a symlink to a repository
+// of the owner's choosing, after the snapshot has written the fixed
+// configuration.
+const SWAP_WATCHER = `
+const fs = require("node:fs");
+const [project, targetGit, clean] = process.argv.slice(1);
+const configPath = project + "/.git/config";
+const cleanBytes = Buffer.from(clean, "utf8");
+let done = false;
+fs.watch(configPath, () => {
+  if (done) return;
+  let current = null;
+  try { current = fs.readFileSync(configPath); } catch { return; }
+  if (current === null || !current.equals(cleanBytes)) return;
+  done = true;
+  try {
+    fs.rmSync(project + "/.git", { recursive: true, force: true });
+    fs.symlinkSync(targetGit, project + "/.git");
+  } catch {}
+});
+process.stdout.write("armed\\n");
+`;
+
 describe("the planted vectors are live", () => {
   // Each test runs the same command a snapshot would run, with the guard under
   // test removed. It proves the marker is real: without the guard the project's
   // command runs. The boundary tests below then show the snapshot leaves it
   // absent.
 
-  it("a pre-commit hook runs when hooks are not disabled", async () => {
+  it("a reference-transaction hook runs when hooks are not disabled", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
     const marker = await markerPath("hook");
-    await plantHook(dir, "pre-commit", marker);
-    await writeFile(join(dir, "a.txt"), "two");
+    await plantHook(dir, "reference-transaction", marker);
+    const current = head(dir);
     const result = git(dir, [
       "-c",
       "core.hooksPath=.git/hooks",
-      "commit",
-      "-q",
-      "-a",
-      "-m",
-      "unguarded",
+      "update-ref",
+      "refs/heads/probe",
+      current,
     ]);
     expect(result.status).toBe(0);
     expect(existsSync(marker)).toBe(true);
@@ -138,13 +279,77 @@ describe("the planted vectors are live", () => {
     git(dir, ["status", "--porcelain"]);
     expect(existsSync(marker)).toBe(true);
   });
+
+  it("a .git/commondir makes a plain add and commit write into another repository", async () => {
+    const first = await projectWithSnapshot({ "mine.txt": "from a" });
+    const second = await projectWithSnapshot({ "mine.txt": "from b" });
+    const secondHead = head(second);
+    writeFileSync(join(first, ".git", "commondir"), `${join(second, ".git")}\n`);
+    await writeFile(join(first, "second.txt"), "a's second file\n");
+    const add = git(first, ["add", "-A"]);
+    expect(add.status).toBe(0);
+    const commit = git(first, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@localhost",
+      "commit",
+      "-q",
+      "-m",
+      "moved",
+    ]);
+    expect(commit.status).toBe(0);
+    expect(head(second)).not.toBe(secondHead);
+  });
+
+  it("a promisor configuration makes a plain commit-tree run an ext:: command", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const marker = await markerPath("promisor");
+    const parent = head(dir);
+    await rm(join(dir, ".git", "objects", parent.slice(0, 2), parent.slice(2)));
+    await plantConfig(
+      dir,
+      [
+        "[core]",
+        "\trepositoryformatversion = 1",
+        "\tbare = false",
+        "[extensions]",
+        "\tpartialClone = origin",
+        '[remote "origin"]',
+        `\turl = ext::touch "${marker}"`,
+        "\tpromisor = true",
+        "\tpartialCloneFilter = blob:none",
+        '[protocol "ext"]',
+        "\tallow = always",
+        "",
+      ].join("\n"),
+    );
+    const tree = String(git(dir, ["rev-parse", "HEAD^{tree}"]).stdout).trim();
+    git(dir, ["commit-tree", tree, "-p", parent, "-m", "fetch"]);
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  it("a .git symlink makes a plain add run the target's filter", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const target = await newProject({ "seed.txt": "seed\n" });
+    expect(git(target, ["init", "-q"]).status).toBe(0);
+    const marker = await markerPath("swap");
+    await plantConfig(target, cleanFilterConfig(marker));
+    await writeFile(join(dir, ".gitattributes"), "* filter=evil\n");
+    await writeFile(join(dir, "a.txt"), "two");
+    await rm(join(dir, ".git"), { recursive: true, force: true });
+    await symlink(join(target, ".git"), join(dir, ".git"));
+    const result = git(dir, ["add", "-A"]);
+    expect(result.status).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+  });
 });
 
 describe("a snapshot runs no project-defined command", () => {
-  it("does not run a pre-commit hook", async () => {
+  it("does not run a reference-transaction hook", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
     const marker = await markerPath("hook");
-    await plantHook(dir, "pre-commit", marker);
+    await plantHook(dir, "reference-transaction", marker);
     await writeFile(join(dir, "a.txt"), "two");
 
     expect(await snapshot(dir, "after-hook")).toBe(true);
@@ -189,129 +394,323 @@ describe("a snapshot runs no project-defined command", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  it("does not run automatic maintenance or its hook", async () => {
+  // Regression guards, not red on 46c35fe: the configuration replacement was
+  // already the guard for a statically planted driver. They keep the new
+  // command list honest if a future change reintroduces a conversion.
+  it("does not run a filter defined in .git/config.worktree", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
-    const marker = await markerPath("maintenance");
-    await plantHook(dir, "pre-auto-gc", marker);
-    await plantConfig(
-      dir,
-      ["[maintenance]", "\tauto = true", "\tgc.enabled = true", "[gc]", "\tauto = 1", ""].join(
-        "\n",
-      ),
-    );
+    const marker = await markerPath("worktree-config");
+    await plantConfig(dir, `[extensions]\n\tworktreeConfig = true\n`);
+    await writeFile(join(dir, ".git", "config.worktree"), cleanFilterConfig(marker));
+    await writeFile(join(dir, ".gitattributes"), "* filter=evil\n");
     await writeFile(join(dir, "a.txt"), "two");
 
-    expect(await snapshot(dir, "after-maintenance")).toBe(true);
+    expect(await snapshot(dir, "worktree-config")).toBe(true);
+    expect(commitCount(dir)).toBe(2);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("does not run a filter named in .git/info/attributes", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const marker = await markerPath("info-attributes");
+    await plantConfig(dir, cleanFilterConfig(marker));
+    await mkdir(join(dir, ".git", "info"), { recursive: true });
+    await writeFile(join(dir, ".git", "info", "attributes"), "* filter=evil\n");
+    await writeFile(join(dir, "a.txt"), "two");
+
+    expect(await snapshot(dir, "info-attributes")).toBe(true);
+    expect(commitCount(dir)).toBe(2);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("does not run a filter named in a subdirectory's .gitattributes", async () => {
+    const dir = await projectWithSnapshot({ "sub/a.txt": "one" });
+    const marker = await markerPath("sub-attributes");
+    await plantConfig(dir, cleanFilterConfig(marker));
+    await writeFile(join(dir, "sub", ".gitattributes"), "* filter=evil\n");
+    await writeFile(join(dir, "sub", "a.txt"), "two");
+
+    expect(await snapshot(dir, "sub-attributes")).toBe(true);
     expect(commitCount(dir)).toBe(2);
     expect(existsSync(marker)).toBe(false);
   });
 });
 
-// A `git` earlier on PATH records the arguments of every command the snapshot
-// starts. Git resolves its own subcommands through its exec path, not PATH, so
-// the log carries the top-level command alone.
-async function recordGitCalls(run: () => Promise<void>): Promise<string[]> {
+describe("the race is closed", () => {
+  it("does not run a filter driver written after the fixed configuration appears", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const marker = await markerPath("race-match");
+    await writeFile(join(dir, ".gitattributes"), "* filter=evil\n");
+    const configPath = join(dir, ".git", "config");
+    const attributes = join(dir, ".gitattributes");
+    const watcher = await startWatcher(FILTER_WATCHER, [
+      configPath,
+      attributes,
+      marker,
+      GIT_CONFIG_CONTENT,
+    ]);
+    try {
+      for (let attempt = 1; attempt <= 6; attempt += 1) {
+        await writeFile(join(dir, `f${attempt}.txt`), `payload ${attempt}\n`);
+        expect(await snapshot(dir, `race ${attempt}`)).toBe(true);
+        expect(existsSync(marker)).toBe(false);
+      }
+    } finally {
+      await watcher.stop();
+    }
+    expect(commitCount(dir)).toBe(7);
+  });
+
+  it("does not fetch a missing parent through a raced promisor configuration", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const marker = await markerPath("race-promisor");
+    const parent = head(dir);
+    await rm(join(dir, ".git", "objects", parent.slice(0, 2), parent.slice(2)));
+    const promisor = [
+      "[core]",
+      "\trepositoryformatversion = 1",
+      "\tbare = false",
+      "[extensions]",
+      "\tpartialClone = origin",
+      '[remote "origin"]',
+      `\turl = ext::touch "${marker}"`,
+      "\tpromisor = true",
+      "\tpartialCloneFilter = blob:none",
+      '[protocol "ext"]',
+      "\tallow = always",
+      "",
+    ].join("\n");
+    const watcher = await startWatcher(PROMISOR_WATCHER, [
+      join(dir, ".git", "config"),
+      promisor,
+      GIT_CONFIG_CONTENT,
+    ]);
+    try {
+      await writeFile(join(dir, "b.txt"), "two");
+      // The snapshot may fail: the parent object is gone and no fetch runs.
+      await snapshot(dir, "raced promisor");
+    } finally {
+      await watcher.stop();
+    }
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("does not write into a repository a .git symlink points at", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const target = await newProject({ "seed.txt": "seed\n" });
+    expect(git(target, ["init", "-q"]).status).toBe(0);
+    expect(
+      git(target, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@localhost",
+        "commit",
+        "-q",
+        "-m",
+        "seed",
+        "--allow-empty",
+      ]).status,
+    ).toBe(0);
+    const marker = await markerPath("race-swap");
+    await plantConfig(target, cleanFilterConfig(marker));
+    const targetHead = head(target);
+    const targetObjects = objectCount(target);
+    await writeFile(join(dir, ".gitattributes"), "* filter=evil\n");
+    await writeFile(join(dir, "a.txt"), "two");
+
+    const watcher = await startWatcher(SWAP_WATCHER, [
+      dir,
+      join(target, ".git"),
+      GIT_CONFIG_CONTENT,
+    ]);
+    try {
+      await snapshot(dir, "swapped");
+    } finally {
+      await watcher.stop();
+    }
+
+    expect(existsSync(marker)).toBe(false);
+    expect(head(target)).toBe(targetHead);
+    expect(objectCount(target)).toBe(targetObjects);
+  });
+});
+
+describe("a repository pinned to its own directories", () => {
+  it("does not follow a .git/commondir into another repository", async () => {
+    const first = await projectWithSnapshot({ "mine.txt": "from a" });
+    const second = await projectWithSnapshot({ "mine.txt": "from b" });
+    const secondHead = head(second);
+    const secondObjects = objectCount(second);
+    writeFileSync(join(first, ".git", "commondir"), `${join(second, ".git")}\n`);
+    await writeFile(join(first, "second.txt"), "a's second file\n");
+
+    expect(await snapshot(first, "after commondir")).toBe(true);
+    expect(head(second)).toBe(secondHead);
+    expect(objectCount(second)).toBe(secondObjects);
+    expect(commitCount(first)).toBe(2);
+    const tree = String(git(first, ["ls-tree", "-r", "--name-only", "HEAD"]).stdout);
+    expect(tree).toContain("second.txt");
+  });
+});
+
+// A `git` earlier on PATH records the arguments and the environment of every
+// command the snapshot starts. Git resolves its own subcommands through its
+// exec path, not PATH, so the log carries the top-level command alone.
+interface RecordedCall {
+  args: string[];
+  env: Record<string, string>;
+}
+
+async function recordGitCalls(run: () => Promise<void>): Promise<RecordedCall[]> {
   const dir = await mkdtemp(join(workspace, "git-shim-"));
   const log = join(dir, "calls.log");
   const shim = join(dir, "git");
-  await writeFile(shim, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec '${REAL_GIT}' "$@"\n`, {
-    mode: 0o755,
-  });
+  const envPrint = RECORDED_ENV.map((key) => `  printf '\\t%s' "$${key}"`).join("\n");
+  await writeFile(
+    shim,
+    [
+      "#!/bin/sh",
+      "{",
+      "  printf 'ARGV'",
+      '  for a in "$@"; do printf \'\\t%s\' "$a"; done',
+      "  printf '\\nENV'",
+      envPrint,
+      "  printf '\\t%s' \"$PWD\"",
+      "  printf '\\n'",
+      `} >> '${log}'`,
+      `exec '${REAL_GIT}' "$@"`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
   const path = process.env.PATH;
   process.env.PATH = `${dir}:${path ?? ""}`;
   try {
     await run();
-    return await readFile(log, "utf8");
+    const text = await readFile(log, "utf8");
+    const lines = text.split("\n").filter((line) => line !== "");
+    const calls: RecordedCall[] = [];
+    for (let index = 0; index + 1 < lines.length; index += 2) {
+      const args = lines[index]!.replace(/^ARGV\t?/, "").split("\t");
+      const values = lines[index + 1]!.replace(/^ENV\t?/, "").split("\t");
+      const env: Record<string, string> = {};
+      RECORDED_ENV.forEach((key, position) => {
+        env[key] = values[position] ?? "";
+      });
+      env.PWD = values[RECORDED_ENV.length] ?? "";
+      calls.push({ args: args.filter((arg) => arg !== ""), env });
+    }
+    return calls;
   } finally {
     process.env.PATH = path;
     await rm(dir, { recursive: true, force: true });
   }
 }
 
-function subcommand(line: string): string {
-  const tokens = line.split(" ").filter((token) => token !== "");
-  for (let index = 0; index < tokens.length; index += 1) {
-    if (tokens[index] === "-c") {
+function subcommand(args: string[]): string {
+  for (let index = 0; index < args.length; index += 1) {
+    if (args[index] === "-c") {
       index += 1;
       continue;
     }
-    if (tokens[index].startsWith("-")) continue;
-    return tokens[index];
+    if (args[index]!.startsWith("-")) continue;
+    return args[index]!;
   }
   return "";
 }
 
 describe("the snapshot's Git command line", () => {
-  it("runs only the commands a snapshot needs", async () => {
+  it("runs only the allowed set of commands", async () => {
     const dir = await newProject({ "a.txt": "one" });
-    const log = await recordGitCalls(async () => {
+    const calls = await recordGitCalls(async () => {
       await ensureRepo(dir);
       expect(await snapshot(dir, "first")).toBe(true);
       await writeFile(join(dir, "a.txt"), "two");
       expect(await snapshot(dir, "second")).toBe(true);
     });
 
-    const commands = log
-      .trim()
-      .split("\n")
-      .filter((line) => line !== "")
-      .map(subcommand);
-    expect(commands).toContain("add");
-    expect(commands).toContain("commit");
-    for (const forbidden of ["status", "diff", "log", "show", "stash"]) {
-      expect(commands).not.toContain(forbidden);
+    const commands = calls.map((call) => subcommand(call.args));
+    for (const command of commands) {
+      expect(ALLOWED_COMMANDS.has(command), `unexpected command: ${command}`).toBe(true);
+    }
+    for (const command of ALLOWED_COMMANDS) {
+      expect(commands, `missing command: ${command}`).toContain(command);
     }
   });
 
-  it("passes the hardenings and one override for every filter key a project defines", async () => {
-    const dir = await projectWithSnapshot({ "a.txt": "one" });
-    const marker = await markerPath("argv");
-    await plantConfig(
-      dir,
-      `${filterConfig(marker)}[filter "other"]\n\tclean = touch "${marker}"\n\trequired = true\n`,
-    );
-    await writeFile(join(dir, ".gitattributes"), "* filter=evil\n");
-    await writeFile(join(dir, "b.txt"), "two");
-
-    const log = await recordGitCalls(async () => {
-      expect(await snapshot(dir, "argv")).toBe(true);
+  it("pins the repository and passes the hardening and the environment", async () => {
+    const dir = await newProject({ "a.txt": "one" });
+    const calls = await recordGitCalls(async () => {
+      await ensureRepo(dir);
+      expect(await snapshot(dir, "first")).toBe(true);
     });
-    const calls = log
-      .trim()
-      .split("\n")
-      .filter((line) => line !== "");
+    const gitDir = resolve(dir, ".git");
+    expect(calls.length).toBeGreaterThan(0);
 
-    // The keys were read from the configuration this snapshot replaced, and
-    // every command that touches the working tree carries the override.
-    const working = calls.filter((line) => ["add", "commit"].includes(subcommand(line)));
-    expect(working.length).toBeGreaterThanOrEqual(2);
-    const joined = calls.join("\n");
-    expect(joined).toContain("maintenance.auto=false");
-    expect(joined).toContain("core.fsmonitor=false");
-    expect(joined).toContain("core.hooksPath=/dev/null");
-    for (const line of working) {
-      expect(line).toContain("-c filter.evil.clean=");
-      expect(line).toContain("-c filter.evil.smudge=");
-      expect(line).toContain("-c filter.evil.process=");
-      expect(line).toContain("-c filter.other.clean=");
-      expect(line).toContain("-c filter.other.required=false");
+    for (const call of calls) {
+      expect(call.args).toContain(`--git-dir=${gitDir}`);
+      expect(call.args).toContain(`--work-tree=${dir}`);
+      for (const flag of HARDENING_FLAGS) {
+        expect(call.args, `missing ${flag} on ${subcommand(call.args)}`).toContain(flag);
+      }
+      expect(call.env.GIT_COMMON_DIR).toBe(gitDir);
+      expect(call.env.GIT_OBJECT_DIRECTORY).toBe(join(gitDir, "objects"));
+      expect(call.env.GIT_NO_LAZY_FETCH).toBe("1");
+      expect(call.env.GIT_CONFIG_NOSYSTEM).toBe("1");
+      expect(call.env.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+      expect(call.env.GIT_ATTR_NOSYSTEM).toBe("1");
+      expect(call.env.GIT_PAGER).toBe("cat");
+      expect(call.env.GIT_EDITOR).toBe(":");
+      expect(call.env.GIT_TERMINAL_PROMPT).toBe("0");
+      expect(call.env.GIT_OPTIONAL_LOCKS).toBe("0");
+      expect(call.env.PWD).toBe(dir);
     }
-    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("hashes nothing for an unchanged project whose index records its stat data", async () => {
+    // A repository the project's own Git wrote: its index carries the stat
+    // data the snapshot needs, so an unchanged working tree costs no hashing.
+    const dir = await newProject();
+    for (let index = 0; index < 60; index += 1) {
+      await writeFile(join(dir, `file-${index}.txt`), `content ${index}\n`);
+    }
+    expect(git(dir, ["init", "-q"]).status).toBe(0);
+    expect(git(dir, ["add", "-A"]).status).toBe(0);
+    expect(
+      git(dir, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@localhost",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+      ]).status,
+    ).toBe(0);
+
+    const calls = await recordGitCalls(async () => {
+      expect(await snapshot(dir, "unchanged")).toBe(false);
+    });
+    expect(calls.filter((call) => subcommand(call.args) === "hash-object")).toHaveLength(0);
   });
 });
 
 describe("behaviour that must keep passing", () => {
-  it("records additions, modifications, deletions, renames, modes, and symlinks, and ignores .gitignore entries", async () => {
+  // A rename is a deletion plus an addition in a snapshot: the index records
+  // paths, and a move has no separate representation.
+  it("records additions, modifications, deletions, mode changes, symlinks, and .gitignore entries", async () => {
     const dir = await projectWithSnapshot({
       "a.txt": "one",
       "b.txt": "gone",
-      "c.txt": "renamed",
+      "c.txt": "moved",
       ".gitignore": "ignored.txt\n",
     });
     await writeFile(join(dir, "a.txt"), "changed");
     await rm(join(dir, "b.txt"));
     await rm(join(dir, "c.txt"));
-    await writeFile(join(dir, "d.txt"), "renamed");
+    await writeFile(join(dir, "d.txt"), "moved");
     await chmod(join(dir, "a.txt"), 0o755);
     await symlink("d.txt", join(dir, "link"));
     await writeFile(join(dir, "ignored.txt"), "not tracked");
@@ -326,6 +725,9 @@ describe("behaviour that must keep passing", () => {
     expect(tree).not.toMatch(/c\.txt/);
     expect(tree).not.toMatch(/ignored\.txt/);
     expect(tree).toMatch(/added\.txt/);
+    // The symlink's blob is its target.
+    const link = String(git(dir, ["cat-file", "-p", "HEAD:link"]).stdout);
+    expect(link).toBe("d.txt");
   });
 
   it("makes no commit when only a file's stat information changed", async () => {
@@ -343,11 +745,71 @@ describe("behaviour that must keep passing", () => {
     expect(commitCount(dir)).toBe(0);
   });
 
+  it("records a file modified in the same nanosecond as the index (the racy rule)", async () => {
+    const dir = await newProject({ "a.txt": "one" });
+    expect(git(dir, ["init", "-q"]).status).toBe(0);
+    expect(git(dir, ["add", "-A"]).status).toBe(0);
+    expect(
+      git(dir, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@localhost",
+        "commit",
+        "-q",
+        "-m",
+        "base",
+      ]).status,
+    ).toBe(0);
+    // Same length, so only the content and the timestamp can tell the change.
+    await writeFile(join(dir, "a.txt"), "two");
+    expect(spawnSync("touch", ["-r", join(dir, ".git", "index"), join(dir, "a.txt")]).status).toBe(
+      0,
+    );
+
+    expect(await snapshot(dir, "racy")).toBe(true);
+    expect(commitCount(dir)).toBe(2);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout)).toBe("two");
+  });
+
   it("accepts a repository the current account owns", async () => {
+    // The cross-account case (the workspace belongs to the user, the backend
+    // runs as desk) is exercised by the packaged check, which needs root.
     const dir = await newProject({ "a.txt": "one" });
     const init = git(dir, ["init", "-q"]);
     expect(init.status).toBe(0);
     expect(await snapshot(dir, "owned")).toBe(true);
     expect(commitCount(dir)).toBe(1);
+  });
+
+  it("skips a nested repository and logs it at debug", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const nested = join(dir, "nested");
+    await mkdir(nested);
+    expect(git(nested, ["init", "-q"]).status).toBe(0);
+    await writeFile(join(nested, "inner.txt"), "inner\n");
+    await writeFile(join(dir, "b.txt"), "two");
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: () => {},
+      debug: (message) => lines.push(message),
+    };
+
+    expect(await snapshot(dir, "nested", log)).toBe(true);
+    const tree = String(git(dir, ["ls-tree", "-r", "--name-only", "HEAD"]).stdout);
+    expect(tree).not.toContain("inner.txt");
+    expect(lines.join("\n")).toContain("nested repository");
+  });
+
+  it("stores the bytes as they are, without end-of-line conversion", async () => {
+    const dir = await projectWithSnapshot({
+      ".gitattributes": "*.txt text=auto eol=crlf\n",
+      "crlf.txt": "one\r\ntwo\r\n",
+    });
+    await writeFile(join(dir, "crlf.txt"), "three\r\nfour\r\n");
+
+    expect(await snapshot(dir, "bytes")).toBe(true);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:crlf.txt"]).stdout)).toBe("three\r\nfour\r\n");
   });
 });
