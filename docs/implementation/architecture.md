@@ -215,7 +215,7 @@ Still to check on the pinned release:
 
 ### 7.2 Packaged deployment, as verified
 
-`scripts/test-deploy.sh` builds the image, starts the container the way `compose.yaml` does against a throwaway `config/` and `data/` tree, and runs its checks in the groups below, stopping at the first failure. It last ran green on this host on 2026-12-03 — 54 of 54 checks; the run log is cited in the Task 10 report.
+`scripts/test-deploy.sh` builds the image, starts the container the way `compose.yaml` does against a throwaway `config/` and `data/` tree, and runs its checks in the groups below, stopping at the first failure. It last ran green on this host on 2026-12-03: 54 of 54 checks.
 
 - **First start.** The container starts on the fresh tree and the backend answers `/api/health`.
 - **Accounts, groups, and permissions.** `desk` (1000) and `user-01`/`user-02` (1001/1002) exist as configured, `workspace-<id>` groups carry the right members, accounts have no login shell, homes and private directories carry the specified modes, the workspace carries `2770` plus the access and default ACLs for `desk` and the group, the permanent project's repository exists, and both the user and `desk` can write in the workspace.
@@ -226,9 +226,9 @@ Still to check on the pinned release:
 
 ### 7.3 Facts the image run established
 
-- **The first Office conversion is slow once per container.** A fresh container has no LibreOffice profile; the first conversion builds it and took about 60 seconds on this host. The deploy check polls for the PDF for exactly this reason. Not recorded elsewhere.
-- **Git may need a `safe.directory` exception scoped to the project**, because a repository can be owned by `desk` or by the user depending on who recreated it. Already recorded where the operator keeps the Git rules: [deploy §2.2](deploy.md#22-filesystem-permissions). One place, not two.
-- **The packaged OpenCode binary is selected for the build host's platform and CPU features.** Already recorded in [deploy's portability note](deploy.md). One place, not two.
+- **The first Office conversion is slow once per container.** A fresh container has no LibreOffice profile; the first conversion builds it and took about 60 seconds on this host. The deploy check polls for the PDF for exactly this reason.
+- **Git may need a `safe.directory` exception scoped to the project**, because a repository can be owned by `desk` or by the user depending on who recreated it. The operator's rule is in [deploy §2.2](deploy.md#22-filesystem-permissions).
+- **The packaged OpenCode binary is selected for the build host's platform and CPU features.** The operator's note is [deploy's portability note](deploy.md).
 - **One idle OpenCode server holds roughly 300 MB resident on this host**, measured during the packaged probe — the per-user cost of the one-server-per-user decision in §8.
 
 ## 8. Decisions

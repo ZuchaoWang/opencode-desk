@@ -1,6 +1,6 @@
 # Status
 
-Current stage: **implemented** against the pinned OpenCode 2.4.3. The frontend, backend, contract package, mock OpenCode server, end-to-end suite, visual captures, container image, and the packaged-deployment check all exist in the repository. The remaining work is review and release, not feature building.
+Current stage: **implemented** against the pinned OpenCode 2.4.3. The frontend, backend, contract package, mock OpenCode server, end-to-end suite, visual captures, container image, and the packaged-deployment check all exist in the repository. The reviews are done; the remaining work is release, not feature building.
 
 ## 1. What exists
 
@@ -15,9 +15,11 @@ Current stage: **implemented** against the pinned OpenCode 2.4.3. The frontend, 
 
 Ordered; each step may change the docs that follow it.
 
-1. **Whole-branch review.** The implementation was built task by task; review the tree as one product before release.
-2. **Acceptance check** of the running deployment on a clean host, using [architecture §7.2](../implementation/architecture.md#72-packaged-deployment) as the checklist.
+1. **Acceptance check** of the running deployment on a clean host, using [architecture §7.2](../implementation/architecture.md#72-packaged-deployment-as-verified) as the checklist.
+2. **Fix or accept the smaller findings in §4** before the first release.
 3. **Track the [compatibility items](../implementation/architecture.md#71-native-integration)** that 2.4.3 left open (retries, credential reload, event replay, queued messages across a crash) and re-verify everything in §7.1 whenever the OpenCode pin changes.
+
+The reviews are done: each task had its own review, and on 2026-12-03 the whole-branch review read the tree as one product. Every Important finding was fixed before its merge. The smaller findings left open are in §4.
 
 ## 3. Decisions
 
@@ -70,3 +72,15 @@ Dated, project-level, with the reason. Update an entry rather than adding a cont
 ## 4. Open questions
 
 The [compatibility checks](../implementation/architecture.md#7-compatibility-to-validate) list what 2.4.3 did not answer: automatic retries, credential reload, event replay, and queued messages across a killed server. The API contract is settled; the route tables in [api.md](../implementation/api.md) match the code. Conversation titles come from OpenCode, which generates one from the first message; the UI does not offer renaming.
+
+### Smaller findings, recorded and unfixed
+
+The task reviews and the whole-branch review found these and left them open on 2026-12-03 to keep the first release moving. Each is a candidate for the release work in §2.
+
+- A multi-file upload that fails on one file keeps the files before it and fires no change event, and the parts after it are not drained. The size limit is per file; the request as a whole has none.
+- The login limiter keys on the client address with `trustProxy` off. Behind a reverse proxy every client shares one address, so ten failures against one username lock it for everybody.
+- `redactForBrowser` is a best-effort scrub. A double-quoted value after an unquoted name keeps its tail (`key="a b"` becomes `key=[redacted] b"`), and a key under 40 characters with no known prefix stays visible.
+- A startup error that is not a configuration error ends the process through an unhandled rejection, so the log carries a stack trace instead of the one-line form.
+- The backend's reader of the OpenCode event stream holds a frame whose lines end in bare carriage returns until a newline arrives or the stream ends, and it names an event `""` when the `event:` field is empty, where the browser's reader says `message`. OpenCode ends its lines with LF and sends no empty name.
+- The new-project page takes its specific error message from a code in parentheses at the end of the backend's error sentence, so a reworded sentence falls back to the generic message.
+- Left as they are: the mock's turn timing and steer handling approximate the real server; `isInside`, `requireProject` and `statOrNull` are duplicated across modules; `App.tsx` and `routes.tsx` import each other; the reconnect backoff has no jitter; preview-cache artifacts are never evicted; a conversation summary's `updatedAt` is derived from the newest message; a 100 000-row CSV or a multi-megabyte text file blocks the main thread for seconds without a message.

@@ -20,7 +20,7 @@ Read [README.md](README.md) and [docs/index.md](docs/index.md) first. Before cha
 
 ## Current stage
 
-Implemented against the pinned OpenCode 2.4.3: the app, tests, container, and deployment checks exist. What comes next is whole-branch review and release preparation. [docs/project/status.md](docs/project/status.md) lists the current decisions and open items.
+Implemented against the pinned OpenCode 2.4.3: the app, tests, container, and deployment checks exist, and every task and the whole branch have been reviewed. What comes next is release preparation. [docs/project/status.md](docs/project/status.md) lists the current decisions and open items.
 
 ## Repository layout
 
