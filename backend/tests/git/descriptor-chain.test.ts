@@ -160,6 +160,23 @@ describe("the descriptor chain", () => {
     }
   });
 
+  it("refuses an empty, `.`, and `..` component", async () => {
+    const { root, fd } = await scratch();
+    try {
+      for (const name of [Buffer.alloc(0), Buffer.from("."), Buffer.from("..")]) {
+        await expect(openDirectoryChain(fd.fd, [name])).rejects.toThrow(/path component/);
+        await expect(lstatChain(fd.fd, [name])).rejects.toThrow(/path component/);
+        await expect(openFileChain(fd.fd, name)).rejects.toThrow(/path component/);
+      }
+      await mkdir(join(root, "a"));
+      await expect(
+        openDirectoryChain(fd.fd, [Buffer.from("a"), Buffer.from("..")]),
+      ).rejects.toThrow(/path component/);
+    } finally {
+      await fd.close();
+    }
+  });
+
   it("reports a missing path as changed, not as a failure", async () => {
     const { fd } = await scratch();
     try {

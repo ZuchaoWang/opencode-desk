@@ -5,12 +5,13 @@ import {
   lstatSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { chmod, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
 import { publishRef, readHead } from "../../src/git/publish.js";
@@ -1174,6 +1175,69 @@ describe("a symlinked directory inside .git is refused", () => {
     expect(objectCount(other)).toBe(otherObjects);
     expect(looseObjectIds(other)).not.toContain(blobIdOfContent("alternates payload\n"));
   });
+});
+
+// Every path under `dir` and the bytes of every regular file, so a test can
+// assert that a failed snapshot changed nothing at all.
+function treeOf(dir: string): string[] {
+  const entries: string[] = [];
+  const walk = (current: string, relative: string): void => {
+    for (const entry of readdirSync(current, { withFileTypes: true })) {
+      const path = join(current, entry.name);
+      const label = relative === "" ? entry.name : `${relative}/${entry.name}`;
+      if (entry.isDirectory()) {
+        entries.push(`${label}/`);
+        walk(path, label);
+      } else if (entry.isSymbolicLink()) {
+        entries.push(`${label}->${readlinkSync(path)}`);
+      } else {
+        entries.push(`${label}:${readFileSync(path, "latin1")}`);
+      }
+    }
+  };
+  walk(dir, "");
+  return entries.sort();
+}
+
+describe("a crafted HEAD cannot redirect a publish", () => {
+  // The ref's components are the owner's bytes. `.`, `..`, an empty component,
+  // a control byte, and a ref outside `refs/heads` are refused before any path
+  // is built from them; only a branch under `refs/heads/` is usable.
+  const variants: Array<[string, string]> = [
+    ["parent components", "ref: refs/heads/../../../../PWNED/refs/heads/pwned"],
+    ["a dot component", "ref: refs/heads/./master"],
+    ["an empty component", "ref: refs/heads//master"],
+    ["a control byte", "ref: refs/heads/ma\x01ster"],
+    ["a ref outside refs/heads", "ref: refs/tags/v1"],
+  ];
+  for (const [what, content] of variants) {
+    it(`refuses a HEAD whose ref has ${what}`, async () => {
+      const dir = await projectWithSnapshot({ "a.txt": "one" });
+      await writeFile(join(dir, "a.txt"), "two");
+      const sibling = join(workspace, `pwned-${basename(dir)}`);
+      await writeFile(
+        join(dir, ".git", "HEAD"),
+        `${content.replace("PWNED", basename(sibling))}\n`,
+      );
+      const before = treeOf(dir);
+      const lines: string[] = [];
+      const log: SnapshotLog = {
+        info: () => {},
+        warn: (message) => lines.push(message),
+        debug: () => {},
+      };
+
+      const result = await snapshot(dir, "crafted", log);
+      // The escaped directory is checked first: on the unfixed tree the `..`
+      // variant creates it, which is exactly what this test must catch.
+      expect(existsSync(sibling)).toBe(false);
+      expect(result).toBe(false);
+      expect(treeOf(dir)).toEqual(before);
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("the repository HEAD does not name a usable branch");
+      expect(lines[0]).not.toContain(dir);
+    });
+  }
 });
 
 describe("a raced file is read through a descriptor, never by name", () => {
