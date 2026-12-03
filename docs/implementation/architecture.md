@@ -241,7 +241,7 @@ Still to check on the pinned release:
 
 ### 7.3 Facts the image run established
 
-- **The first Office conversion is slow once per container.** A fresh container has no LibreOffice profile; the first conversion builds it and took about 60 seconds on this host. The deploy check polls for the PDF for exactly this reason.
+- **The first Office conversion is slower once per container.** A fresh container has no LibreOffice profile; the first conversion builds it. It took about 60 seconds on this host on 2026-12-03 with the file cache cold, and a few seconds on later runs with the cache warm (the deployment check's first container lived 14 seconds in all, conversion included). The deploy check polls for the PDF for exactly this reason.
 - **Git may need a `safe.directory` exception scoped to the project**, because a repository can be owned by `desk` or by the user depending on who recreated it. The operator's rule is in [deploy §2.2](deploy.md#22-filesystem-permissions).
 - **The packaged OpenCode binary is selected for the build host's platform and CPU features.** The operator's note is [deploy's portability note](deploy.md).
 - **LibreOffice ships with "High" macro security, and the image has no Java runtime.** Read from the image's `/usr/lib/libreoffice/share/registry/main.xcd` on 2026-12-03 (LibreOffice 7.4.7.2): `MacroSecurityLevel=2` (High), `DisableMacrosExecution=false`, `CheckDocumentEvents=true`, and `AllowedDocumentEventURLs` empty. Each conversion starts a fresh profile that sets `DisableMacrosExecution=true` and level `3`; LibreOffice keeps both values when it rewrites that profile during the conversion.
