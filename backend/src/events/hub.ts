@@ -24,7 +24,9 @@ import type { NativeEvent, SessionInfo } from "../opencode/shapes.js";
 import { subscribeUpstream } from "./upstream.js";
 
 export interface EventsHooks {
-  onTurnEnd?: (user: UserContext, projectDir: string, outcome: TurnOutcome) => void;
+  // A hook may return its promise so a caller (the wiring test) can await the
+  // work; the hub itself never awaits it: a turn is never held open by a hook.
+  onTurnEnd?: (user: UserContext, projectDir: string, outcome: TurnOutcome) => void | Promise<void>;
   onFileChanged?: (user: UserContext, projectDir: string | null, path: string | null) => void;
 }
 

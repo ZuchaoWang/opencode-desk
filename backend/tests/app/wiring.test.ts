@@ -101,16 +101,16 @@ describe("the Git snapshot wiring", () => {
     const hub = stubHub();
     wireGitSnapshots(hub, log);
 
-    hub.hooks.onTurnEnd?.(asUser("01"), project, "succeeded");
-
-    await eventually(() => expect(commitCount(project)).toBe(1));
+    // The hook returns its promise, so awaiting it guarantees the commit and
+    // the log line both exist before the assertions — no polling, no timing.
+    await hub.hooks.onTurnEnd?.(asUser("01"), project, "succeeded");
+    expect(commitCount(project)).toBe(1);
     expect(commitSubject(project)).toBe("Desk snapshot: turn succeeded");
     // One line per commit, naming the project and the reason: never a path,
     // never a file name.
     expect(log.infos).toEqual([`snapshot: committed Lab (turn succeeded)`]);
     // A second turn over an unchanged tree commits nothing.
-    hub.hooks.onTurnEnd?.(asUser("01"), project, "succeeded");
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await hub.hooks.onTurnEnd?.(asUser("01"), project, "succeeded");
     expect(commitCount(project)).toBe(1);
     expect(log.infos).toHaveLength(1);
   });

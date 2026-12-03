@@ -75,8 +75,10 @@ function clientErrorMessage(status: number): string {
 // fails the turn, the stream, or a request. Exported so the wiring tests can
 // pass a stub hub and observe the commits.
 export function wireGitSnapshots(hub: EventsHub, log: SnapshotLog): void {
-  hub.hooks.onTurnEnd = (_user, projectDir, outcome) => {
-    void snapshot(projectDir, `turn ${outcome}`, log);
+  // The promise is returned for the wiring test; the hub discards it, so a
+  // snapshot still never holds a turn, a stream, or a request open.
+  hub.hooks.onTurnEnd = async (_user, projectDir, outcome) => {
+    await snapshot(projectDir, `turn ${outcome}`, log);
   };
 }
 
