@@ -14,7 +14,7 @@ import {
   filesResponseSchema,
   filesUploadResponseSchema,
 } from "@desk/contract";
-import { type BaseQueryFn, createApi } from "@reduxjs/toolkit/query/react";
+import { type BaseQueryFn, createApi, type TagDescription } from "@reduxjs/toolkit/query/react";
 import type { z } from "zod";
 import { clearStoredToken, sessionExpired } from "../store/session";
 import { ApiError, apiFetch } from "./client";
@@ -204,6 +204,24 @@ export const deskApi = createApi({
     }),
   }),
 });
+
+// Every cached answer that lists a project's conversations, with the tag each
+// is held under: the sidebar's count beside each project (`projects`, tagged
+// Project/LIST), the sidebar's expanded list and the overview's count
+// (`project`, tagged Project/<id>), and the overview's list (`conversations`,
+// tagged Conversation/<id>:list). A send that starts a conversation and a
+// turn's end invalidate these, so the lists hold the conversation without a
+// reload; a list with no subscriber at that moment applies the invalidation
+// when it is next subscribed.
+export function conversationListTags(
+  projectId: string,
+): TagDescription<"Project" | "Conversation">[] {
+  return [
+    { type: "Project", id: "LIST" },
+    { type: "Project", id: projectId },
+    { type: "Conversation", id: `${projectId}:list` },
+  ];
+}
 
 export const {
   useLoginMutation,

@@ -1,8 +1,8 @@
 import type { DeskEvent, OpencodeState } from "@desk/contract";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useStore } from "react-redux";
 import { API_BASE } from "../api/client";
-import { deskApi } from "../api/deskApi";
+import { conversationListTags, deskApi } from "../api/deskApi";
 import type { RootState } from "../store";
 import { useAppDispatch, useAppSelector } from "../store";
 import {
@@ -34,12 +34,18 @@ export interface EventStreamState {
 // Connects once per authenticated session, reconnects with exponential backoff,
 // and dispatches every valid DeskEvent. The stream is volatile: anything missed
 // during a disconnect is recovered by reloading the open conversation.
-export function useEventStream(): EventStreamState {
+export function useEventStream(routeProjectId: string | null): EventStreamState {
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
   const token = useAppSelector((state) => state.auth.token);
   const state = useAppSelector((root) => root.connection.state);
   const opencode = useAppSelector((root) => root.connection.opencode);
+  // The effect below survives navigation, so the project on screen reaches it
+  // through a ref that every render keeps current.
+  const projectIdRef = useRef(routeProjectId);
+  useEffect(() => {
+    projectIdRef.current = routeProjectId;
+  }, [routeProjectId]);
 
   useEffect(() => {
     if (token === null) {
@@ -97,7 +103,17 @@ export function useEventStream(): EventStreamState {
         dispatch(handleEvent(event));
         // The turn ended: the stored snapshot is the source of truth and
         // replaces the text accumulated from deltas.
-        if (isTurnEnd(previous, event.conversation)) invalidateConversation(event.conversation.id);
+        if (isTurnEnd(previous, event.conversation)) {
+          invalidateConversation(event.conversation.id);
+          // What the turn changed (title, state, recency) belongs to the
+          // project's lists too, and the project on screen is the one that
+          // shows them. A list with no subscriber at this moment applies the
+          // invalidation when it is next subscribed.
+          const projectId = projectIdRef.current;
+          if (projectId !== null) {
+            dispatch(deskApi.util.invalidateTags(conversationListTags(projectId)));
+          }
+        }
         return;
       }
 
