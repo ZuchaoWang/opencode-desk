@@ -348,28 +348,47 @@ check_absent() { # check_absent <description> <path in the container>
 }
 check_absent "the planted pre-commit hook did not run" "$HOOK_MARKER"
 check_absent "the planted clean filter did not run" "$FILTER_MARKER"
-check "the snapshot rewrote the planted configuration" sudo -n docker exec "$NAME" sh -c "grep -q 'hooksPath = /dev/null' '$PROJECT_DIR/.git/config' && ! grep -q 'touch' '$PROJECT_DIR/.git/config'"
+check "the user's configuration survived the snapshot" sudo -n docker exec "$NAME" sh -c "grep -q 'planted-filter-ran' '$PROJECT_DIR/.git/config'"
 
-# The race: the owner's loop compares the configuration with the fixed one and
-# writes a filter driver with a new name plus the attribute that selects it.
+# A symlink at `.git/logs/HEAD` must not be followed: the reflog line is a
+# convenience, and the file it names belongs to the project's owner.
+REFLOG_SENTINEL="/home/user-01/workspace/.reflog-sentinel"
+exec_as user-01 "printf 'sentinel\n' > '$REFLOG_SENTINEL' && mkdir -p '$PROJECT_DIR/.git/logs' && rm -f '$PROJECT_DIR/.git/logs/HEAD' && ln -s '$REFLOG_SENTINEL' '$PROJECT_DIR/.git/logs/HEAD'" \
+  || fail "could not plant the .git/logs/HEAD symlink"
+COUNT_REFLOG_BEFORE="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD')" \
+  || fail "could not count the project's commits before the reflog plant"
+printf 'reflog plant\n' > "$WORK/reflog-plant.txt"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/reflog-plant.txt | grep -q '"name":"reflog-plant.txt"' || fail "the reflog-plant upload failed"
+COUNT_REFLOG_AFTER=""
+for _ in $(seq 1 30); do
+  COUNT_REFLOG_AFTER="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD' || true)"
+  if [ -n "$COUNT_REFLOG_AFTER" ] && [ "$COUNT_REFLOG_AFTER" = "$((COUNT_REFLOG_BEFORE + 1))" ]; then break; fi
+  sleep 1
+done
+check "the upload past a symlinked reflog committed" test "${COUNT_REFLOG_AFTER:-0}" = "$((COUNT_REFLOG_BEFORE + 1))"
+SENTINEL_CONTENT="$(exec_as_out user-01 "cat '$REFLOG_SENTINEL'" || true)"
+check "the reflog symlink was not followed" test "$SENTINEL_CONTENT" = sentinel
+check "the reflog path is still the planted symlink" sudo -n docker exec "$NAME" test -L "$PROJECT_DIR/.git/logs/HEAD"
+
+# The race: the owner's loop rewrites the configuration with a filter driver
+# and the attribute that selects it, and records each pass in a counter file so
+# the check can prove the loop was writing during the snapshot.
 RACE_MARKER="/home/user-01/workspace/.raced-filter-ran"
+RACE_COUNTER="/home/user-01/workspace/.race-count"
 RACE_STOP="/tmp/desk-race.stop"
 RACE_PID_FILE="/tmp/desk-race.pid"
-CLEAN_CONFIG="$(printf '[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\thooksPath = /dev/null')"
 {
   printf 'i=0\n'
   printf 'echo $$ > %s\n' "$RACE_PID_FILE"
   printf 'while [ ! -e %s ]; do\n' "$RACE_STOP"
   printf '  i=$((i + 1))\n'
-  printf '  current=$(cat "%s/.git/config" 2>/dev/null || true)\n' "$PROJECT_DIR"
-  printf '  if [ "$current" = "%s" ]; then\n' "$CLEAN_CONFIG"
-  printf '    printf '"'"'[filter "race%%d"]\\n\\tclean = touch "%s"; cat\\n'"'"' "$i" > "%s/.git/config"\n' "$RACE_MARKER" "$PROJECT_DIR"
-  printf '    printf '"'"'* filter=race%%d\\n'"'"' "$i" > "%s/.gitattributes"\n' "$PROJECT_DIR"
-  printf '  fi\n'
+  printf '  printf "%%s\\n" "$i" > "%s"\n' "$RACE_COUNTER"
+  printf '  printf '"'"'[filter "race%%d"]\\n\\tclean = touch "%s"; cat\\n'"'"' "$i" > "%s/.git/config"\n' "$RACE_MARKER" "$PROJECT_DIR"
+  printf '  printf '"'"'* filter=race%%d\\n'"'"' "$i" > "%s/.gitattributes"\n' "$PROJECT_DIR"
   printf 'done\n'
 } > "$WORK/race.sh"
 sudo -n docker cp "$WORK/race.sh" "$NAME:/tmp/desk-race.sh" >/dev/null
-exec_as user-01 "rm -f '$RACE_MARKER' '$RACE_STOP' '$RACE_PID_FILE'" || true
+exec_as user-01 "rm -f '$RACE_MARKER' '$RACE_COUNTER' '$RACE_STOP' '$RACE_PID_FILE'" || true
 sudo -n docker exec -d "$NAME" runuser -u user-01 -- sh /tmp/desk-race.sh
 RACE_PID=""
 for _ in $(seq 1 50); do
@@ -378,11 +397,22 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 [ -n "$RACE_PID" ] || fail "the race loop did not start"
+RACE_COUNT_BEFORE="$(exec_as_out user-01 "cat '$RACE_COUNTER' 2>/dev/null" | tr -d '[:space:]')"
+[ -n "$RACE_COUNT_BEFORE" ] || RACE_COUNT_BEFORE=0
 printf 'raced upload\n' > "$WORK/raced.txt"
 api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/raced.txt | grep -q '"name":"raced.txt"' || fail "the raced upload failed"
 if exec_as user-01 "kill -0 '$RACE_PID'" 2>/dev/null; then RACE_ALIVE=yes; else RACE_ALIVE=no; fi
 log "the race loop was still running when the upload answered: $RACE_ALIVE"
 check "the race loop was still running when the upload answered" test "$RACE_ALIVE" = yes
+RACE_COUNT_AFTER="$RACE_COUNT_BEFORE"
+for _ in $(seq 1 50); do
+  CURRENT="$(exec_as_out user-01 "cat '$RACE_COUNTER' 2>/dev/null" | tr -d '[:space:]')"
+  [ -n "$CURRENT" ] && RACE_COUNT_AFTER="$CURRENT"
+  if [ "${RACE_COUNT_AFTER:-0}" -gt "${RACE_COUNT_BEFORE:-0}" ]; then break; fi
+  sleep 0.2
+done
+log "the race loop's counter during the snapshot: $RACE_COUNT_BEFORE -> $RACE_COUNT_AFTER"
+check "the race loop advanced during the snapshot" test "${RACE_COUNT_AFTER:-0}" -gt "${RACE_COUNT_BEFORE:-0}"
 COUNT_RACED=""
 for _ in $(seq 1 30); do
   COUNT_RACED="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD' || true)"
@@ -394,7 +424,7 @@ log "the race loop was still running when the commit landed: $RACE_ALIVE_AT_COMM
 check "the raced upload produced a commit" test "${COUNT_RACED:-0}" -gt "$COUNT_AFTER"
 check_absent "the raced filter did not run" "$RACE_MARKER"
 exec_as user-01 "kill '$RACE_PID'" || true
-exec_as user-01 "rm -f '$RACE_MARKER' '$RACE_PID_FILE'" || true
+exec_as user-01 "rm -f '$RACE_MARKER' '$RACE_COUNTER' '$RACE_PID_FILE'" || true
 # The loop may have rewritten `.gitattributes` after the raced snapshot read
 # it. One more upload settles the working tree against the repository, so the
 # recreate below is judged on a project with nothing left to commit.
