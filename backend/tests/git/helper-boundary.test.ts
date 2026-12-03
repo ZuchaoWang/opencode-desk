@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -745,7 +745,7 @@ describe("behaviour that must keep passing", () => {
     expect(commitCount(dir)).toBe(0);
   });
 
-  it("records a file modified in the same nanosecond as the index (the racy rule)", async () => {
+  it("records a file modified within the index's timestamp (the racy rule)", async () => {
     const dir = await newProject({ "a.txt": "one" });
     expect(git(dir, ["init", "-q"]).status).toBe(0);
     expect(git(dir, ["add", "-A"]).status).toBe(0);
@@ -761,11 +761,18 @@ describe("behaviour that must keep passing", () => {
         "base",
       ]).status,
     ).toBe(0);
-    // Same length, so only the content and the timestamp can tell the change.
+    // The stat data Git recorded for "one", which the overwrite below puts
+    // back: same size, same mtime, so only the content differs. The index is
+    // brought to the same timestamp, which is the window Git's racy rule
+    // guards: a matching stat entry is not trusted when the file is not older
+    // than the index.
+    const recorded = statSync(join(dir, "a.txt"), { bigint: true });
+    const stamp = `${recorded.mtimeNs / 1_000_000_000n}.${(recorded.mtimeNs % 1_000_000_000n)
+      .toString()
+      .padStart(9, "0")}`;
     await writeFile(join(dir, "a.txt"), "two");
-    expect(spawnSync("touch", ["-r", join(dir, ".git", "index"), join(dir, "a.txt")]).status).toBe(
-      0,
-    );
+    expect(spawnSync("touch", ["-d", `@${stamp}`, join(dir, "a.txt")]).status).toBe(0);
+    expect(spawnSync("touch", ["-d", `@${stamp}`, join(dir, ".git", "index")]).status).toBe(0);
 
     expect(await snapshot(dir, "racy")).toBe(true);
     expect(commitCount(dir)).toBe(2);
