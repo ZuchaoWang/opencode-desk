@@ -290,6 +290,44 @@ case "$PDF_CT" in
   *) fail "the docx preview never converted to PDF (last content type: ${PDF_CT:-none})" ;;
 esac
 
+# --- 4b. a planted Git hook and filter never run ---------------------------------------
+# The project's own account owns the workspace and can write the repository
+# configuration and hooks, so both are project-controlled input. Plant one of
+# each, then upload a file: the snapshot must commit and leave no marker.
+PROJECT_DIR="/home/user-01/workspace/Deploy test"
+HOOK_MARKER="/home/user-01/workspace/.planted-hook-ran"
+FILTER_MARKER="/home/user-01/workspace/.planted-filter-ran"
+COUNT_BEFORE="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD')" \
+  || fail "could not count the project's commits before planting the vectors"
+CAN_WRITE_CONFIG=no
+PLANT_FILTER="printf '[filter \"evil\"]\n\tclean = touch \"$FILTER_MARKER\"; cat\n' >> '$PROJECT_DIR/.git/config'"
+if exec_as user-01 "$PLANT_FILTER" 2>/dev/null \
+  || exec_as user-01 "rm -f '$PROJECT_DIR/.git/config' && printf '[filter \"evil\"]\n\tclean = touch \"$FILTER_MARKER\"; cat\n' > '$PROJECT_DIR/.git/config'" 2>/dev/null; then
+  CAN_WRITE_CONFIG=yes
+fi
+CAN_WRITE_HOOKS=no
+if exec_as user-01 "mkdir -p '$PROJECT_DIR/.git/hooks' && rm -f '$PROJECT_DIR/.git/hooks/pre-commit' && printf '#!/bin/sh\ntouch \"$HOOK_MARKER\"\n' > '$PROJECT_DIR/.git/hooks/pre-commit' && chmod 755 '$PROJECT_DIR/.git/hooks/pre-commit'" 2>/dev/null; then
+  CAN_WRITE_HOOKS=yes
+fi
+exec_as user-01 "printf '* filter=evil\n' > '$PROJECT_DIR/.gitattributes'" 2>/dev/null || true
+log "the user could write the repository configuration: $CAN_WRITE_CONFIG"
+log "the user could write the repository hooks: $CAN_WRITE_HOOKS"
+printf 'helper boundary\n' > "$WORK/boundary.txt"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/boundary.txt | grep -q '"name":"boundary.txt"' || fail "the boundary upload failed"
+COUNT_AFTER=""
+for _ in $(seq 1 30); do
+  COUNT_AFTER="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD' || true)"
+  if [ -n "$COUNT_AFTER" ] && [ "$COUNT_AFTER" -gt "$COUNT_BEFORE" ]; then break; fi
+  sleep 1
+done
+check "the upload after planting a hook and filter produced a commit" test "${COUNT_AFTER:-0}" -gt "$COUNT_BEFORE"
+check_absent() { # check_absent <description> <path in the container>
+  if sudo -n docker exec "$NAME" test -e "$2"; then fail "$1 (the marker exists)"; else pass "$1"; fi
+}
+check_absent "the planted pre-commit hook did not run" "$HOOK_MARKER"
+check_absent "the planted clean filter did not run" "$FILTER_MARKER"
+check "the snapshot rewrote the planted configuration" sudo -n docker exec "$NAME" sh -c "grep -q 'hooksPath = /dev/null' '$PROJECT_DIR/.git/config' && ! grep -q 'touch' '$PROJECT_DIR/.git/config'"
+
 TOKEN_02="$(api POST /api/auth/login -H 'content-type: application/json' -d '{"username":"bob","password":"test-pass-02"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 [ -n "$TOKEN_02" ] || fail "bob could not sign in"
 pass "bob signs in"
