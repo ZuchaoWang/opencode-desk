@@ -44,6 +44,10 @@ import {
 const FILE_MODE = 0o664;
 const DIRECTORY_MODE = 0o2775;
 
+// How many times the removal tolerates the entry changing under it before
+// the answer is the Desk 409. Exported for the test that pins the bound.
+export const MAX_REMOVAL_ATTEMPTS = 4;
+
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 // The name of a temporary entry next to `name`: the name with a random suffix
@@ -284,10 +288,12 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
   // `rmdir` answering ENOTDIR means a link or a regular file sits at the
   // name now, and that entry is what disappears (it is unlinked); `unlink`
   // answering EISDIR means a directory sits there now, and the walk runs
-  // once more before removing it. The flip-flop is bounded; past the bound
-  // the answer is the Desk 409, never a raw error. ENOENT stays ignored.
-  const MAX_REMOVAL_ATTEMPTS = 4;
-
+  // once more before removing it; `rmdir` answering ENOTEMPTY means an
+  // entry arrived while the walk emptied the folder, and the walk runs once
+  // more so one late file does not turn the request into an error. The
+  // flip-flop is bounded; past the bound the answer is the Desk 409, never
+  // a raw error. The account being unable to change the folder (EACCES,
+  // EPERM) is the 403 below. ENOENT stays ignored.
   async function removeEntryFinal(
     parentFd: number,
     name: string,
@@ -303,8 +309,15 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
     } catch (error) {
       const code = errorCode(error);
       if (code === "ENOENT") return;
+      if (code === "EACCES" || code === "EPERM") {
+        throw forbiddenError("this folder cannot be changed");
+      }
       if (expectDirectory && code === "ENOTDIR") {
         return removeEntryFinal(parentFd, name, false, attempt + 1);
+      }
+      if (expectDirectory && code === "ENOTEMPTY") {
+        await removeTree(parentFd, name, attempt + 1);
+        return;
       }
       if (!expectDirectory && code === "EISDIR") {
         await removeTree(parentFd, name, attempt + 1);
@@ -405,7 +418,17 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
       const suffix = randomBytes(6).toString("hex");
       const temp = temporaryName(filename, suffix);
 
-      const file = await open(fdPath(parent.fd, temp), "w", FILE_MODE);
+      let file: FileHandle;
+      try {
+        file = await open(fdPath(parent.fd, temp), "w", FILE_MODE);
+      } catch (error) {
+        // The parent was judged, so a refusal here is the account being
+        // unable to change the folder it sits in, not the path leaving.
+        if (errorCode(error) === "EACCES" || errorCode(error) === "EPERM") {
+          throw forbiddenError("this folder cannot be changed");
+        }
+        throw error;
+      }
       let written = 0;
       let tooLarge = false;
       try {
@@ -642,6 +665,12 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
           if (errorCode(error) === "EEXIST") {
             throw conflict("an entry with this name already exists");
           }
+          // The parent was judged and opened, so a refusal here is the
+          // account being unable to change it; every other refused code is
+          // the shape the checks have always answered 404 for.
+          if (errorCode(error) === "EACCES" || errorCode(error) === "EPERM") {
+            throw forbiddenError("this folder cannot be changed");
+          }
           if (refusedOpen(error)) throw notFound("this folder does not exist");
           throw error;
         }
@@ -681,6 +710,9 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
               await rename(fdPath(sourceParent.fd, sourceName), fdPath(targetParent.fd, newName));
             } catch (error) {
               if (errorCode(error) === "ENOENT") throw missing;
+              if (errorCode(error) === "EACCES" || errorCode(error) === "EPERM") {
+                throw forbiddenError("this folder cannot be changed");
+              }
               if (errorCode(error) === "EEXIST" || errorCode(error) === "ENOTEMPTY") {
                 throw conflict("an entry with this name already exists");
               }
