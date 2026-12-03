@@ -15,6 +15,7 @@ export NAME="opencode-desk-deploy-test" # used inside sh -c below
 WORK="$(mktemp -d /tmp/opencode-desk-deploy.XXXXXX)"
 PASSED=0
 CONTAINER_STARTED=0
+LINK_PLANTED=0
 
 log() { printf '%s\n' "$*"; }
 pass() { PASSED=$((PASSED + 1)); log "ok   - $*"; }
@@ -30,7 +31,12 @@ check_fails() { # the command is expected to fail
 cleanup() {
   local code=$?
   # On a failure, show the container's last log lines before removing
-  # everything; the script still leaves nothing behind.
+  # everything; the script still leaves nothing behind. A failure between
+  # planting and restoring the workspace link restores the entry first, so a
+  # kept-for-debugging tree is never judged on a linked workspace.
+  if [ "$LINK_PLANTED" = 1 ]; then
+    sudo -n docker exec "$NAME" runuser -u user-01 -- sh -c 'rm -f /home/user-01/workspace && mv /home/user-01/workspace.real /home/user-01/workspace' >/dev/null 2>&1 || true
+  fi
   if [ "$code" -ne 0 ] && [ "$CONTAINER_STARTED" = 1 ]; then
     log "the container's last 20 log lines:"
     sudo -n docker logs --tail 20 "$NAME" 2>&1 || true
@@ -460,6 +466,35 @@ done
 pass "bob's OpenCode server reports ready through the backend"
 check_fails "bob cannot see alice's project" bash -c "api GET /api/projects -H 'authorization: Bearer $TOKEN_02' | grep -q 'Deploy test'"
 check_fails "bob cannot read alice's file with his own token" curl -fsS "http://127.0.0.1:$PORT/api/projects/Deploy%20test/files/raw?path=upload.txt" -H "authorization: Bearer $TOKEN_02"
+
+# The workspace anchor: a workspace entry that is a link is not a workspace.
+# user-01's account renames the workspace and leaves a link to user-02's at
+# the old name; every route answers through the opener, so nothing of
+# user-02's is listed, served, or written, user-02's file stays intact, and
+# restoring the entry restores the projects.
+exec_as user-02 'printf "keep\n" > /home/user-02/workspace/guard.txt' \
+  || fail "could not write the guard file into user-02's workspace"
+exec_as user-01 'mv /home/user-01/workspace /home/user-01/workspace.real && ln -s /home/user-02/workspace /home/user-01/workspace' \
+  || fail "could not plant the workspace link"
+LINK_PLANTED=1
+api GET /api/projects -H "authorization: Bearer $TOKEN_01" | grep -q '"projects":\[\]' \
+  || fail "a linked workspace still listed projects"
+pass "a linked workspace lists no projects"
+api GET "/api/projects/default/files/raw?path=guard.txt" -H "authorization: Bearer $TOKEN_01" | grep -q '"error":"not_found"' \
+  || fail "a raw read through the workspace link did not answer 404"
+pass "a raw read through the workspace link answers 404"
+api POST "/api/projects/default/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/reflog-plant.txt | grep -q '"error":"not_found"' \
+  || fail "an upload through the workspace link did not answer 404"
+pass "an upload through the workspace link answers 404"
+GUARD_CONTENT="$(exec_as_out user-02 'cat /home/user-02/workspace/guard.txt' || true)"
+check "user-02's file survives the planted link" test "$GUARD_CONTENT" = keep
+exec_as user-01 'rm /home/user-01/workspace && mv /home/user-01/workspace.real /home/user-01/workspace' \
+  || fail "could not restore the workspace entry"
+LINK_PLANTED=0
+api GET /api/projects -H "authorization: Bearer $TOKEN_01" | grep -q "Deploy test" \
+  || fail "the restored workspace did not list the projects again"
+pass "the restored workspace lists the projects again"
+exec_as user-01 'rm -f /home/user-02/workspace/guard.txt' || true
 
 # --- 5. recreate with the same homes ---------------------------------------------------------
 # Six uploads reached this project: the first file, the docx, the boundary
