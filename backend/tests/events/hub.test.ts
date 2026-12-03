@@ -41,6 +41,7 @@ afterEach(async () => {
 
 type Recorded = { user: UserContext; connected: boolean };
 type TurnEnd = { user: UserContext; projectId: string; outcome: TurnOutcome };
+type ListDrop = { user: UserContext; projectId: string };
 
 type Fixture = {
   config: AppConfig;
@@ -53,6 +54,7 @@ type Fixture = {
   bob: UserContext;
   upstreamStates: Recorded[];
   turnEnds: TurnEnd[];
+  listDrops: ListDrop[];
   warnings: string[];
 };
 
@@ -175,6 +177,7 @@ async function setup(
 
   const upstreamStates: Recorded[] = [];
   const turnEnds: TurnEnd[] = [];
+  const listDrops: ListDrop[] = [];
   const warnings: string[] = [];
   const hub = new EventsHub({
     clientFor: (user) => must(clientFor.get(user.config.id), "client"),
@@ -187,6 +190,7 @@ async function setup(
   });
   openedHubs.push(hub);
   hub.hooks.onTurnEnd = (user, projectId, outcome) => turnEnds.push({ user, projectId, outcome });
+  hub.hooks.onSummaryChanged = (user, projectId) => listDrops.push({ user, projectId });
 
   if (options.failFirstEventStream === true) {
     // The next GET /api/event is dropped before it connects; the hub must
@@ -206,6 +210,7 @@ async function setup(
     bob,
     upstreamStates,
     turnEnds,
+    listDrops,
     warnings,
   };
 }
@@ -671,6 +676,106 @@ describe("events hub", () => {
       ),
     ).toBe(false);
     expect(turnEnds).toEqual([]);
+    collector.close();
+  });
+
+  // The rule the list cache hangs on: whenever the hub is about to tell the
+  // page that a root session's summary changed, the cached list of that
+  // session's project is dropped first — the turn's start, its three ends,
+  // the idle reminder, and a rename alike. A refetch that brings an unchanged
+  // summary drops nothing, and a session in no project has no list to drop.
+  it("drops a project's list when a root session's summary changes, and only then", async () => {
+    const f = await setup();
+    const lab = f.alice.projectDir("Lab");
+    const root = f.alice.workspace; // inside the workspace, in no project
+    const sessions = new Map<string, SessionInfo>([
+      ["ses_start001", sessionRecord("ses_start001", lab)],
+      ["ses_ok000001", sessionRecord("ses_ok000001", lab)],
+      ["ses_fail0001", { ...sessionRecord("ses_fail0001", lab), outcome: "failed" }],
+      ["ses_intr0001", { ...sessionRecord("ses_intr0001", lab), outcome: "interrupted" }],
+      ["ses_idle0001", sessionRecord("ses_idle0001", lab)],
+      ["ses_rename01", sessionRecord("ses_rename01", lab)],
+      ["ses_root0001", sessionRecord("ses_root0001", root)],
+    ]);
+    const events: NativeEvent[] = [
+      {
+        type: "session.execution.started",
+        data: { sessionID: "ses_start001" },
+        location: { directory: lab },
+      },
+      {
+        type: "session.execution.succeeded",
+        data: { sessionID: "ses_ok000001" },
+        location: { directory: lab },
+      },
+      {
+        type: "session.execution.failed",
+        data: { sessionID: "ses_fail0001" },
+        location: { directory: lab },
+      },
+      {
+        type: "session.execution.interrupted",
+        data: { sessionID: "ses_intr0001" },
+        location: { directory: lab },
+      },
+      { type: "session.idle", data: { sessionID: "ses_idle0001" }, location: { directory: lab } },
+      {
+        type: "session.renamed",
+        data: { sessionID: "ses_rename01", title: "Renamed" },
+        location: { directory: lab },
+      },
+      // A second idle for the unchanged session: the refetched summary is the
+      // same, so neither a second frame nor a drop follows.
+      { type: "session.idle", data: { sessionID: "ses_idle0001" }, location: { directory: lab } },
+      // A summary change in no project: the page is told, no list is dropped.
+      // It is the last event, so its frame proves the queue ran to the end.
+      {
+        type: "session.renamed",
+        data: { sessionID: "ses_root0001", title: "Root renamed" },
+        location: { directory: root },
+      },
+    ];
+    const hub = new EventsHub({
+      clientFor: () => controlledClient({ events, sessions }),
+      readinessFor: () => stubTracker(),
+      userFor: (userId) => (userId === f.alice.config.id ? f.alice : undefined),
+      projectForDirectory: (user, directory) => projectFor(user, directory),
+      log: () => {},
+      upstream: { reconnectDelayMs: () => 5 },
+    });
+    openedHubs.push(hub);
+    const collector = new Collector(hub, f.alice);
+
+    // The hub tells the page from the refetched session, not from the event's
+    // payload, so the last frame is the root session's own summary — and its
+    // arrival means every earlier event was processed before it.
+    await collector.waitFor(
+      (collected) =>
+        conversationUpdates(collected).some(
+          (event) => event.conversation.id === sessionId("ses_root0001"),
+        ),
+      "the summary of the session in no project",
+    );
+
+    // One drop per summary change in the project — the turn's start, its
+    // succeeded, failed, and interrupted ends, the idle reminder, and the
+    // rename — each naming the session's project to the user it belongs to.
+    expect(f.listDrops).toHaveLength(6);
+    expect(f.listDrops.map((drop) => drop.projectId)).toEqual([
+      "Lab",
+      "Lab",
+      "Lab",
+      "Lab",
+      "Lab",
+      "Lab",
+    ]);
+    expect(f.listDrops.every((drop) => drop.user === f.alice)).toBe(true);
+    // The unchanged refetch produced exactly one frame, not a second.
+    expect(
+      conversationUpdates(collector.events).filter(
+        (event) => event.conversation.id === sessionId("ses_idle0001"),
+      ),
+    ).toHaveLength(1);
     collector.close();
   });
 
