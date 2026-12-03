@@ -494,7 +494,7 @@ LINK_PLANTED=0
 api GET /api/projects -H "authorization: Bearer $TOKEN_01" | grep -q "Deploy test" \
   || fail "the restored workspace did not list the projects again"
 pass "the restored workspace lists the projects again"
-exec_as user-01 'rm -f /home/user-02/workspace/guard.txt' || true
+exec_as user-02 'rm -f /home/user-02/workspace/guard.txt' || true
 
 # --- 5. recreate with the same homes ---------------------------------------------------------
 # Six uploads reached this project: the first file, the docx, the boundary
