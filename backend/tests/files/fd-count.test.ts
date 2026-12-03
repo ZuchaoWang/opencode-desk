@@ -4,13 +4,14 @@
 // directory, a read's file, an upload's staged part and its parent, and the
 // project handle itself are all closed before the answer is done.
 
-import { readdirSync } from "node:fs";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { type AppConfig, appConfigSchema, loginResponseSchema } from "@desk/contract";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { hashPassword } from "../../src/auth/passwords.js";
 import { randomSecret } from "../../src/auth/tokens.js";
@@ -90,7 +91,6 @@ afterAll(async () => {
 describe("one hundred requests of each route leak no descriptor", () => {
   it("the descriptor count is the same before and after", async () => {
     const before = openDescriptors();
-
     for (let round = 0; round < 100; round += 1) {
       const listed = await app.inject({
         method: "GET",
@@ -154,5 +154,51 @@ describe("one hundred requests of each route leak no descriptor", () => {
     await settle();
     const after = openDescriptors();
     expect(after).toEqual(before);
+  });
+
+  it("an upload refused at commit leaks no descriptor and leaves no part file", async () => {
+    const before = openDescriptors();
+    mkdirSync(join(projectPath, "late"), { recursive: true });
+    const body = new PassThrough();
+    const response = app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/upload?path=late`,
+      headers: { ...auth(), "content-type": "multipart/form-data; boundary=desk" },
+      payload: body,
+    });
+    body.write(
+      "--desk\r\n" +
+        'Content-Disposition: form-data; name="files"; filename="late.txt"\r\n' +
+        "Content-Type: text/plain\r\n\r\n" +
+        "hi\r\n" +
+        "--desk\r\n",
+    );
+    await vi.waitFor(async () => {
+      const parts = readdirSync(join(projectPath, "late")).filter((name) => name.endsWith(".part"));
+      if (parts.length === 0) throw new Error("the stage has not run yet");
+      return join(projectPath, "late", parts[0] as string);
+    });
+    // The stage is committed to its held parent descriptor; renaming the
+    // folder out of the project moves that descriptor's real path outside,
+    // and the commit's judgment refuses.
+    const movedTo = join(homeRoot, "late-moved");
+    rmSync(movedTo, { recursive: true, force: true });
+    renameSync(join(projectPath, "late"), movedTo);
+    try {
+      body.write("--desk--\r\n");
+      body.end();
+      const answered = await response;
+      expect(answered.statusCode).toBe(403);
+      expect(answered.json()).toMatchObject({ error: "forbidden" });
+      // Nothing of the refused upload is left behind, and the process holds
+      // exactly the descriptors it held before.
+      expect(readdirSync(movedTo).filter((name) => name.endsWith(".part"))).toEqual([]);
+      await settle();
+      expect(openDescriptors()).toEqual(before);
+    } finally {
+      body.end();
+      await response.catch(() => {});
+      rmSync(movedTo, { recursive: true, force: true });
+    }
   });
 });

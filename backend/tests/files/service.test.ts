@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import {
   lstat,
   mkdir,
@@ -151,7 +151,7 @@ describe("staged uploads", () => {
       expect(existsSync(join(projectDir, "staged.txt"))).toBe(false);
       expect(await partNames()).toHaveLength(1);
 
-      await service.discardUploads(handle, [staged]);
+      await service.discardUploads([staged]);
       expect(await partNames()).toEqual([]);
       expect(existsSync(join(projectDir, "staged.txt"))).toBe(false);
     });
@@ -261,5 +261,231 @@ describe("symlink entries", () => {
       expect(renamed).toMatchObject({ path: "alias2.txt" });
     });
     expect(await readFile(join(projectDir, ".opencode", "secret.txt"), "utf8")).toBe("s");
+  });
+});
+
+// The removal walk and the final removal tolerate the entry changing kind
+// under them. A deterministic test cannot win that race by hand, so the
+// service takes the smallest seam — the `unlink` and `rmdir` it calls for the
+// final removal — and the injected function changes the entry's kind at the
+// moment of the call, exactly what the swap loop does.
+describe("removal of an entry that changes kind", () => {
+  it("a link planted at the name when rmdir runs is unlinked", async () => {
+    const service = createFileService({
+      rmdir: async (path) => {
+        // The walk saw a directory; by the time the rmdir runs, the account
+        // has renamed it aside and planted a link to an outside directory.
+        await rename(String(path), `${String(path)}.aside`);
+        await symlink(join(homeRoot, "outside-dir"), String(path));
+        const failure = new Error("not a directory") as NodeJS.ErrnoException;
+        failure.code = "ENOTDIR";
+        throw failure;
+      },
+    });
+    await mkdir(join(projectDir, "d"), { recursive: true });
+    await writeFile(join(projectDir, "d", "keep.txt"), "x");
+    await mkdir(join(homeRoot, "outside-dir"), { recursive: true });
+
+    await withHandle(async (handle) => {
+      await service.remove(handle, "d");
+    });
+
+    // The link is what disappeared; the walked tree survives beside it, and
+    // the outside target is untouched.
+    await expect(lstat(join(projectDir, "d"))).rejects.toMatchObject({ code: "ENOENT" });
+    expect((await lstat(join(projectDir, "d.aside"))).isDirectory()).toBe(true);
+    expect(existsSync(join(homeRoot, "outside-dir"))).toBe(true);
+    expect(existsSync(join(homeRoot, "outside-dir", ".git"))).toBe(false);
+    await rm(join(projectDir, "d.aside"), { recursive: true, force: true });
+    await rm(join(homeRoot, "outside-dir"), { recursive: true, force: true });
+  });
+
+  it("a directory planted at the name when unlink runs is walked", async () => {
+    let first = true;
+    const service = createFileService({
+      unlink: async (path) => {
+        if (!first) {
+          // The real unlink for the entries of the planted directory.
+          await rm(String(path), { force: true });
+          return;
+        }
+        first = false;
+        // The open answered ENOTDIR (a link was there); when the unlink runs,
+        // the account has replaced the link with a real directory again.
+        await rm(String(path), { force: true });
+        await mkdir(String(path), { recursive: true });
+        await writeFile(join(String(path), "late.txt"), "planted");
+        const failure = new Error("illegal operation on a directory") as NodeJS.ErrnoException;
+        failure.code = "EISDIR";
+        throw failure;
+      },
+    });
+    await symlink("/nowhere", join(projectDir, "e"));
+
+    await withHandle(async (handle) => {
+      await service.remove(handle, "e");
+    });
+
+    // The planted directory was walked once more and removed whole.
+    await expect(lstat(join(projectDir, "e"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("a name that keeps flipping answers 409 after the bounded retries", async () => {
+    let calls = 0;
+    const service = createFileService({
+      rmdir: async () => {
+        calls += 1;
+        const failure = new Error("not a directory") as NodeJS.ErrnoException;
+        failure.code = "ENOTDIR";
+        throw failure;
+      },
+      unlink: async () => {
+        calls += 1;
+        const failure = new Error("illegal operation on a directory") as NodeJS.ErrnoException;
+        failure.code = "EISDIR";
+        throw failure;
+      },
+    });
+    await mkdir(join(projectDir, "f"), { recursive: true });
+
+    await withHandle(async (handle) => {
+      await expect(service.remove(handle, "f")).rejects.toMatchObject({
+        status: 409,
+        code: "conflict",
+        message: "this entry changed while it was being removed",
+      });
+    });
+    // Bounded: the walk stops after a fixed number of flips.
+    expect(calls).toBeLessThan(12);
+  });
+});
+
+// The parent descriptor of an upload lives from the stage to the commit or
+// the discard, so a refusal at commit time can still remove the temporary
+// file, and a consumed record is inert.
+describe("staged records and their held parents", () => {
+  it("a commit refused because the folder left the project leaves no part file", async () => {
+    const service = createFileService();
+    const movedTo = join(homeRoot, "moved-away");
+    await mkdir(join(projectDir, "gone"), { recursive: true });
+    await withHandle(async (handle) => {
+      const staged = await service.stageUploaded(
+        handle,
+        "gone",
+        "report.txt",
+        Readable.from([Buffer.from("hi")]),
+        100,
+      );
+      // Between the stage and the commit the account renames the staged
+      // directory out of the project; the held descriptor pins the same
+      // inode, whose real path now lies outside the project.
+      await rename(join(projectDir, "gone"), movedTo);
+      await expect(service.commitUploads(handle, [staged])).rejects.toMatchObject({
+        status: 403,
+        code: "forbidden",
+      });
+    });
+    // The temporary file went with the refusal, through the held descriptor.
+    expect((await readdir(movedTo)).filter((name) => name.endsWith(".part"))).toEqual([]);
+    await rm(movedTo, { recursive: true, force: true });
+  });
+
+  it("a discard after a commit and a double discard are no-ops", async () => {
+    const service = createFileService();
+    await withHandle(async (handle) => {
+      const staged = await service.stageUploaded(
+        handle,
+        "",
+        "consumed.txt",
+        Readable.from([Buffer.from("hi")]),
+        100,
+      );
+      await service.commitUploads(handle, [staged]);
+      expect(await readFile(join(projectDir, "consumed.txt"), "utf8")).toBe("hi");
+
+      // The commit consumed the held descriptor; discarding is inert and
+      // must not remove the committed file nor throw on a closed descriptor.
+      await service.discardUploads([staged]);
+      await service.discardUploads([staged]);
+      expect(await readFile(join(projectDir, "consumed.txt"), "utf8")).toBe("hi");
+      await rm(join(projectDir, "consumed.txt"), { force: true });
+    });
+  });
+});
+
+// The descriptor pins the directory it opened: an ancestor renamed mid-request
+// still receives the request's writes, and a lookup judged after the rename
+// answers 403, because the produced real path no longer lies below the
+// handle's.
+describe("a handle whose directory is renamed while it is open", () => {
+  it("the pinned directory still receives writes; new opens answer 403", async () => {
+    const service = createFileService();
+    const movedTo = `${projectDir}.moved`;
+    await mkdir(join(projectDir, "sub"), { recursive: true });
+    await writeFile(join(projectDir, "sub", "note.txt"), "sub\n");
+    await withHandle(async (handle) => {
+      await rename(projectDir, movedTo);
+      try {
+        // The pinned inode still serves what it holds and receives writes,
+        // through the descriptor's own path (a read judged by name would now
+        // answer 403, and that is the rule below).
+        await writeFile(join(handle.path, "note.txt"), "01\n");
+        expect(readFileSync(`${handle.path}/note.txt`, "utf8")).toBe("01\n");
+        await mkdir(join(handle.path, "made-later"), { recursive: true });
+        expect(existsSync(join(movedTo, "made-later"))).toBe(true);
+
+        // A lookup that judges the produced descriptor after the rename
+        // refuses: the produced real path is outside the handle's.
+        await expect(service.list(handle, "sub")).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
+        });
+        await expect(service.open(handle, "note.txt")).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
+        });
+        await expect(service.open(handle, "sub/note.txt")).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
+        });
+      } finally {
+        await rename(movedTo, projectDir);
+      }
+    });
+  });
+});
+
+// The listing judges containment before the kind: an outside file and an
+// outside directory both answer 403, whatever their kinds.
+describe("listing an outside target", () => {
+  it("a link to an outside file answers 403 like a link to an outside directory", async () => {
+    const service = createFileService();
+    const outside = join(homeRoot, "listing-outside");
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, "target.txt"), "outside");
+    await symlink(join(outside, "target.txt"), join(projectDir, "to-file"));
+    await symlink(outside, join(projectDir, "to-dir"));
+
+    await withHandle(async (handle) => {
+      await expect(service.list(handle, "to-file")).rejects.toMatchObject({
+        status: 403,
+        code: "forbidden",
+      });
+      await expect(service.list(handle, "to-dir")).rejects.toMatchObject({
+        status: 403,
+        code: "forbidden",
+      });
+      // A listing whose path continues through the outside file keeps the
+      // intermediate answer: the next open fails with ENOTDIR before any
+      // judgment, exactly as an intermediate component does inside.
+      await expect(service.list(handle, "to-file/keep.txt")).rejects.toMatchObject({
+        status: 400,
+        code: "invalid_request",
+      });
+    });
+    expect(await readFile(join(outside, "target.txt"), "utf8")).toBe("outside");
+    await rm(join(projectDir, "to-file"), { force: true });
+    await rm(join(projectDir, "to-dir"), { force: true });
+    await rm(outside, { recursive: true, force: true });
   });
 });

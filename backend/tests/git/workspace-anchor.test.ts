@@ -4,13 +4,13 @@
 // a workspace whose own entry is a link is refused wholesale.
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppConfig, appConfigSchema } from "@desk/contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { userContext } from "../../src/common/config.js";
-import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
+import { gitEnvironment } from "../../src/git/env.js";
 import { catchUp, type SnapshotLog, snapshot } from "../../src/git/snapshot.js";
 
 const FIXED_FLAGS = [
@@ -279,6 +279,64 @@ describe("the snapshot window while the project's name is swapped", () => {
 
 // The startup catch-up on a workspace whose entry is a link: one warning, and
 // nothing is snapshotted anywhere.
+describe("catchUp with an unreadable or linked project entry", () => {
+  it("skips the broken entries with a warning and snapshots the rest", async () => {
+    const homeRoot = await mkdtemp(join(tmpdir(), "desk-anchor-catchup-"));
+    try {
+      const config: AppConfig = appConfigSchema.parse({
+        homeRoot,
+        users: [
+          {
+            username: "alice",
+            id: "01",
+            passwordHash: "scrypt$32768$8$1$c2FsdA==$aGFzaA==",
+            uid: 1001,
+            gid: 2001,
+            opencodeUrl: "http://127.0.0.1:4096",
+          },
+        ],
+      });
+      const alice = userContext(config, config.users[0] as (typeof config.users)[number]);
+
+      // A normal project with something to commit.
+      const ok = join(alice.workspace, "ok");
+      await mkdir(ok, { recursive: true });
+      await writeFile(join(ok, "a.txt"), "one\n");
+      expect(await snapshot(ok, "base")).toBe(true);
+      await writeFile(join(ok, "b.txt"), "two\n");
+
+      // One project the process cannot open, and one whose entry is a link
+      // to an outside directory. Neither may abort the pass.
+      const locked = join(alice.workspace, "locked");
+      await mkdir(locked, { recursive: true });
+      await chmod(locked, 0o000);
+      const outside = join(homeRoot, "outside");
+      await mkdir(outside, { recursive: true });
+      await writeFile(join(outside, "secret.txt"), "outside\n");
+      await symlink(outside, join(alice.workspace, "linked"));
+
+      const log = recorder();
+      await catchUp(alice, log);
+      try {
+        // The unreadable and the linked entries were warned about, by name,
+        // without a path; the pass went on and committed the normal project.
+        expect(log.warns).toContain("catch-up: cannot read locked (EACCES)");
+        expect(log.warns).toContain("catch-up: cannot read linked (ENOTDIR)");
+        expect(log.warns.join("\n")).not.toContain(homeRoot);
+        expect(commitCount(ok)).toBe(2);
+        // Nothing from the link's target was recorded anywhere.
+        expect(existsSync(join(outside, ".git"))).toBe(false);
+        // The process can work with the locked project again.
+        await chmod(locked, 0o755);
+      } finally {
+        await chmod(locked, 0o755);
+      }
+    } finally {
+      await rm(homeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    }
+  });
+});
+
 describe("catchUp with a linked workspace", () => {
   it("warns once and snapshots nothing", async () => {
     const homeRoot = await mkdtemp(join(tmpdir(), "desk-anchor-homes-"));

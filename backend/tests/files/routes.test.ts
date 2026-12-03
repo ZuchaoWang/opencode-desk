@@ -1,15 +1,19 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import {
   type AppConfig,
@@ -581,11 +585,12 @@ describe("file routes", () => {
         }),
         await route("DELETE", "?path=link/keep.txt"),
       ];
-      // A listing whose path continues through the link names a file, so it
-      // keeps the plain file answer (400, not a folder) — nothing is listed.
+      // A listing whose path continues through the link is judged, not
+      // kind-checked: the chain opens the outside directory and its entry,
+      // and the judgment answers 403 whatever the target is.
       const through = await route("GET", "?path=link/keep.txt");
-      expect(through.statusCode).toBe(400);
-      expect(through.json()).toMatchObject({ error: "invalid_request" });
+      expect(through.statusCode).toBe(403);
+      expect(through.json()).toMatchObject({ error: "forbidden" });
 
       // Rename cannot cross directories at all, so a rename into the link is
       // refused structurally, before any containment question arises.
@@ -630,6 +635,239 @@ describe("file routes", () => {
     } finally {
       rmSync(join(projectPath, "inside-dir"), { recursive: true, force: true });
       rmSync(join(projectPath, "alias"), { force: true });
+    }
+  });
+
+  // The link table, as the routes answer it after the anchor: the judgment
+  // runs before any kind is decided, so an existing outside target answers
+  // 403 on every route that can complete the open, a missing or dangling one
+  // 404, and rename and remove act on the link itself (200) whatever it
+  // points to. A route whose open cannot complete through a to-file link —
+  // the second component below a file answers ENOTDIR — keeps that answer.
+  it("answers the link table for every kind of outside target", async () => {
+    for (const [kind, linkTarget, exists] of [
+      ["file", join(homeRoot, "edge-file.txt"), true],
+      ["directory", join(homeRoot, "edge-dir"), true],
+      ["missing", join(homeRoot, "edge-missing"), false],
+    ] as const) {
+      mkdirSync(join(projectPath, "plain"), { recursive: true });
+      writeFileSync(join(projectPath, "plain", "in.txt"), "in\n");
+      if (kind === "directory") {
+        mkdirSync(linkTarget, { recursive: true });
+        writeFileSync(join(linkTarget, "inside.txt"), "inside\n");
+      }
+      if (kind === "file") writeFileSync(linkTarget, "outside\n");
+      await symlink(linkTarget, join(projectPath, "edge.pdf"));
+      try {
+        // The judged routes: an existing target is 403, a missing one 404.
+        const cells: [string, number, Awaited<ReturnType<typeof route>>][] = [
+          ["list", exists ? 403 : 404, await route("GET", "?path=edge.pdf")],
+          ["raw", exists ? 403 : 404, await route("GET", "/raw?path=edge.pdf")],
+          ["preview", exists ? 403 : 404, await route("GET", "/preview?path=edge.pdf")],
+          [
+            "mkdir",
+            exists ? 403 : 404,
+            await app.inject({
+              method: "POST",
+              url: `/api/projects/${PROJECT}/files/mkdir`,
+              headers: auth(aliceToken),
+              payload: { path: "edge.pdf", name: "made" },
+            }),
+          ],
+          [
+            "upload",
+            exists ? 403 : 404,
+            await upload("edge.pdf", [{ filename: "up.txt", content: "hi" }]),
+          ],
+          [
+            "rename-in",
+            exists ? 403 : 404,
+            await app.inject({
+              method: "POST",
+              url: `/api/projects/${PROJECT}/files/rename`,
+              headers: auth(aliceToken),
+              payload: { path: "edge.pdf/inside.txt", name: "moved.txt" },
+            }),
+          ],
+          ["remove-in", exists ? 403 : 404, await route("DELETE", "?path=edge.pdf/inside.txt")],
+        ];
+        for (const [cell, expected, response] of cells) {
+          expect(response.statusCode, cell).toBe(expected);
+        }
+        // A path that continues through the link: a to-directory link's
+        // entry is judged (403, or 404 when nothing exists there); a
+        // to-file link cannot complete the open (ENOTDIR keeps its answer).
+        if (kind === "directory") {
+          expect((await route("GET", "/raw?path=edge.pdf/inside.txt")).statusCode).toBe(403);
+          expect((await route("GET", "?path=edge.pdf")).statusCode).toBe(403);
+        }
+        if (kind === "file") {
+          expect((await route("GET", "/raw?path=edge.pdf/inside.txt")).statusCode).toBe(404);
+          expect((await route("GET", "?path=edge.pdf/inside.txt")).statusCode).toBe(400);
+        }
+
+        // Rename and remove act on the link itself, whatever it points to.
+        const renamed = await app.inject({
+          method: "POST",
+          url: `/api/projects/${PROJECT}/files/rename`,
+          headers: auth(aliceToken),
+          payload: { path: "edge.pdf", name: "edge-moved.pdf" },
+        });
+        expect(renamed.statusCode).toBe(200);
+        expect(lstatSync(join(projectPath, "edge-moved.pdf")).isSymbolicLink()).toBe(true);
+        const removed = await route("DELETE", "?path=edge-moved.pdf");
+        expect(removed.statusCode).toBe(204);
+
+        // A rename INTO the link is structural (rename never crosses a
+        // directory), so it answers 400 before any containment question.
+        if (exists) {
+          await symlink(linkTarget, join(projectPath, "edge.pdf"));
+          const cross = await app.inject({
+            method: "POST",
+            url: `/api/projects/${PROJECT}/files/rename`,
+            headers: auth(aliceToken),
+            payload: { path: "plain/in.txt", name: "edge.pdf/moved.txt" },
+          });
+          expect(cross.statusCode).toBe(400);
+          const planted = await route("DELETE", "?path=edge.pdf");
+          expect(planted.statusCode).toBe(204);
+        }
+      } finally {
+        rmSync(join(projectPath, "edge.pdf"), { force: true });
+        rmSync(join(projectPath, "edge-moved.pdf"), { force: true, recursive: true });
+        rmSync(linkTarget, { force: true, recursive: true });
+        rmSync(join(projectPath, "plain"), { recursive: true, force: true });
+      }
+    }
+  });
+
+  it("a dangling link answers 404 where an existing outside file answers 403", async () => {
+    // The 404 reveals only that nothing exists to open; the 403 reveals an
+    // outside target that exists. Both are Desk's words, never a raw error.
+    await symlink(join(homeRoot, "nowhere-anchor"), join(projectPath, "dangling"));
+    writeFileSync(join(homeRoot, "anchor-target.txt"), "outside\n");
+    await symlink(join(homeRoot, "anchor-target.txt"), join(projectPath, "existing"));
+    try {
+      const missing = await route("GET", "/raw?path=dangling");
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json()).toMatchObject({ error: "not_found" });
+
+      const outside = await route("GET", "/raw?path=existing");
+      expect(outside.statusCode).toBe(403);
+      expect(outside.json()).toMatchObject({ error: "forbidden" });
+    } finally {
+      rmSync(join(projectPath, "dangling"), { force: true });
+      rmSync(join(projectPath, "existing"), { force: true });
+      rmSync(join(homeRoot, "anchor-target.txt"), { force: true });
+    }
+  });
+
+  it("a socket and an over-long segment answer in Desk's words", async () => {
+    // A Unix domain socket at a path: the open in file mode answers ENXIO,
+    // which the old stat-based code answered as "not a file".
+    const socketPath = join(projectPath, "sock.pdf");
+    const server = createServer();
+    await new Promise<void>((listening) => server.listen(socketPath, listening));
+    // The socket file exists while the server listens; closing it unlinks
+    // the path, so it stays open for the requests below.
+    expect(lstatSync(socketPath).isSocket()).toBe(true);
+    const long = `${"long".repeat(64)}x`; // 257 bytes: over the filesystem's 255
+    try {
+      const raw = await route("GET", "/raw?path=sock.pdf");
+      expect(raw.statusCode).toBe(400);
+      expect(raw.json()).toMatchObject({ error: "invalid_request" });
+
+      const preview = await route("GET", "/preview?path=sock.pdf");
+      expect(preview.statusCode).toBe(400);
+      expect(preview.json()).toMatchObject({ error: "invalid_request" });
+
+      const listed = await route("GET", "?path=sock.pdf");
+      expect(listed.statusCode).toBe(400);
+      expect(listed.json()).toMatchObject({ error: "invalid_request" });
+
+      const renamed = await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/rename`,
+        headers: auth(aliceToken),
+        payload: { path: "sock.pdf", name: "sock-moved.pdf" },
+      });
+      expect(renamed.statusCode).toBe(200);
+      const removed = await route("DELETE", "?path=sock-moved.pdf");
+      expect(removed.statusCode).toBe(204);
+
+      // A segment over 255 bytes: ENAMETOOLONG, answered 404 as before.
+      writeFileSync(join(projectPath, "short.txt"), "x\n");
+      expect((await route("GET", `/raw?path=${long}`)).statusCode).toBe(404);
+      expect((await route("GET", `/preview?path=${long}.pdf`)).statusCode).toBe(404);
+      expect((await route("GET", `?path=${long}`)).statusCode).toBe(404);
+      const mkdirLong = await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/mkdir`,
+        headers: auth(aliceToken),
+        payload: { path: long, name: "made" },
+      });
+      expect(mkdirLong.statusCode).toBe(404);
+      const renameLong = await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/rename`,
+        headers: auth(aliceToken),
+        payload: { path: `${long}/a.txt`, name: "b.txt" },
+      });
+      expect(renameLong.statusCode).toBe(404);
+      expect((await route("DELETE", `?path=${long}/a.txt`)).statusCode).toBe(404);
+      expect((await route("GET", "/raw?path=short.txt")).statusCode).toBe(200);
+    } finally {
+      server.close();
+      rmSync(socketPath, { force: true });
+      rmSync(join(projectPath, "sock-moved.pdf"), { force: true });
+      rmSync(join(projectPath, "short.txt"), { force: true });
+    }
+  });
+
+  it("a commit refused between the stage and the commit leaves no part file", async () => {
+    // The staged part's parent descriptor is held from the stage to the
+    // commit; renaming the folder out of the project between the two moves
+    // its real path outside, and the commit's judgment refuses. The part is
+    // removed through the held descriptor before it closes.
+    mkdirSync(join(projectPath, "late"), { recursive: true });
+    const body = new PassThrough();
+    const response = app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/upload?path=late`,
+      headers: { ...auth(aliceToken), "content-type": "multipart/form-data; boundary=desk" },
+      payload: body,
+    });
+    body.write(
+      "--desk\r\n" +
+        'Content-Disposition: form-data; name="files"; filename="late.txt"\r\n' +
+        "Content-Type: text/plain\r\n\r\n" +
+        "hi\r\n" +
+        "--desk\r\n",
+    );
+    // The stage is done when its temporary file exists: the held parent
+    // descriptor exists from that moment on.
+    const partPath = await vi.waitFor(async () => {
+      const parts = readdirSync(join(projectPath, "late")).filter((name) => name.endsWith(".part"));
+      if (parts.length === 0) throw new Error("the stage has not run yet");
+      return join(projectPath, "late", parts[0] as string);
+    });
+    expect(readFileSync(partPath, "utf8")).toBe("hi");
+    const movedTo = join(homeRoot, "late-moved");
+    rmSync(movedTo, { recursive: true, force: true });
+    renameSync(join(projectPath, "late"), movedTo);
+    try {
+      body.write("--desk--\r\n");
+      body.end();
+      const answered = await response;
+      expect(answered.statusCode).toBe(403);
+      expect(answered.json()).toMatchObject({ error: "forbidden" });
+      expect(readdirSync(movedTo).filter((name) => name.endsWith(".part"))).toEqual([]);
+    } finally {
+      // The body ends whatever happened above: an unterminated multipart body
+      // would hold the project's upload queue forever.
+      body.end();
+      await response.catch(() => {});
+      rmSync(movedTo, { recursive: true, force: true });
     }
   });
 

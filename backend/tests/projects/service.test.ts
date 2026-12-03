@@ -4,7 +4,7 @@
 // link in its place — and nothing may then resolve, list, or create through
 // that link.
 import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppConfig, appConfigSchema } from "@desk/contract";
@@ -173,6 +173,30 @@ describe("a link at a project entry", () => {
     expect(openProject(alice, "..")).toBeNull();
     expect(openProject(alice, ".hidden")).toBeNull();
     expect(projects.resolveDir(alice, "..")).toBeNull();
+  });
+
+  it("the permanent project stays listed while its entry is a link", async () => {
+    // Old behaviour, kept: the permanent project is pushed unconditionally,
+    // so the listing still shows it and every request on it answers 404
+    // until its entry is a directory again.
+    const inside = join(alice.workspace, "sibling");
+    await mkdir(inside, { recursive: true });
+    await rename(alice.projectDir("default"), `${alice.projectDir("default")}.real`);
+    await symlink(inside, alice.projectDir("default"));
+    try {
+      const listed = await projects.list(alice);
+      const ids = listed.map((project) => project.id);
+      expect(ids[0]).toBe("default");
+      expect(ids).toContain("default.real");
+      // Every request on it still refuses.
+      expect(openProject(alice, "default")).toBeNull();
+    } finally {
+      await rm(alice.projectDir("default"), { force: true });
+      await rename(`${alice.projectDir("default")}.real`, alice.projectDir("default"));
+    }
+    await rm(join(alice.workspace, "sibling"), { recursive: true, force: true });
+    const restored = await projects.list(alice);
+    expect(restored.map((project) => project.id)).toEqual(["default"]);
   });
 });
 

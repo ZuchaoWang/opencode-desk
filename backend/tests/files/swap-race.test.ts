@@ -8,8 +8,19 @@
 // ever met the link, so the run would have proved nothing.
 
 import { type ChildProcess, spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  closeSync,
+  existsSync,
+  constants as fsC,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppConfig, appConfigSchema, loginResponseSchema } from "@desk/contract";
@@ -18,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { hashPassword } from "../../src/auth/passwords.js";
 import { randomSecret } from "../../src/auth/tokens.js";
+import { fdPath } from "../../src/common/fds.js";
 
 const OWN_FILE = "own content\n";
 const OWN_KEEP = "own keep\n";
@@ -49,6 +61,7 @@ function flip() {
     fs.renameSync(aside, entry);
   }
   swaps += 1;
+  try { fs.writeFileSync(count, String(swaps)); } catch {}
 }
 function finalize() {
   try { if (fs.lstatSync(entry).isSymbolicLink()) fs.unlinkSync(entry); } catch {}
@@ -72,9 +85,10 @@ let projectPath: string;
 let outsideDir: string;
 const children: ChildProcess[] = [];
 
-async function startLoop(entry: string): Promise<void> {
-  const aside = `${entry}.race-aside`;
-  const count = `${entry}.race-count`;
+// The aside and the count file travel with the loop: they must live outside
+// any tree the test removes mid-run (the removal races rebuild their entry
+// before every request), so the caller names them.
+async function startLoop(entry: string, aside: string, count: string): Promise<void> {
   await rm(aside, { force: true, recursive: true });
   await rm(count, { force: true });
   const child = spawn(process.execPath, ["-e", SWAP_LOOP, entry, aside, outsideDir, count], {
@@ -89,19 +103,38 @@ async function startLoop(entry: string): Promise<void> {
     child.once("error", failed);
     child.once("exit", (code) => failed(new Error(`the swap loop exited early (${code})`)));
   });
-  return 0;
 }
 
-async function stopLoop(entry: string): Promise<number> {
+async function stopLoop(count: string): Promise<number> {
   const child = children.at(-1);
   if (child === undefined || child.exitCode !== null || child.signalCode !== null) return 0;
-  const count = `${entry}.race-count`;
   await new Promise<void>((done) => {
     child.once("exit", () => done());
     child.kill("SIGTERM");
   });
   children.pop();
   return Number(readFileSync(count, "utf8"));
+}
+
+// The swap count so far, straight from the loop's file: the delta across one
+// request is what says that request met a swap.
+function swapCount(count: string): number {
+  try {
+    return Number(readFileSync(count, "utf8")) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+// The real entry back under its own name while no loop runs: a link or a file
+// at the name goes, the renamed directory comes back.
+async function settleEntry(entry: string, aside: string): Promise<void> {
+  let info: Awaited<ReturnType<typeof lstat>> | null = null;
+  try {
+    info = await lstat(entry);
+  } catch {}
+  if (info !== null && !info.isDirectory()) await rm(entry, { force: true });
+  if (!existsSync(entry) && existsSync(aside)) await rename(aside, entry);
 }
 
 function outsideEntries(): string[] {
@@ -172,8 +205,10 @@ function auth(): Record<string, string> {
 describe("a name swapped for an outside link while the file routes run", () => {
   it("raw never answers the other workspace's content", async () => {
     const entry = join(projectPath, "x");
+    const aside = `${entry}.race-aside`;
+    const count = `${entry}.race-count`;
     await writeFile(entry, OWN_FILE);
-    await startLoop(entry);
+    await startLoop(entry, aside, count);
     let hits = 0;
     let served = 0;
     try {
@@ -194,7 +229,7 @@ describe("a name swapped for an outside link while the file routes run", () => {
         }
       }
     } finally {
-      const swaps = await stopLoop(entry);
+      const swaps = await stopLoop(count);
       console.log(
         `raw race: ${ROUNDS} requests, ${served} own answers, ${hits} refusals, ${swaps} swaps`,
       );
@@ -207,9 +242,11 @@ describe("a name swapped for an outside link while the file routes run", () => {
 
   it("list never lists the other workspace's directory", async () => {
     const entry = join(projectPath, "d");
+    const aside = `${entry}.race-aside`;
+    const count = `${entry}.race-count`;
     await mkdir(entry);
     await writeFile(join(entry, "keep.txt"), OWN_KEEP);
-    await startLoop(entry);
+    await startLoop(entry, aside, count);
     let hits = 0;
     let served = 0;
     try {
@@ -232,7 +269,7 @@ describe("a name swapped for an outside link while the file routes run", () => {
         }
       }
     } finally {
-      const swaps = await stopLoop(entry);
+      const swaps = await stopLoop(count);
       console.log(
         `list race: ${ROUNDS} requests, ${served} own listings, ${hits} refusals, ${swaps} swaps`,
       );
@@ -243,9 +280,11 @@ describe("a name swapped for an outside link while the file routes run", () => {
 
   it("upload never lands in the other workspace", async () => {
     const entry = join(projectPath, "up");
+    const aside = `${entry}.race-aside`;
+    const count = `${entry}.race-count`;
     await mkdir(entry);
     await writeFile(join(entry, "keep.txt"), OWN_KEEP);
-    await startLoop(entry);
+    await startLoop(entry, aside, count);
     let hits = 0;
     let landed = 0;
     const form =
@@ -269,7 +308,7 @@ describe("a name swapped for an outside link while the file routes run", () => {
         }
       }
     } finally {
-      const swaps = await stopLoop(entry);
+      const swaps = await stopLoop(count);
       console.log(
         `upload race: ${ROUNDS} requests, ${landed} own landings, ${hits} refusals, ${swaps} swaps`,
       );
@@ -281,35 +320,122 @@ describe("a name swapped for an outside link while the file routes run", () => {
     expect(readFileSync(join(outsideDir, "secret.txt"), "utf8")).toBe(OUTSIDE_SECRET);
   });
 
-  it("remove never deletes in the other workspace", async () => {
-    const entry = join(projectPath, "gone");
-    await mkdir(entry);
-    await writeFile(join(entry, "keep.txt"), OWN_KEEP);
-    await startLoop(entry);
-    let hits = 0;
-    let removed = 0;
-    try {
-      for (let round = 0; round < ROUNDS; round += 1) {
-        const response = await app.inject({
-          method: "DELETE",
-          url: "/api/projects/p/files?path=gone/keep.txt",
-          headers: auth(),
-        });
-        expect(response.statusCode).not.toBe(500);
-        if (response.statusCode === 204) removed += 1;
-        else {
-          hits += 1;
-          expect([403, 404]).toContain(response.statusCode);
-        }
+  // The removal races rebuild their entry before every request, so most
+  // requests actually remove something and the walk itself meets the swap —
+  // at 116929c this test removed in 1 of 120 requests and never saw the
+  // walk's raw errors. Each entry runs under its own loop; the aside and the
+  // count file live outside the removed tree. The rebuild is synchronous and
+  // retries the codes the swap can produce mid-step (`ENOTDIR`, `EISDIR`,
+  // `ENOTEMPTY`, `EEXIST`): the loop and the rebuild run in parallel
+  // processes. The asserted facts stay invariants: no raw error (no 500),
+  // nothing outside the project removed, and a Desk answer for every request.
+  const rebuildEntry = (target: string, aside: string): void => {
+    // A synchronous sleep: the rebuild races a loop in another process, and a
+    // failed attempt must give that loop time to reach one of its stable
+    // windows before trying again.
+    const sleep = (ms: number): void => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+    };
+    let lastError: unknown = null;
+    for (let attempt = 0; attempt < 25; attempt += 1) {
+      let directory = -1;
+      let nested = -1;
+      try {
+        rmSync(join(projectPath, "d"), { recursive: true, force: true });
+        // The loop's renamed-aside tree goes too, so its next flip starts
+        // from the fresh entry instead of restoring an old one.
+        rmSync(aside, { recursive: true, force: true });
+        let info: ReturnType<typeof lstatSync> | null = null;
+        try {
+          info = lstatSync(target);
+        } catch {}
+        if (info !== null && !info.isDirectory()) rmSync(target, { force: true });
+        // Everything below is written through directory descriptors opened
+        // `O_NOFOLLOW`: the loop runs in another process and can plant a
+        // link at the name between this process's syscalls, and a write
+        // through the name would then land in the link's target.
+        mkdirSync(join(projectPath, "d"), { mode: 0o755 });
+        directory = openSync(
+          join(projectPath, "d"),
+          fsC.O_RDONLY | fsC.O_DIRECTORY | fsC.O_NOFOLLOW,
+        );
+        mkdirSync(fdPath(directory, "sub"), { mode: 0o755 });
+        nested = openSync(
+          fdPath(directory, "sub"),
+          fsC.O_RDONLY | fsC.O_DIRECTORY | fsC.O_NOFOLLOW,
+        );
+        writeFileSync(fdPath(directory, "keep.txt"), OWN_KEEP);
+        writeFileSync(fdPath(nested, "nested.txt"), OWN_KEEP);
+        return;
+      } catch (error) {
+        // Any failure here is the swap winning a step of this attempt: the
+        // rebuild retries, bounded, whatever the loop produced.
+        lastError = error;
+        sleep(2);
+      } finally {
+        if (directory !== -1) closeSync(directory);
+        if (nested !== -1) closeSync(nested);
       }
-    } finally {
-      const swaps = await stopLoop(entry);
-      console.log(
-        `remove race: ${ROUNDS} requests, ${removed} own removals, ${hits} refusals, ${swaps} swaps`,
-      );
     }
-    // The outside file must look exactly as it did before the run.
-    expect(readFileSync(join(outsideDir, "keep.txt"), "utf8")).toBe(OUTSIDE_KEEP);
-    expect(outsideEntries()).toEqual(["keep.txt", "secret.txt"]);
-  });
+    throw new Error("could not rebuild the entry under the swap loop", {
+      cause: lastError,
+    });
+  };
+
+  for (const target of ["d", "d/sub"]) {
+    it(`remove never deletes in the other workspace (${target})`, async () => {
+      const entry = join(projectPath, target);
+      const aside = join(projectPath, `.race-aside-${target.replace("/", "-")}`);
+      const count = join(projectPath, `.race-count-${target.replace("/", "-")}`);
+      await startLoop(entry, aside, count);
+      let hits = 0;
+      let removed = 0;
+      let withSwaps = 0;
+      let totalSwaps = 0;
+      try {
+        for (let round = 0; round < ROUNDS; round += 1) {
+          rebuildEntry(entry, aside);
+          const before = swapCount(count);
+          const response = await app.inject({
+            method: "DELETE",
+            url: `/api/projects/p/files?path=${target}`,
+            headers: auth(),
+          });
+          const after = swapCount(count);
+          if (response.statusCode === 500) {
+            console.log(`  debug ${target} round ${round}: 500 body=${response.body}`);
+          }
+          const swaps = Math.max(after - before, 0);
+          totalSwaps += swaps;
+          if (swaps > 0) withSwaps += 1;
+          if (response.statusCode !== 204 && ![403, 404, 409].includes(response.statusCode)) {
+            console.log(
+              `  debug ${target} round ${round}: status=${response.statusCode} body=${response.body}`,
+            );
+          }
+          expect(response.statusCode).not.toBe(500);
+          if (response.statusCode === 204) removed += 1;
+          else {
+            hits += 1;
+            expect([403, 404, 409]).toContain(response.statusCode);
+          }
+        }
+      } finally {
+        const swaps = await stopLoop(count);
+        console.log(
+          `remove race (${target}): ${ROUNDS} requests, ${removed} removed, ${hits} refusals, ` +
+            `${withSwaps} requests met a swap (${totalSwaps} swaps; loop total ${swaps})`,
+        );
+      }
+      expect(hits).toBeGreaterThan(0);
+      // The outside file must look exactly as it did before the run.
+      expect(readFileSync(join(outsideDir, "keep.txt"), "utf8")).toBe(OUTSIDE_KEEP);
+      expect(outsideEntries()).toEqual(["keep.txt", "secret.txt"]);
+      // The loop's aside never kept a link at the entry's name; the entry
+      // itself may be gone, because the last request may have removed it.
+      await settleEntry(entry, aside);
+      const info = await lstat(entry).catch(() => null);
+      if (info !== null) expect(info.isDirectory()).toBe(true);
+    });
+  }
 });
