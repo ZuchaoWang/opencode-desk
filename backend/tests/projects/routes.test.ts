@@ -1,10 +1,12 @@
-import { statSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { lstatSync, readdirSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, rename, rm, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AppConfig,
   appConfigSchema,
+  conversationsResponseSchema,
+  filesResponseSchema,
   loginResponseSchema,
   projectResponseSchema,
   projectsResponseSchema,
@@ -89,6 +91,19 @@ const create = (name: string): Promise<unknown> =>
     headers: { authorization: `Bearer ${aliceToken}` },
     payload: { name },
   });
+
+async function eventually(check: () => Promise<void> | void, timeoutMs = 5000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    try {
+      await check();
+      return;
+    } catch (error) {
+      if (Date.now() > deadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  }
+}
 
 describe("project routes", () => {
   it("creates a project directory and lists the default project first", async () => {
@@ -218,5 +233,184 @@ describe("project routes", () => {
     });
     expect(response.headers["content-security-policy"]).toBe(HTML_CSP);
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("the listing keeps the permanent project at 0 conversations while its entry is a link", async () => {
+    // The second project carries one conversation, so the test sees that a
+    // project that cannot be opened counts 0 without flattening the others.
+    const createdProject = (await create("other")) as { statusCode: number };
+    expect(createdProject.statusCode).toBe(201);
+    // The first send starts the readiness probe; wait for it to land.
+    await eventually(async () => {
+      const sent = await app.inject({
+        method: "POST",
+        url: "/api/projects/other/conversations",
+        headers: { authorization: `Bearer ${aliceToken}` },
+        payload: {
+          text: "the one conversation",
+          clientSessionId: "ses_anchor01",
+          clientMessageId: "msg_anchor01",
+        },
+      });
+      expect(sent.statusCode).toBe(202);
+    });
+
+    // The listing itself creates the permanent project on demand, so the
+    // test stands on its own like the others in this file. The healthy
+    // listing shows both counts as their own.
+    const healthy = await app.inject({
+      method: "GET",
+      url: "/api/projects",
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    expect(healthy.statusCode).toBe(200);
+    const healthyList = projectsResponseSchema.parse(healthy.json()).projects;
+    expect(healthyList[0]).toEqual({
+      id: "default",
+      name: "default",
+      permanent: true,
+      conversationCount: 0,
+    });
+    expect(healthyList.find((project) => project.id === "other")).toEqual({
+      id: "other",
+      name: "other",
+      permanent: false,
+      conversationCount: 1,
+    });
+
+    const workspace = join(homeRoot, "user-01", "workspace");
+    const target = join(homeRoot, "linked-target");
+    await mkdir(target, { recursive: true });
+    await rename(join(workspace, "default"), `${join(workspace, "default")}.real`);
+    await symlink(target, join(workspace, "default"));
+    try {
+      const listing = await app.inject({
+        method: "GET",
+        url: "/api/projects",
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      const other = await app.inject({
+        method: "GET",
+        url: "/api/projects/other",
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      // The point of the rule in one line: the listing and a healthy
+      // project's detail both answer 200 while the link stands.
+      expect([listing.statusCode, other.statusCode]).toEqual([200, 200]);
+      const listed = projectsResponseSchema.parse(listing.json()).projects;
+      expect(listed[0]).toEqual({
+        id: "default",
+        name: "default",
+        permanent: true,
+        conversationCount: 0,
+      });
+      expect(listed.find((project) => project.id === "other")).toEqual({
+        id: "other",
+        name: "other",
+        permanent: false,
+        conversationCount: 1,
+      });
+      const otherBody = projectResponseSchema.parse(other.json());
+      expect(otherBody.project).toEqual({
+        id: "other",
+        name: "other",
+        permanent: false,
+        conversationCount: 1,
+      });
+      expect(otherBody.conversations.map((conversation) => conversation.id)).toEqual([
+        "ses_anchor01",
+      ]);
+      // The healthy project's own conversations and files keep answering.
+      const otherConversations = await app.inject({
+        method: "GET",
+        url: "/api/projects/other/conversations",
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(otherConversations.statusCode).toBe(200);
+      expect(
+        conversationsResponseSchema
+          .parse(otherConversations.json())
+          .conversations.map((conversation) => conversation.id),
+      ).toEqual(["ses_anchor01"]);
+      const otherFiles = await app.inject({
+        method: "GET",
+        url: "/api/projects/other/files",
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(otherFiles.statusCode).toBe(200);
+      expect(filesResponseSchema.parse(otherFiles.json()).entries).toEqual([]);
+
+      // The requests on the permanent project itself refuse as before.
+      const detail = await app.inject({
+        method: "GET",
+        url: "/api/projects/default",
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(detail.statusCode).toBe(404);
+      expect(detail.json()).toEqual({
+        error: "not_found",
+        message: "this project does not exist",
+      });
+      const conversations = await app.inject({
+        method: "GET",
+        url: "/api/projects/default/conversations",
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(conversations.statusCode).toBe(404);
+      expect(conversations.json()).toEqual({
+        error: "not_found",
+        message: "this project does not exist",
+      });
+      const files = await app.inject({
+        method: "GET",
+        url: "/api/projects/default/files",
+        headers: { authorization: `Bearer ${aliceToken}` },
+      });
+      expect(files.statusCode).toBe(404);
+      expect(files.json()).toEqual({
+        error: "not_found",
+        message: "this project does not exist",
+      });
+      const recreate = await app.inject({
+        method: "POST",
+        url: "/api/projects",
+        headers: { authorization: `Bearer ${aliceToken}` },
+        payload: { name: "default" },
+      });
+      expect(recreate.statusCode).toBe(409);
+      expect(recreate.json()).toEqual({
+        error: "conflict",
+        message: "a project with this name already exists",
+      });
+
+      // The link's target holds nothing new and the entry is still the link.
+      expect(readdirSync(target)).toEqual([]);
+      expect(lstatSync(join(workspace, "default")).isSymbolicLink()).toBe(true);
+    } finally {
+      await rm(join(workspace, "default"), { force: true });
+      await rename(`${join(workspace, "default")}.real`, join(workspace, "default"));
+    }
+
+    // With the entry a directory again, the count is the project's own.
+    const restored = await app.inject({
+      method: "GET",
+      url: "/api/projects",
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    expect(restored.statusCode).toBe(200);
+    const restoredList = projectsResponseSchema.parse(restored.json()).projects;
+    expect(restoredList[0]).toEqual({
+      id: "default",
+      name: "default",
+      permanent: true,
+      conversationCount: 0,
+    });
+    expect(restoredList.find((project) => project.id === "other")).toEqual({
+      id: "other",
+      name: "other",
+      permanent: false,
+      conversationCount: 1,
+    });
+    await rm(target, { recursive: true, force: true });
   });
 });

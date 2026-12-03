@@ -49,7 +49,7 @@ A project is a directory directly under the user's workspace; its id and name ar
 type ProjectSummary = { id: string; name: string; permanent: boolean; conversationCount: number };
 ```
 
-Project names are 1–80 characters, contain no `/`, `\`, or control characters, do not start with `.`, are not `.` or `..`, and are unique ignoring case. `default` is permanent and always listed first.
+Project names are 1–80 characters, contain no `/`, `\`, or control characters, do not start with `.`, are not `.` or `..`, and are unique ignoring case. `default` is permanent and always listed first, counted at 0 conversations while its entry cannot be opened.
 
 ## 4. Conversations
 

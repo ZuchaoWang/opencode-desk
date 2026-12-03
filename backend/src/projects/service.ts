@@ -27,10 +27,11 @@ export type ProjectHandle = {
 // The only way a project directory is opened. A link at the workspace entry
 // or at the project entry is not a project — any failure answers `null`. The
 // listing keeps the permanent project visible while its entry is a link (the
-// permanent project is pushed unconditionally, so it stays in the list and
-// every request on it answers 404 until its entry is a directory again).
-// The workspace descriptor is closed before the handle is returned; only the
-// project's stays open, and `closeProject` closes it.
+// permanent project is pushed unconditionally, and a count it cannot open
+// answers 0, so it stays listed first at 0 conversations; its detail, its
+// conversations, and its files answer 404 until its entry is a directory
+// again). The workspace descriptor is closed before the handle is returned;
+// only the project's stays open, and `closeProject` closes it.
 export function openProject(user: UserContext, projectId: string): ProjectHandle | null {
   // Structural validation also refuses traversal ("..") and hidden names
   // before any path is built; `default` passes.
@@ -95,6 +96,20 @@ async function projectNames(user: UserContext): Promise<string[]> {
   }
 }
 
+// A listed project that cannot be opened has no conversations to count: the
+// counter's 404 — the opener's answer for a project whose entry is not a
+// directory — becomes 0, for that project alone, so the permanent project
+// stays listed at 0 conversations while its entry is a link. Every other
+// error propagates as before.
+async function countOrZero(count: ConversationCount, projectId: string): Promise<number> {
+  try {
+    return await count(projectId);
+  } catch (error) {
+    if (error instanceof DeskError && error.status === 404) return 0;
+    throw error;
+  }
+}
+
 export function createProjectService(): ProjectService {
   return {
     async list(user, conversationCount) {
@@ -137,7 +152,7 @@ export function createProjectService(): ProjectService {
       return Promise.all(
         summaries.map(async (project) => ({
           ...project,
-          conversationCount: await conversationCount(project.id),
+          conversationCount: await countOrZero(conversationCount, project.id),
         })),
       );
     },
