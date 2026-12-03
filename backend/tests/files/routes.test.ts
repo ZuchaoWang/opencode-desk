@@ -302,6 +302,27 @@ describe("file routes", () => {
     expect(hookCalls).toHaveLength(0);
   });
 
+  it("answers a body that stops before its closing boundary with a client error", async () => {
+    hookCalls.length = 0;
+    // One complete part, then the body ends without the closing boundary.
+    const form = multipart([{ filename: "cut-off.txt", content: "hi" }]);
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/upload?path=`,
+      headers: { ...auth(aliceToken), "content-type": form.contentType },
+      payload: form.payload.replace("------desk-test-boundary--\r\n", ""),
+    });
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({
+      error: "invalid_request",
+      message: "the multipart body is malformed or incomplete",
+    });
+    const names = readdirSync(projectPath);
+    expect(names).not.toContain("cut-off.txt");
+    expect(names.some((name) => name.endsWith(".part"))).toBe(false);
+    expect(hookCalls).toHaveLength(0);
+  });
+
   it("refuses a request with too many files and stages none of them", async () => {
     hookCalls.length = 0;
     const response = await upload(

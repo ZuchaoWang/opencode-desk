@@ -327,6 +327,12 @@ check "the uploaded file survived" sudo -n docker exec "$NAME" sh -c 'test -f "/
 check "the project's Git history survived the recreate" exec_as desk "test \"\$(git -c safe.directory='/home/user-01/workspace/Deploy test' -C '/home/user-01/workspace/Deploy test' rev-list --count HEAD)\" = '$COMMIT_COUNT'"
 TOKEN_01="$(api POST /api/auth/login -H 'content-type: application/json' -d '{"username":"alice","password":"test-pass-01"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 check "alice's project is still there" bash -c "api GET /api/projects -H 'authorization: Bearer $TOKEN_01' | grep -q 'Deploy test'"
+# A document larger than Fastify's 1 MiB body limit for JSON uploads under the
+# default limits: the multipart parser must not cut it at that size.
+head -c 2097152 /dev/urandom > "$WORK/report.bin"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/report.bin | grep -q '"name":"report.bin"' || fail "a 2 MiB document was refused under the default limits"
+pass "alice uploads a 2 MiB document under the default limits"
+check "the whole document landed" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %s "/home/user-01/workspace/Deploy test/report.bin")" = 2097152'
 sudo -n docker rm -f "$NAME" >/dev/null
 CONTAINER_STARTED=0
 

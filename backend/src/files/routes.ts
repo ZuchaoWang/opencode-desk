@@ -1,7 +1,6 @@
 import { basename, extname } from "node:path";
 import {
   errorCodes,
-  type FileEntry,
   fileEntryResponseSchema,
   fileEntrySchema,
   filesResponseSchema,
@@ -81,7 +80,13 @@ function requireProject(request: FastifyRequest, projects: ProjectService): stri
 }
 
 export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, opts) => {
-  await app.register(multipart);
+  // The plugin's default per-file limit is Fastify's body limit, 1 MiB here,
+  // sized for JSON bodies. Left alone it cuts every part at that size, far
+  // below `maxUploadBytes`, and ends the request with its own 413. The file
+  // writer enforces the per-file limit instead: it stops keeping bytes at the
+  // limit, drains the part so the answer is delivered, and the request stays
+  // atomic. The parser must not cut first.
+  await app.register(multipart, { limits: { fileSize: Infinity } });
 
   function notifyWrite(request: FastifyRequest, projectDir: string): void {
     try {
@@ -110,7 +115,6 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
       );
     }
 
-    const entries: FileEntry[] = [];
     const staged: StagedUpload[] = [];
     let totalBytes = 0;
     let failure: unknown = null;
@@ -149,9 +153,20 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
           part.file.resume();
         }
       }
-    } catch (error) {
-      // A broken multipart body: answer its first error like any other part's.
-      if (failure === null) failure = error;
+    } catch {
+      // The parser stopped on the body itself. When no part has failed yet,
+      // the body is unusable — incomplete or malformed — which is the client's
+      // fault: a 400 in Desk's words, never the parser's text or a 500.
+      if (failure === null) {
+        failure = new DeskError(
+          400,
+          errorCodes.invalidRequest,
+          "the multipart body is malformed or incomplete",
+        );
+      }
+      // The parser unpiped the request; read the rest so the client can finish
+      // sending and still receives the answer.
+      request.raw.resume();
     }
     if (failure !== null) {
       await opts.files.discardUploads(staged);
@@ -161,7 +176,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
       throw new DeskError(400, errorCodes.invalidRequest, "no files were uploaded");
     }
     // Nothing was visible until here: one rename pass, then one hook.
-    entries.push(...(await opts.files.commitUploads(staged)));
+    const entries = await opts.files.commitUploads(staged);
     notifyWrite(request, projectDir);
     reply.code(201);
     return filesUploadResponseSchema.parse({
