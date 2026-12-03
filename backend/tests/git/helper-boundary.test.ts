@@ -24,9 +24,26 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { confineProgram } from "../../src/common/confinement.js";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
 import { publishRef, readHead } from "../../src/git/publish.js";
 import { ensureRepo, type SnapshotLog, snapshot } from "../../src/git/snapshot.js";
+
+// For the command-line tests below, the confinement program is replaced by a
+// recorder that logs its own arguments — the rules and then the Git command
+// line — and executes the real program. Under confinement a Git shim on PATH
+// could not run, so the boundary is recorded at the program every snapshot
+// already starts. Every other test in this file uses the real program.
+const confineState = vi.hoisted(() => ({ recorder: "" }));
+vi.mock("../../src/common/confinement.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/common/confinement.js")>();
+  return {
+    ...actual,
+    confineProgram: () =>
+      confineState.recorder === "" ? actual.confineProgram() : confineState.recorder,
+  };
+});
+const REAL_CONFINE = confineProgram();
 
 // These tests plant one project-defined command at a time and look for the
 // marker file it writes if it ever runs. A snapshot must leave every marker
@@ -724,21 +741,24 @@ describe("a repository pinned to its own directories", () => {
   });
 });
 
-// A `git` earlier on PATH records the arguments and the environment of every
-// command the snapshot starts. Git resolves its own subcommands through its
-// exec path, not PATH, so the log carries the top-level command alone.
+// A recording confinement program: it logs its own arguments (the rules and
+// then Git's command line) and the environment, then executes the real
+// program. The snapshot starts this instead of the real path through the
+// module mock above, so both the rules and Git's command line are pinned.
 interface RecordedCall {
+  rules: string[];
+  program: string;
   args: string[];
   env: Record<string, string>;
 }
 
 async function recordGitCalls(run: () => Promise<void>): Promise<RecordedCall[]> {
-  const dir = await mkdtemp(join(workspace, "git-shim-"));
+  const dir = await mkdtemp(join(workspace, "confine-record-"));
   const log = join(dir, "calls.log");
-  const shim = join(dir, "git");
+  const recorder = join(dir, "desk-confine-record");
   const envPrint = RECORDED_ENV.map((key) => `  printf '\\t%s' "$${key}"`).join("\n");
   await writeFile(
-    shim,
+    recorder,
     [
       "#!/bin/sh",
       "{",
@@ -749,31 +769,42 @@ async function recordGitCalls(run: () => Promise<void>): Promise<RecordedCall[]>
       "  printf '\\t%s' \"$PWD\"",
       "  printf '\\n'",
       `} >> '${log}'`,
-      `exec '${REAL_GIT}' "$@"`,
+      `exec '${REAL_CONFINE}' "$@"`,
       "",
     ].join("\n"),
     { mode: 0o755 },
   );
-  const path = process.env.PATH;
-  process.env.PATH = `${dir}:${path ?? ""}`;
+  confineState.recorder = recorder;
   try {
     await run();
     const text = await readFile(log, "utf8");
     const lines = text.split("\n").filter((line) => line !== "");
     const calls: RecordedCall[] = [];
     for (let index = 0; index + 1 < lines.length; index += 2) {
-      const args = lines[index]!.replace(/^ARGV\t?/, "").split("\t");
+      const rawArgs = lines[index]!.replace(/^ARGV\t?/, "")
+        .split("\t")
+        .filter((arg) => arg !== "");
       const values = lines[index + 1]!.replace(/^ENV\t?/, "").split("\t");
       const env: Record<string, string> = {};
       RECORDED_ENV.forEach((key, position) => {
         env[key] = values[position] ?? "";
       });
       env.PWD = values[RECORDED_ENV.length] ?? "";
-      calls.push({ args: args.filter((arg) => arg !== ""), env });
+      const separator = rawArgs.indexOf("--");
+      expect(
+        separator,
+        `the confinement separator is missing: ${rawArgs.join(" ")}`,
+      ).toBeGreaterThan(0);
+      calls.push({
+        rules: rawArgs.slice(0, separator),
+        program: rawArgs[separator + 1] ?? "",
+        args: rawArgs.slice(separator + 2),
+        env,
+      });
     }
     return calls;
   } finally {
-    process.env.PATH = path;
+    confineState.recorder = "";
     await rm(dir, { recursive: true, force: true });
   }
 }
@@ -818,6 +849,7 @@ describe("the snapshot's Git command line", () => {
     const privateDirs = new Set<string>();
 
     for (const call of calls) {
+      expect(call.program, "the helper is not Git").toBe("git");
       const command = subcommand(call.args);
       const gitDirArg = call.args.find((arg) => arg.startsWith("--git-dir="));
       expect(gitDirArg, `missing --git-dir on ${command}`).toBeDefined();
@@ -827,6 +859,25 @@ describe("the snapshot's Git command line", () => {
       expect(existsSync(namedGitDir)).toBe(false);
       privateDirs.add(namedGitDir);
       expect(call.args).toContain(`--work-tree=${dir}`);
+      // The recorded rules are the confinement's boundary: the system
+      // directories that exist, the project read-only, the private repository
+      // writable, /dev/null, the random device, and the local timezone when
+      // they exist.
+      const systemRules = ["/usr", "/lib", "/lib64", "/bin", "/sbin"]
+        .filter((path) => existsSync(path))
+        .flatMap((path) => ["--rx", path]);
+      const expectedRules = [
+        ...systemRules,
+        "--ro",
+        dir,
+        "--rw",
+        namedGitDir,
+        "--rw",
+        "/dev/null",
+        ...(existsSync("/dev/urandom") ? ["--ro", "/dev/urandom"] : []),
+        ...(existsSync("/etc/localtime") ? ["--ro", "/etc/localtime"] : []),
+      ];
+      expect(call.rules, `unexpected rules on ${command}`).toEqual(expectedRules);
       for (const flag of HARDENING_FLAGS) {
         expect(call.args, `missing ${flag} on ${command}`).toContain(flag);
       }

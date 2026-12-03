@@ -3,6 +3,7 @@ import { type BigIntStats, realpathSync } from "node:fs";
 import { type FileHandle, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, sep } from "node:path";
+import { confineArguments, confineProgram, gitConfinementRules } from "../common/confinement.js";
 import {
   descriptorPath,
   isPathChanged,
@@ -128,27 +129,30 @@ function spawnGit(
 ): Promise<GitResult> {
   return new Promise((resolvePromise) => {
     const extraFds = options.extraFds ?? [];
-    const child = spawn(
+    // Git runs confined to this project and this snapshot's private
+    // repository. The environment, the working directory, the descriptors,
+    // and the command line below are unchanged.
+    const command = [
+      confineProgram(),
+      ...confineArguments(gitConfinementRules(workTree, gitDir)),
       "git",
-      [
-        ...HARDENING_FLAGS,
-        `--git-dir=${gitDir}`,
-        `--work-tree=${workTree}`,
-        // The workspace belongs to the user account, the backend to the `desk`
-        // account, and Git refuses a repository owned by someone else. This
-        // command trusts exactly these two paths, and nothing else.
-        "-c",
-        `safe.directory=${workTree}`,
-        "-c",
-        `safe.directory=${gitDir}`,
-        ...args,
-      ],
-      {
-        cwd: workTree,
-        env: environment,
-        stdio: ["pipe", "pipe", "pipe", ...extraFds] as StdioOptions,
-      },
-    );
+      ...HARDENING_FLAGS,
+      `--git-dir=${gitDir}`,
+      `--work-tree=${workTree}`,
+      // The workspace belongs to the user account, the backend to the `desk`
+      // account, and Git refuses a repository owned by someone else. This
+      // command trusts exactly these two paths, and nothing else.
+      "-c",
+      `safe.directory=${workTree}`,
+      "-c",
+      `safe.directory=${gitDir}`,
+      ...args,
+    ];
+    const child = spawn(command[0]!, command.slice(1), {
+      cwd: workTree,
+      env: environment,
+      stdio: ["pipe", "pipe", "pipe", ...extraFds] as StdioOptions,
+    });
     const chunks: Buffer[] = [];
     let size = 0;
     let stderr = "";

@@ -2,6 +2,7 @@ import type { AppConfig } from "@desk/contract";
 import { buildApp } from "./app.js";
 import { randomSecret } from "./auth/tokens.js";
 import { loadConfig, parsePasswordsEnv } from "./common/config.js";
+import { ConfinementError, checkConfinement } from "./common/confinement.js";
 import { ConfigError } from "./common/errors.js";
 
 const bootstrap = async (): Promise<void> => {
@@ -28,6 +29,22 @@ const bootstrap = async (): Promise<void> => {
     }
     throw error;
   }
+
+  // The helpers run confined to the project they process. Prove that the
+  // confinement holds before listening: without it the backend does not start.
+  // There is no setting or environment variable that runs a helper unconfined.
+  let confinementAbi: number;
+  try {
+    confinementAbi = checkConfinement().abi;
+  } catch (error) {
+    if (error instanceof ConfinementError) {
+      console.error(`confinement is not available: ${error.message}`);
+      for (const line of error.lines) console.error(`  ${line}`);
+      process.exit(1);
+    }
+    throw error;
+  }
+  console.log(`confinement: Landlock ABI ${confinementAbi}`);
 
   const app = await buildApp({
     config,

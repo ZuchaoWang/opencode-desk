@@ -44,6 +44,7 @@ if [ "${1:-}" != "--no-build" ]; then
   log "building the application"
   npm run build --workspace @desk/contract >/dev/null
   npm run build --workspace @desk/backend >/dev/null
+  bash scripts/build-native.sh
   # The product ships its frontend; a real deployment builds everything and
   # fails when the frontend build fails.
   npm run build --workspace @desk/frontend >/dev/null
@@ -114,6 +115,10 @@ api GET /api/health | grep -q '"ok"' || fail "backend did not answer /api/health
 
 # --- 2. accounts, groups, and permissions -----------------------------------------
 check "desk is uid 1000 gid 1000" sudo -n docker exec "$NAME" sh -c 'test "$(id -u desk)" = 1000 && test "$(id -g desk)" = 1000'
+# The helpers are confined with Landlock; the container must allow the selftest
+# and the backend must have proven it before listening.
+check "the confinement selftest passes as desk" exec_as desk '/opt/opencode-desk/backend/dist/native/desk-confine --selftest'
+check "the backend logs the confinement ABI" bash -c "sudo -n docker logs \"$NAME\" 2>&1 | grep -q 'confinement: Landlock ABI [0-9][0-9]*'"
 check "user-01 has uid 1001" sudo -n docker exec "$NAME" sh -c 'test "$(id -u user-01)" = 1001'
 check "user-02 has uid 1002" sudo -n docker exec "$NAME" sh -c 'test "$(id -u user-02)" = 1002'
 check "workspace-01 has gid 2001" sudo -n docker exec "$NAME" sh -c 'test "$(getent group workspace-01 | cut -d: -f3)" = 2001'
@@ -486,6 +491,55 @@ head -c 2097152 /dev/urandom > "$WORK/report.bin"
 api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/report.bin | grep -q '"name":"report.bin"' || fail "a 2 MiB document was refused under the default limits"
 pass "alice uploads a 2 MiB document under the default limits"
 check "the whole document landed" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %s "/home/user-01/workspace/Deploy test/report.bin")" = 2097152'
+
+# --- 5b. an object store outside the project is refused --------------------------------
+# The project's own account can write `.git/objects/info/alternates` and the
+# branch, so both are project-controlled input. Point them at a second project
+# and upload: the confined snapshot cannot read the parent's tree, so it fails
+# and publishes nothing. A control project's upload commits as always.
+log "checking that an object store outside the project is refused"
+OUTSIDE_PROJECT="/home/user-01/workspace/Outside store"
+exec_as user-01 "rm -rf '$OUTSIDE_PROJECT' && mkdir -p '$OUTSIDE_PROJECT' && git -C '$OUTSIDE_PROJECT' init -q && printf 'outside\n' > '$OUTSIDE_PROJECT/outside.txt' && git -C '$OUTSIDE_PROJECT' add -A && git -C '$OUTSIDE_PROJECT' -c user.name=Test -c user.email=test@localhost commit -q -m outside" \
+  || fail "could not create the second project with its own commit"
+OUTSIDE_COMMIT="$(exec_as_out user-01 "git -C '$OUTSIDE_PROJECT' rev-parse HEAD")" \
+  || fail "could not read the second project's commit"
+PROJECT_BRANCH="$(exec_as_out desk "git -C '$PROJECT_DIR' symbolic-ref HEAD")" \
+  || fail "could not read the project's branch"
+# The unconfined control: desk can read that commit through the alternate, so
+# the snapshot's later refusal is the confinement's, not a Unix permission.
+check "desk can read the second project's commit unconfined" exec_as desk "git -C '$OUTSIDE_PROJECT' -c safe.directory='$OUTSIDE_PROJECT' cat-file -t '$OUTSIDE_COMMIT' | grep -q commit"
+exec_as desk "mkdir -p '$PROJECT_DIR/.git/objects/info' && printf '%s\n' '$OUTSIDE_PROJECT/.git/objects' > '$PROJECT_DIR/.git/objects/info/alternates' && git -C '$PROJECT_DIR' update-ref '$PROJECT_BRANCH' '$OUTSIDE_COMMIT'" \
+  || fail "could not point the project's branch at the second project's commit"
+BRANCH_AT_OUTSIDE="$(exec_as_out desk "git -C '$PROJECT_DIR' rev-parse '$PROJECT_BRANCH'")" \
+  || fail "could not read the branch after pointing it outside"
+COUNT_AT_OUTSIDE="$(exec_as_out desk "git -C '$PROJECT_DIR' rev-list --count HEAD")" \
+  || fail "could not count the outside history"
+SNAPSHOT_FAILURES_BEFORE="$(sudo -n docker logs "$NAME" 2>&1 | grep -c 'failed for Deploy test' || true)"
+printf 'outside store\n' > "$WORK/outside-store.txt"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/outside-store.txt | grep -q '"name":"outside-store.txt"' \
+  || fail "the outside-store upload failed"
+SNAPSHOT_FAILED=no
+for _ in $(seq 1 50); do
+  SNAPSHOT_FAILURES_NOW="$(sudo -n docker logs "$NAME" 2>&1 | grep -c 'failed for Deploy test' || true)"
+  if [ "${SNAPSHOT_FAILURES_NOW:-0}" -gt "${SNAPSHOT_FAILURES_BEFORE:-0}" ]; then SNAPSHOT_FAILED=yes; break; fi
+  sleep 0.2
+done
+check "the snapshot against an outside object store was attempted and failed" test "$SNAPSHOT_FAILED" = yes
+check "the branch still names the outside commit" test "$(exec_as_out desk "git -C '$PROJECT_DIR' rev-parse '$PROJECT_BRANCH'")" = "$BRANCH_AT_OUTSIDE"
+check "no commit was published for the outside object store" test "$(exec_as_out desk "git -C '$PROJECT_DIR' rev-list --count HEAD")" = "$COUNT_AT_OUTSIDE"
+# The control: a fresh project's upload commits as always.
+api POST /api/projects -H "authorization: Bearer $TOKEN_01" -H 'content-type: application/json' -d '{"name":"Control"}' | grep -q '"name":"Control"' \
+  || fail "the control project could not be created"
+printf 'control\n' > "$WORK/control.txt"
+api POST "/api/projects/Control/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/control.txt | grep -q '"name":"control.txt"' \
+  || fail "the control upload failed"
+CONTROL_COUNT=""
+for _ in $(seq 1 30); do
+  CONTROL_COUNT="$(exec_as_out desk 'git -C "/home/user-01/workspace/Control" rev-list --count HEAD 2>/dev/null' || true)"
+  [ "$CONTROL_COUNT" = "1" ] && break
+  sleep 1
+done
+check "the control project's upload committed" test "${CONTROL_COUNT:-0}" = "1"
 sudo -n docker rm -f "$NAME" >/dev/null
 CONTAINER_STARTED=0
 

@@ -5,9 +5,24 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { DeskError } from "../../src/common/errors.js";
 import { CONVERT_TIMEOUT_MS, convertToPdf, previewKind } from "../../src/previews/convert.js";
+
+// A fake `soffice` is a script on PATH, which the real confinement would not
+// let run. The tests that fake it substitute a pass-through program that drops
+// its own arguments up to `--`; the real LibreOffice rules are proven by the
+// packaged-deployment check. The "LibreOffice installed" test below uses the
+// real program.
+const confineState = vi.hoisted(() => ({ program: "" }));
+vi.mock("../../src/common/confinement.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/common/confinement.js")>();
+  return {
+    ...actual,
+    confineProgram: () =>
+      confineState.program === "" ? actual.confineProgram() : confineState.program,
+  };
+});
 
 const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "fixtures");
 const DOCX = join(FIXTURES, "minimal.docx");
@@ -16,6 +31,7 @@ const cleanup: string[] = [];
 const savedPath = process.env.PATH;
 
 afterEach(async () => {
+  confineState.program = "";
   if (savedPath === undefined) delete process.env.PATH;
   else process.env.PATH = savedPath;
   delete process.env.DESK_TEST_SECRET;
@@ -36,6 +52,24 @@ async function tempDir(prefix: string): Promise<string> {
 async function fakeSoffice(body: string): Promise<string> {
   const dir = await tempDir("desk-fake-soffice-");
   await writeFile(join(dir, "soffice"), `#!/usr/bin/env node\n${body}`, { mode: 0o755 });
+  const passThrough = join(dir, "desk-confine-passthrough");
+  await writeFile(
+    passThrough,
+    [
+      "#!/bin/sh",
+      'while [ "$#" -gt 0 ]; do',
+      '  if [ "$1" = "--" ]; then',
+      "    shift",
+      '    exec "$@"',
+      "  fi",
+      "  shift",
+      "done",
+      "exit 125",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  confineState.program = passThrough;
   return dir;
 }
 
@@ -131,7 +165,9 @@ fs.writeFileSync(path.join(outdir, base + ".pdf"), "%PDF-1.4\\nfake\\n");
     expect(log.args).toContain("--norestore");
     expect(log.args).toContain("--convert-to");
     expect(log.args[log.args.indexOf("--convert-to") + 1]).toBe("pdf");
-    expect(log.args[log.args.indexOf("--outdir") + 1]).toBe(outdir);
+    // LibreOffice writes into the conversion's own temporary directory; Desk
+    // moves the PDF into the preview cache afterwards.
+    expect(log.args[log.args.indexOf("--outdir") + 1]).toBe(join(log.cwd, "out"));
     expect(log.args).toContain(`-env:UserInstallation=file://${log.profilePath}`);
     // The converter works on a copy inside a private temporary directory.
     expect(log.sourcePath).not.toBe(DOCX);

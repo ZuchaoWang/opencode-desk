@@ -4,4 +4,5 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 bash scripts/build-contract.sh
+bash scripts/build-native.sh
 exec npx vitest run "$@"
