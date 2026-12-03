@@ -290,6 +290,157 @@ case "$PDF_CT" in
   *) fail "the docx preview never converted to PDF (last content type: ${PDF_CT:-none})" ;;
 esac
 
+# --- 4b. the helper boundary: planted and raced Git configuration ---------------------
+# The project's own account owns the workspace and can write the repository
+# configuration, its hooks, and its attributes file, so all three are
+# project-controlled input. Plant one of each, then upload a file: the snapshot
+# must commit and leave no marker. Then race the configuration: a loop as the
+# owner rewrites `.git/config` and `.gitattributes` while another upload runs.
+PROJECT_DIR="/home/user-01/workspace/Deploy test"
+HOOK_MARKER="/home/user-01/workspace/.planted-hook-ran"
+FILTER_MARKER="/home/user-01/workspace/.planted-filter-ran"
+COUNT_BEFORE="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD')" \
+  || fail "could not count the project's commits before planting the vectors"
+CAN_WRITE_CONFIG=no
+PLANT_FILTER="printf '[filter \"evil\"]\n\tclean = touch \"$FILTER_MARKER\"; cat\n' >> '$PROJECT_DIR/.git/config'"
+if exec_as user-01 "$PLANT_FILTER" 2>/dev/null \
+  || exec_as user-01 "rm -f '$PROJECT_DIR/.git/config' && printf '[filter \"evil\"]\n\tclean = touch \"$FILTER_MARKER\"; cat\n' > '$PROJECT_DIR/.git/config'" 2>/dev/null; then
+  CAN_WRITE_CONFIG=yes
+fi
+CAN_WRITE_HOOKS=no
+if exec_as user-01 "mkdir -p '$PROJECT_DIR/.git/hooks' && rm -f '$PROJECT_DIR/.git/hooks/pre-commit' && printf '#!/bin/sh\ntouch \"$HOOK_MARKER\"\n' > '$PROJECT_DIR/.git/hooks/pre-commit' && chmod 755 '$PROJECT_DIR/.git/hooks/pre-commit'" 2>/dev/null; then
+  CAN_WRITE_HOOKS=yes
+fi
+CAN_WRITE_ATTRIBUTES=no
+if exec_as user-01 "printf '* filter=evil\n' > '$PROJECT_DIR/.gitattributes'" 2>/dev/null; then
+  CAN_WRITE_ATTRIBUTES=yes
+fi
+log "the user could write the repository configuration: $CAN_WRITE_CONFIG"
+log "the user could write the repository hooks: $CAN_WRITE_HOOKS"
+log "the user could write the attributes file: $CAN_WRITE_ATTRIBUTES"
+[ "$CAN_WRITE_ATTRIBUTES" = yes ] || fail "the user could not write the attributes file; the filter check would be vacuous"
+printf 'helper boundary\n' > "$WORK/boundary.txt"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/boundary.txt | grep -q '"name":"boundary.txt"' || fail "the boundary upload failed"
+COUNT_AFTER=""
+for _ in $(seq 1 30); do
+  COUNT_AFTER="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD' || true)"
+  if [ -n "$COUNT_AFTER" ] && [ "$COUNT_AFTER" = "$((COUNT_BEFORE + 1))" ]; then break; fi
+  sleep 1
+done
+check "the upload after planting a hook and filter produced exactly one commit" test "${COUNT_AFTER:-0}" = "$((COUNT_BEFORE + 1))"
+LAST_FILES="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" log -1 --name-only')" \
+  || fail "could not read the boundary commit's files"
+case "$LAST_FILES" in
+  *boundary.txt*) pass "the boundary commit carries the uploaded file" ;;
+  *) fail "the boundary commit does not contain boundary.txt (it holds: ${LAST_FILES:-nothing})" ;;
+esac
+# The stat refresh ran on the image's Git 2.39.5: the uploaded file carries the
+# stat data the next snapshot needs, and the planted filter still did not run.
+BOUNDARY_DEBUG="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" ls-files --debug -- boundary.txt')" \
+  || fail "could not read the uploaded file's index entry"
+case "$BOUNDARY_DEBUG" in
+  *"mtime: 0:0"*) fail "the snapshot left no stat data on boundary.txt" ;;
+  *"mtime: "*) pass "the snapshot recorded stat data for the uploaded file" ;;
+  *) fail "no stat data in the uploaded file's index entry (got: ${BOUNDARY_DEBUG:-nothing})" ;;
+esac
+check_absent() { # check_absent <description> <path in the container>
+  if sudo -n docker exec "$NAME" test -e "$2"; then fail "$1 (the marker exists)"; else pass "$1"; fi
+}
+check_absent "the planted pre-commit hook did not run" "$HOOK_MARKER"
+check_absent "the planted clean filter did not run" "$FILTER_MARKER"
+check "the user's configuration survived the snapshot" sudo -n docker exec "$NAME" sh -c "grep -q 'planted-filter-ran' '$PROJECT_DIR/.git/config'"
+
+# A symlink at `.git/logs/HEAD` must not be followed: the reflog line is a
+# convenience, and the file it names belongs to the project's owner.
+REFLOG_SENTINEL="/home/user-01/workspace/.reflog-sentinel"
+exec_as user-01 "printf 'sentinel\n' > '$REFLOG_SENTINEL' && mkdir -p '$PROJECT_DIR/.git/logs' && rm -f '$PROJECT_DIR/.git/logs/HEAD' && ln -s '$REFLOG_SENTINEL' '$PROJECT_DIR/.git/logs/HEAD'" \
+  || fail "could not plant the .git/logs/HEAD symlink"
+COUNT_REFLOG_BEFORE="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD')" \
+  || fail "could not count the project's commits before the reflog plant"
+printf 'reflog plant\n' > "$WORK/reflog-plant.txt"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/reflog-plant.txt | grep -q '"name":"reflog-plant.txt"' || fail "the reflog-plant upload failed"
+COUNT_REFLOG_AFTER=""
+for _ in $(seq 1 30); do
+  COUNT_REFLOG_AFTER="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD' || true)"
+  if [ -n "$COUNT_REFLOG_AFTER" ] && [ "$COUNT_REFLOG_AFTER" = "$((COUNT_REFLOG_BEFORE + 1))" ]; then break; fi
+  sleep 1
+done
+check "the upload past a symlinked reflog committed" test "${COUNT_REFLOG_AFTER:-0}" = "$((COUNT_REFLOG_BEFORE + 1))"
+SENTINEL_CONTENT="$(exec_as_out user-01 "cat '$REFLOG_SENTINEL'" || true)"
+check "the reflog symlink was not followed" test "$SENTINEL_CONTENT" = sentinel
+check "the reflog path is still the planted symlink" sudo -n docker exec "$NAME" test -L "$PROJECT_DIR/.git/logs/HEAD"
+
+# The race: the owner's loop rewrites the configuration with a filter driver
+# and the attribute that selects it, and records each pass in a counter file so
+# the check can prove the loop wrote in the interval spanning the upload. That
+# is all the counter proves; the guard against a raced filter is the absent
+# marker, not the counter.
+RACE_MARKER="/home/user-01/workspace/.raced-filter-ran"
+RACE_COUNTER="/home/user-01/workspace/.race-count"
+RACE_STOP="/tmp/desk-race.stop"
+RACE_PID_FILE="/tmp/desk-race.pid"
+{
+  printf 'i=0\n'
+  printf 'echo $$ > %s\n' "$RACE_PID_FILE"
+  printf 'while [ ! -e %s ]; do\n' "$RACE_STOP"
+  printf '  i=$((i + 1))\n'
+  printf '  printf "%%s\\n" "$i" > "%s"\n' "$RACE_COUNTER"
+  printf '  printf '"'"'[filter "race%%d"]\\n\\tclean = touch "%s"; cat\\n'"'"' "$i" > "%s/.git/config"\n' "$RACE_MARKER" "$PROJECT_DIR"
+  printf '  printf '"'"'* filter=race%%d\\n'"'"' "$i" > "%s/.gitattributes"\n' "$PROJECT_DIR"
+  printf 'done\n'
+} > "$WORK/race.sh"
+sudo -n docker cp "$WORK/race.sh" "$NAME:/tmp/desk-race.sh" >/dev/null
+exec_as user-01 "rm -f '$RACE_MARKER' '$RACE_COUNTER' '$RACE_STOP' '$RACE_PID_FILE'" || true
+sudo -n docker exec -d "$NAME" runuser -u user-01 -- sh /tmp/desk-race.sh
+RACE_PID=""
+for _ in $(seq 1 50); do
+  RACE_PID="$(exec_as_out user-01 "cat '$RACE_PID_FILE' 2>/dev/null" || true)"
+  [ -n "$RACE_PID" ] && break
+  sleep 0.1
+done
+[ -n "$RACE_PID" ] || fail "the race loop did not start"
+RACE_COUNT_BEFORE="$(exec_as_out user-01 "cat '$RACE_COUNTER' 2>/dev/null" | tr -d '[:space:]')"
+[ -n "$RACE_COUNT_BEFORE" ] || RACE_COUNT_BEFORE=0
+printf 'raced upload\n' > "$WORK/raced.txt"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/raced.txt | grep -q '"name":"raced.txt"' || fail "the raced upload failed"
+if exec_as user-01 "kill -0 '$RACE_PID'" 2>/dev/null; then RACE_ALIVE=yes; else RACE_ALIVE=no; fi
+log "the race loop was still running when the upload answered: $RACE_ALIVE"
+check "the race loop was still running when the upload answered" test "$RACE_ALIVE" = yes
+RACE_COUNT_AFTER="$RACE_COUNT_BEFORE"
+for _ in $(seq 1 50); do
+  CURRENT="$(exec_as_out user-01 "cat '$RACE_COUNTER' 2>/dev/null" | tr -d '[:space:]')"
+  [ -n "$CURRENT" ] && RACE_COUNT_AFTER="$CURRENT"
+  if [ "${RACE_COUNT_AFTER:-0}" -gt "${RACE_COUNT_BEFORE:-0}" ]; then break; fi
+  sleep 0.2
+done
+log "the race loop's counter while the upload ran: $RACE_COUNT_BEFORE -> $RACE_COUNT_AFTER"
+check "the race loop wrote while the upload ran" test "${RACE_COUNT_AFTER:-0}" -gt "${RACE_COUNT_BEFORE:-0}"
+COUNT_RACED=""
+for _ in $(seq 1 30); do
+  COUNT_RACED="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD' || true)"
+  if [ -n "$COUNT_RACED" ] && [ "$COUNT_RACED" -gt "$COUNT_AFTER" ]; then break; fi
+  sleep 1
+done
+if exec_as user-01 "kill -0 '$RACE_PID'" 2>/dev/null; then RACE_ALIVE_AT_COMMIT=yes; else RACE_ALIVE_AT_COMMIT=no; fi
+log "the race loop was still running when the commit landed: $RACE_ALIVE_AT_COMMIT"
+check "the raced upload produced a commit" test "${COUNT_RACED:-0}" -gt "$COUNT_AFTER"
+check_absent "the raced filter did not run" "$RACE_MARKER"
+exec_as user-01 "kill '$RACE_PID'" || true
+exec_as user-01 "rm -f '$RACE_MARKER' '$RACE_COUNTER' '$RACE_PID_FILE'" || true
+# The loop may have rewritten `.gitattributes` after the raced snapshot read
+# it. One more upload settles the working tree against the repository, so the
+# recreate below is judged on a project with nothing left to commit.
+sleep 1
+printf 'settled upload\n' > "$WORK/settled.txt"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/settled.txt | grep -q '"name":"settled.txt"' || fail "the settling upload failed"
+COUNT_SETTLED=""
+for _ in $(seq 1 30); do
+  COUNT_SETTLED="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD' || true)"
+  if [ -n "$COUNT_SETTLED" ] && [ "$COUNT_SETTLED" -gt "${COUNT_RACED:-0}" ]; then break; fi
+  sleep 1
+done
+check "the settling upload produced a commit" test "${COUNT_SETTLED:-0}" -gt "${COUNT_RACED:-0}"
+
 TOKEN_02="$(api POST /api/auth/login -H 'content-type: application/json' -d '{"username":"bob","password":"test-pass-02"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 [ -n "$TOKEN_02" ] || fail "bob could not sign in"
 pass "bob signs in"
@@ -306,9 +457,11 @@ check_fails "bob cannot see alice's project" bash -c "api GET /api/projects -H '
 check_fails "bob cannot read alice's file with his own token" curl -fsS "http://127.0.0.1:$PORT/api/projects/Deploy%20test/files/raw?path=upload.txt" -H "authorization: Bearer $TOKEN_02"
 
 # --- 5. recreate with the same homes ---------------------------------------------------------
-# The docx upload above wrote to this project too, so the repository carries
-# two snapshot commits by now. Capture the count and require it unchanged
-# across the recreate; that is the survival claim worth checking.
+# Six uploads reached this project: the first file, the docx, the boundary
+# file, the reflog-plant file, the raced file, and the settling one after the
+# race loop stopped.
+# Capture the count and require it unchanged across the recreate; that is the
+# survival claim worth checking.
 COMMIT_COUNT="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD')" \
   || fail "could not count the project's Git commits before the recreate"
 log "recreating the container with the same homes"

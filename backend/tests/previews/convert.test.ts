@@ -90,12 +90,15 @@ const profilePath = profileUrl.startsWith("file://")
   : null;
 let profileMode = null;
 try { profileMode = fs.statSync(profilePath).mode & 0o777; } catch {}
+let profileConfig = null;
+try { profileConfig = fs.readFileSync(path.join(profilePath, "user", "registrymodifications.xcu"), "utf8"); } catch {}
 fs.writeFileSync(${JSON.stringify(logPath)}, JSON.stringify({
   args,
   env: process.env,
   cwd: process.cwd(),
   profilePath,
   profileMode,
+  profileConfig,
   sourcePath: source,
   sourceSha256: require("node:crypto").createHash("sha256").update(fs.readFileSync(source)).digest("hex"),
 }));
@@ -120,6 +123,7 @@ fs.writeFileSync(path.join(outdir, base + ".pdf"), "%PDF-1.4\\nfake\\n");
       cwd: string;
       profilePath: string;
       profileMode: number;
+      profileConfig: string;
       sourcePath: string;
       sourceSha256: string;
     };
@@ -133,8 +137,13 @@ fs.writeFileSync(path.join(outdir, base + ".pdf"), "%PDF-1.4\\nfake\\n");
     expect(log.sourcePath).not.toBe(DOCX);
     expect(log.cwd.startsWith(tmpdir())).toBe(true);
     expect(log.sourceSha256).toBe(fixtureSha);
-    // The profile directory is private and removed afterwards.
+    // The profile directory is private, carries the macro hardening before
+    // LibreOffice starts, and is removed afterwards.
     expect(log.profileMode).toBe(0o700);
+    expect(log.profileConfig).toContain('oor:name="DisableMacrosExecution"');
+    expect(log.profileConfig).toContain("<value>true</value>");
+    expect(log.profileConfig).toContain('oor:name="MacroSecurityLevel"');
+    expect(log.profileConfig).toContain("<value>3</value>");
     expect(existsSync(log.profilePath)).toBe(false);
     // The environment is built from scratch: no inherited variables, no real HOME.
     expect(log.env.DESK_TEST_SECRET).toBeUndefined();

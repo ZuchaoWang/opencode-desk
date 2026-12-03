@@ -227,7 +227,9 @@ describe("the startup catch-up and the default file hook", () => {
 
   afterAll(async () => {
     await app?.close();
-    await rm(homeRoot, { recursive: true, force: true });
+    // The catch-up and the file hook are background work; retry the tree
+    // removal while a late snapshot finishes writing its repository.
+    await rm(homeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   it("catch-up commits for each configured user at start", async () => {
@@ -355,7 +357,9 @@ describe("the turn-end call site in buildApp", () => {
   afterAll(async () => {
     await app?.close();
     for (const mock of mocks) await mock.close();
-    await rm(homeRoot, { recursive: true, force: true });
+    // A turn-end snapshot is fire-and-forget; retry the tree removal while a
+    // late one finishes writing its repository.
+    await rm(homeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
   });
 
   async function awaitReady(token: string): Promise<void> {
