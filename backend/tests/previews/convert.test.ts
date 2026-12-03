@@ -52,11 +52,16 @@ async function tempDir(prefix: string): Promise<string> {
 async function fakeSoffice(body: string): Promise<string> {
   const dir = await tempDir("desk-fake-soffice-");
   await writeFile(join(dir, "soffice"), `#!/usr/bin/env node\n${body}`, { mode: 0o755 });
+  // The pass-through records every argument it was given, so a test can pin
+  // the rule list the conversion builds, before it drops the list and runs the
+  // fake `soffice`.
   const passThrough = join(dir, "desk-confine-passthrough");
+  const recorded = join(dir, "confine-args.log");
   await writeFile(
     passThrough,
     [
       "#!/bin/sh",
+      `{ for arg in "$@"; do printf '%s\\n' "$arg"; done; } >> '${recorded}'`,
       'while [ "$#" -gt 0 ]; do',
       '  if [ "$1" = "--" ]; then',
       "    shift",
@@ -186,6 +191,47 @@ fs.writeFileSync(path.join(outdir, base + ".pdf"), "%PDF-1.4\\nfake\\n");
     expect(log.env.HOME).not.toBe(realHome);
     expect(log.env.HOME?.startsWith(tmpdir())).toBe(true);
     expect(existsSync(log.env.HOME ?? "")).toBe(false);
+  });
+
+  it("passes the exact LibreOffice confinement rules to the program", async () => {
+    const logPath = join(await tempDir("desk-convert-rules-log-"), "log.json");
+    const binDir = await fakeSoffice(`
+const fs = require("node:fs");
+const path = require("node:path");
+const args = process.argv.slice(2);
+const outdir = args[args.indexOf("--outdir") + 1];
+const source = args[args.length - 1];
+fs.writeFileSync(${JSON.stringify(logPath)}, JSON.stringify({ cwd: process.cwd() }));
+fs.writeFileSync(path.join(outdir, path.basename(source, path.extname(source)) + ".pdf"), "%PDF-1.4\\nfake\\n");
+`);
+    const outdir = await tempDir("desk-convert-out-");
+    process.env.PATH = `${binDir}:${savedPath ?? ""}`;
+
+    await convertToPdf(DOCX, outdir);
+
+    const log = JSON.parse(readFileSync(logPath, "utf8")) as { cwd: string };
+    const recorded = readFileSync(join(binDir, "confine-args.log"), "utf8").split("\n");
+    const separator = recorded.indexOf("--");
+    expect(separator, `no separator in: ${recorded.join(" ")}`).toBeGreaterThan(0);
+
+    const expected: string[] = [];
+    for (const dir of ["/usr", "/lib", "/lib64", "/bin", "/sbin"]) {
+      if (existsSync(dir)) expected.push("--rx", dir);
+    }
+    expected.push("--rw", log.cwd, "--rw", "/dev/null");
+    for (const path of [
+      "/dev/urandom",
+      "/etc/fonts",
+      "/var/cache/fontconfig",
+      "/etc/libreoffice",
+      "/etc/localtime",
+    ]) {
+      if (existsSync(path)) expected.push("--ro", path);
+    }
+    expected.push("--sock", "/tmp");
+
+    expect(recorded.slice(0, separator)).toEqual(expected);
+    expect(recorded[separator + 1]).toBe("soffice");
   });
 
   it("reports conversion_failed when soffice is not on PATH", async () => {

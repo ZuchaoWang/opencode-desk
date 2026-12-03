@@ -263,10 +263,7 @@ static int install_seccomp(void) {
   at++;
   if (at != kill_index + 1) return -1;
   struct sock_fprog fprog = { .len = (unsigned short)at, .filter = program };
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
-    free(program);
-    return -1;
-  }
+  // The caller sets PR_SET_NO_NEW_PRIVS before this filter is installed.
   long result = syscall(__NR_seccomp, SECCOMP_SET_MODE_FILTER, 0, &fprog);
   free(program);
   return result != 0 ? -1 : 0;
@@ -325,7 +322,12 @@ static long restrict_self(const struct rule *rules, size_t count) {
       return -1;
     }
   }
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || install_seccomp() != 0) {
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) {
+    fprintf(stderr, "desk-confine: no-new-privileges cannot be set (%s)\n", strerror(errno));
+    close(ruleset);
+    return -1;
+  }
+  if (install_seccomp() != 0) {
     fprintf(stderr, "desk-confine: the system-call filter cannot be set (%s)\n", strerror(errno));
     close(ruleset);
     return -1;

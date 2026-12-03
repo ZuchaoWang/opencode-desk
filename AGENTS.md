@@ -61,7 +61,7 @@ Failed Playwright tests leave artifacts in `frontend/test-results/` (git-ignored
 
 ## Conventions
 
-- Node 24 (`.nvmrc`), TypeScript everywhere, Biome for lint and format (`biome.json`). A C compiler with the static C library is a build prerequisite: it compiles the confinement program.
+- Node 24 (`.nvmrc`), TypeScript everywhere, Biome for lint and format (`biome.json`). A C compiler with the static C library is a build prerequisite: it compiles the confinement program. The test suite needs `python3`, which drives that program's probes.
 - Files `kebab-case`; components `PascalCase`; functions and variables `camelCase`.
 - Docs in English, Markdown, `-` bullets, Mermaid for diagrams. Keep each doc short enough to review in one pass.
 - Commit to `dev`. Documentation-only changes may go directly to `main`.

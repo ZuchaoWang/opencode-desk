@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -126,34 +127,57 @@ describe.skipIf(!available)("desk-confine", () => {
     const rw = join(workspace, "env-rw");
     await mkdir(ro);
     await mkdir(rw);
-    const sibling = spawn("sleep", ["30"], { stdio: "ignore" });
+    const marker = `desk-test-${randomBytes(8).toString("hex")}`;
+    const sibling = spawn("sleep", ["30"], {
+      stdio: "ignore",
+      env: { ...process.env, DESK_TEST_MARKER: marker },
+    });
     try {
       const pid = sibling.pid;
       expect(pid).toBeDefined();
       const target = `/proc/${pid}/environ`;
       const rules = ["--ro", ro, "--rw", rw, "--rw", "/dev/null"];
 
-      // The control: without the confinement the process environment is
-      // readable through the same Git command.
-      const control = spawnSync("git", ["hash-object", target], { encoding: "utf8" });
-      expect(control.status, control.stderr ?? "").toBe(0);
+      // The environment is only visible once the child has exec'd `sleep`.
+      let readable = false;
+      for (let attempt = 0; attempt < 100; attempt += 1) {
+        const seen = spawnSync("sh", ["-c", `cat ${target} | grep -qF -- ${marker}`]);
+        if (seen.status === 0) {
+          readable = true;
+          break;
+        }
+        await new Promise((done) => setTimeout(done, 10));
+      }
+      expect(readable, "the sibling's environment never became readable").toBe(true);
 
-      const confined = run(rules, "git", ["hash-object", target]);
-      expect(confined.status).toBe(128);
-      expect(confined.stderr).toContain("Permission denied");
+      // By name, Git opens the file and this test only asks whether the open
+      // is refused: /proc reports size 0, so Git reads and hashes no bytes.
+      const byName = spawnSync("git", ["hash-object", target], { encoding: "utf8" });
+      expect(byName.status, byName.stderr ?? "").toBe(0);
+      const byNameConfined = run(rules, "git", ["hash-object", target]);
+      expect(byNameConfined.status).toBe(128);
+      expect(byNameConfined.stderr).toContain("Permission denied");
 
-      // Git's own hash-object treats a /proc file's zero size as an empty
-      // file and reads no bytes, so the status above is the control for the
-      // refusal. A shell redirect makes the read explicit: unconfined it
-      // hashes the environment, confined the open is refused.
-      const controlBytes = spawnSync("sh", ["-c", `git hash-object --stdin < ${target}`], {
+      // The bytes, read through a pipe: the stream is not seekable, so Git
+      // reads to EOF and hashes the real environment, not the empty blob that
+      // a zero-sized seekable descriptor produces.
+      const control = spawnSync("sh", ["-c", `cat ${target} | git hash-object --stdin`], {
         encoding: "utf8",
       });
-      expect(controlBytes.status, controlBytes.stderr ?? "").toBe(0);
-      expect((controlBytes.stdout ?? "").trim()).toMatch(/^[0-9a-f]{40,64}$/);
-      const confinedBytes = run(rules, "sh", ["-c", `git hash-object --stdin < ${target}`]);
-      expect(confinedBytes.status).not.toBe(0);
-      expect(confinedBytes.stderr).toContain("Permission denied");
+      expect(control.status, control.stderr ?? "").toBe(0);
+      const hash = (control.stdout ?? "").trim();
+      expect(hash).toMatch(/^[0-9a-f]{40,64}$/);
+      expect(hash, "the unconfined control hashed the empty blob").not.toBe(
+        "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391",
+      );
+      const markerSeen = spawnSync("sh", ["-c", `cat ${target} | grep -qF -- ${marker}`]);
+      expect(markerSeen.status, "the sibling's marker is not in its environment").toBe(0);
+
+      // The confined reader itself: a pipeline's status would be the last
+      // command's and would hide `cat`'s refusal.
+      const confinedRead = run(rules, "cat", [target]);
+      expect(confinedRead.status).not.toBe(0);
+      expect(confinedRead.stderr).toContain("Permission denied");
     } finally {
       sibling.kill("SIGKILL");
     }
