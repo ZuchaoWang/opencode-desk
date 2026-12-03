@@ -1,5 +1,15 @@
 import { existsSync } from "node:fs";
-import { lstat, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -46,7 +56,7 @@ async function partNames(): Promise<string[]> {
   return (await readdir(projectDir)).filter((name) => name.endsWith(".part"));
 }
 
-describe("writeUploaded final rename", () => {
+describe("upload commit", () => {
   it("answers 409 and removes the part when a directory appears before the rename", async () => {
     const target = join(projectDir, "report.txt");
     let appeared = false;
@@ -61,9 +71,11 @@ describe("writeUploaded final rename", () => {
     );
 
     const service = createFileService(projects);
-    await expect(
-      service.writeUploaded(user, "p", "", "report.txt", stream, 100),
-    ).rejects.toMatchObject({ status: 409, code: "conflict" });
+    const staged = await service.stageUploaded(user, "p", "", "report.txt", stream, 100);
+    await expect(service.commitUploads([staged])).rejects.toMatchObject({
+      status: 409,
+      code: "conflict",
+    });
 
     expect(appeared).toBe(true);
     expect((await lstat(target)).isDirectory()).toBe(true);
@@ -78,15 +90,79 @@ describe("writeUploaded final rename", () => {
       },
     });
 
-    const failure = await service
-      .writeUploaded(user, "p", "", "blocked.txt", Readable.from([Buffer.from("hi")]), 100)
-      .catch((error: unknown) => error);
+    const staged = await service.stageUploaded(
+      user,
+      "p",
+      "",
+      "blocked.txt",
+      Readable.from([Buffer.from("hi")]),
+      100,
+    );
+    const failure = await service.commitUploads([staged]).catch((error: unknown) => error);
 
     // A non-DeskError propagates to the app error handler, which answers the
     // generic 500 `internal`.
     expect(failure).toBe(injected);
     expect(failure).not.toBeInstanceOf(DeskError);
     expect(existsSync(join(projectDir, "blocked.txt"))).toBe(false);
+    expect(await partNames()).toEqual([]);
+  });
+});
+
+// A staged part is written next to its target but becomes visible only when
+// the request commits; the commit is all-or-none.
+describe("staged uploads", () => {
+  it("keeps a staged part invisible and removes it on discard", async () => {
+    const service = createFileService(projects);
+    const staged = await service.stageUploaded(
+      user,
+      "p",
+      "",
+      "staged.txt",
+      Readable.from([Buffer.from("hi")]),
+      100,
+    );
+
+    expect(existsSync(join(projectDir, "staged.txt"))).toBe(false);
+    expect(await partNames()).toHaveLength(1);
+
+    await service.discardUploads([staged]);
+    expect(await partNames()).toEqual([]);
+    expect(existsSync(join(projectDir, "staged.txt"))).toBe(false);
+  });
+
+  it("restores an overwritten file when a later rename fails", async () => {
+    await writeFile(join(projectDir, "kept.txt"), "old");
+    const failOn = join(projectDir, "second.txt");
+    const service = createFileService(projects, {
+      rename: async (oldPath, newPath) => {
+        if (String(newPath) === failOn) {
+          throw Object.assign(new Error("injected rename failure"), { code: "EACCES" });
+        }
+        await rename(oldPath, newPath);
+      },
+    });
+
+    const first = await service.stageUploaded(
+      user,
+      "p",
+      "",
+      "kept.txt",
+      Readable.from([Buffer.from("new")]),
+      100,
+    );
+    const second = await service.stageUploaded(
+      user,
+      "p",
+      "",
+      "second.txt",
+      Readable.from([Buffer.from("more")]),
+      100,
+    );
+
+    await expect(service.commitUploads([first, second])).rejects.toThrow("injected rename failure");
+    expect(await readFile(join(projectDir, "kept.txt"), "utf8")).toBe("old");
+    expect(existsSync(join(projectDir, "second.txt"))).toBe(false);
     expect(await partNames()).toEqual([]);
   });
 });

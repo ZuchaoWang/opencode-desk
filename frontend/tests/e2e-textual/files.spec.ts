@@ -1,6 +1,14 @@
 import type { Page } from "@playwright/test";
 import { deskEnv } from "./fixtures";
-import { expect, fileRow, login, openConversation, renameViaApi, test } from "./helpers";
+import {
+  CONSOLE_RESOURCE,
+  expect,
+  fileRow,
+  login,
+  openConversation,
+  renameViaApi,
+  test,
+} from "./helpers";
 
 test.describe("the file browser", () => {
   // The rename test mutates readme.txt, which other specs read by name: its
@@ -185,5 +193,46 @@ test.describe("the file browser", () => {
     await expect(dialog).toContainText("Delete deleteme.txt?");
     await dialog.getByRole("button", { name: "Delete" }).click();
     await expect(fileRow(page, "deleteme.txt")).toHaveCount(0);
+  });
+});
+
+test.describe("upload atomicity", () => {
+  // The over-limit part answers 413 on purpose; the browser logs the request.
+  test.use({ allowedConsole: [CONSOLE_RESOURCE] });
+
+  test("a two-file upload that fails on one file leaves neither behind", async ({ page }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    const input = page.locator('input[type="file"]');
+
+    // The second file is past the suite's small upload limit. The request
+    // fails as a whole, so the first file must not appear either.
+    await input.setInputFiles([
+      { name: "atomic-ok.txt", mimeType: "text/plain", buffer: Buffer.from("a".repeat(4096)) },
+      {
+        name: "atomic-big.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("b".repeat(32 * 1024)),
+      },
+    ]);
+    await expect(page.getByText("this file is larger than the upload limit")).toBeVisible();
+
+    // A later successful upload refetches the listing from the server, so the
+    // absence below is the server's answer and needs no page reload.
+    await input.setInputFiles([
+      { name: "atomic-marker.txt", mimeType: "text/plain", buffer: Buffer.from("marker\n") },
+    ]);
+    await expect(fileRow(page, "atomic-marker.txt")).toBeVisible();
+    await expect(fileRow(page, "atomic-ok.txt")).toHaveCount(0);
+    await expect(fileRow(page, "atomic-big.txt")).toHaveCount(0);
+
+    // Both names, each now under the limit, land together in one request.
+    await input.setInputFiles([
+      { name: "atomic-ok.txt", mimeType: "text/plain", buffer: Buffer.from("ok\n") },
+      { name: "atomic-big.txt", mimeType: "text/plain", buffer: Buffer.from("big now fits\n") },
+    ]);
+    await expect(fileRow(page, "atomic-ok.txt")).toBeVisible();
+    await expect(fileRow(page, "atomic-big.txt")).toBeVisible();
   });
 });
