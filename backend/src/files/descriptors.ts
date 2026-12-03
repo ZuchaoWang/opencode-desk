@@ -11,14 +11,20 @@ import { isHiddenEntry, isInside } from "./paths.js";
 // pinned directory and judges the descriptor, not the name: what the open
 // produced must sit inside the project and name no hidden entry. A link that
 // stays inside the project is followed (the specification allows it); a link
-// that leaves it is closed and refused. Because the descriptor is what is
-// used, a name swapped while the request runs cannot redirect the work.
+// that leaves it is closed and refused. Every descriptor the chain opens is
+// judged before the chain uses it — opening the next component below one is
+// a use — so nothing outside the project is ever opened through. Because the
+// descriptor is what is used, a name swapped while the request runs cannot
+// redirect the work.
 //
 // Every component — the last one included — is opened as a file is opened
 // (`O_RDONLY | O_NONBLOCK`, no `O_DIRECTORY`), and the caller decides the
 // kind afterwards with `fstat`. An open cannot tell an outside directory
 // from an outside file before the judgment, and the judgment must be what
-// answers for both (403), so no route reveals the kind of an outside path.
+// answers for both (403), so no route reveals the kind of an outside path —
+// on the link itself and on every path below it. The open's own refusal
+// (a socket's `ENXIO`, a too-long name) answers before there is any
+// descriptor to judge, and is stated as a limit, not closed here.
 
 // The open below the project failed because the name stopped naming a usable
 // entry: gone (`ENOENT`), a component that is not a directory or a link loop
@@ -63,11 +69,23 @@ export function judgeDescriptor(
   }
 }
 
-// Opens `parts` below the project as a chain, following links, and judges the
-// descriptor the chain produced. Every component is opened in file mode, so
-// the judgment — not the open — decides what an outside path is worth; the
-// caller then decides the kind with `fstat`. Every intermediate descriptor is
-// closed; a failed judgment closes the produced one too.
+// Judged containment only: what the intermediates of a chain get. The hidden
+// entries stay the last descriptor's question, where the remainder is known.
+function judgeContained(project: ProjectHandle, fd: number): void {
+  if (!isInside(project.realPath, readlinkSync(fdPath(fd)))) throw forbidden();
+}
+
+// Opens `parts` below the project as a chain, following links, and judges
+// every descriptor the chain opens — the intermediates too, each before the
+// chain uses it, because opening the next component below a descriptor is a
+// use of it. So no descriptor outside the project is ever opened through, and
+// a path below a link that leaves the project answers the link's 403, whatever
+// the target is and whether the entry below it exists. Every component is
+// opened in file mode, so the judgment — not the open — decides what an
+// outside path is worth; the caller then decides the kind with `fstat`. The
+// last descriptor is judged for hidden entries in its remainder besides.
+// Every intermediate descriptor is closed; a failed judgment closes what was
+// opened.
 export async function openBelow(
   project: ProjectHandle,
   parts: readonly string[],
@@ -85,7 +103,10 @@ export async function openBelow(
     }
     for (const part of parts) {
       const handle = await open(fdPath(current, part), C.O_RDONLY | C.O_NONBLOCK);
+      // Pushed before the judgment, so a refusal closes it like every other
+      // descriptor this chain opened.
       opened.push(handle);
+      judgeContained(project, handle.fd);
       current = handle.fd;
     }
     judgeDescriptor(project, current, options);
@@ -102,10 +123,12 @@ export async function openBelow(
 // The file twin of `openBelow`, synchronous and ending in a raw descriptor:
 // the descriptor travels to `createReadStream`, which owns it and closes it,
 // so it must not sit in a `FileHandle` whose garbage collection would close
-// it a second time. Every component is opened with `O_RDONLY | O_NONBLOCK`,
-// so a FIFO or a socket that replaced a component cannot block the request
-// (a socket answers `ENXIO` here); the caller checks the kind on the
-// descriptor after the judgment.
+// it a second time. Every component is opened with `O_RDONLY | O_NONBLOCK` and
+// judged before the chain opens the next component below it, so no descriptor
+// outside the project is ever opened through; a FIFO or a socket that
+// replaced a component cannot block the request (a socket answers `ENXIO`
+// here). The last descriptor is judged for hidden entries in its remainder
+// besides; the caller checks the kind on the descriptor after the judgment.
 export function openFileBelow(
   project: ProjectHandle,
   parts: readonly string[],
@@ -116,7 +139,10 @@ export function openFileBelow(
   try {
     for (const part of parts) {
       const fd = openSync(fdPath(current, part), C.O_RDONLY | C.O_NONBLOCK);
+      // Pushed before the judgment, so a refusal closes it like every other
+      // descriptor this chain opened.
       opened.push(fd);
+      judgeContained(project, fd);
       current = fd;
     }
     judgeDescriptor(project, current, { onHidden });
