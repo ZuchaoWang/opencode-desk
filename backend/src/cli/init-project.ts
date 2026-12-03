@@ -1,5 +1,5 @@
-// Creates the permanent project's Git repository when it does not exist yet
-// and rewrites its configuration to the fixed content. The container
+// Creates the permanent project's Git repository when it does not exist yet.
+// An existing repository is left exactly as its owner wrote it. The container
 // entrypoint runs it as `desk` for each provisioned account, right after the
 // home is created, so the project is a repository before the first snapshot.
 // Exits 0 on success or 1 on failure. The message never contains a secret.

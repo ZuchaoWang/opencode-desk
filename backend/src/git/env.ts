@@ -2,10 +2,9 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// The configuration Desk writes into `.git/config` before every Git command.
-// Hooks are disabled and no project-controlled configuration survives. The
-// plumbing commands a snapshot runs need no conversion, so the file is a
-// stable, minimal configuration rather than the guard against filters.
+// The configuration Desk writes into a repository it creates. It is never read
+// from the project's own repository; every Git command runs with the private
+// copy of this file as its configuration.
 export const GIT_CONFIG_CONTENT =
   "[core]\n" +
   "\trepositoryformatversion = 0\n" +
@@ -13,17 +12,16 @@ export const GIT_CONFIG_CONTENT =
   "\tbare = false\n" +
   "\thooksPath = /dev/null\n";
 
-// The repository a command runs against, resolved once. The environment and
-// the command line both name it, so a configuration file cannot redirect the
-// common directory or the object store.
+// The directories one command uses. A snapshot always passes the private
+// repository it created; the project's own object store is named only as an
+// alternate, so the parent commit is readable and nothing is written there by
+// Git.
 export interface GitRepositoryPaths {
   gitDir: string;
   workTree: string;
-  // The index and the object store, when they belong to another repository
-  // than `gitDir`: the stat refresh runs from a private repository directory
-  // while it reads the project's own index and objects.
   indexFile?: string;
   objectsDir?: string;
+  alternateObjectsDir?: string;
 }
 
 // One private empty home for the whole process. Git never sees the real HOME,
@@ -57,12 +55,16 @@ export function gitEnvironment(paths?: GitRepositoryPaths): Record<string, strin
     TZ: "UTC",
   };
   if (paths !== undefined) {
-    // The repository's own directories, named here as well as on the command
-    // line: a `.git/commondir` file cannot move the common directory, and no
-    // missing object is fetched from a remote.
+    environment.GIT_DIR = paths.gitDir;
+    // The private directory is now the common directory too. It holds no
+    // `commondir` file, so this pins nothing that matters; it is set for
+    // symmetry and to keep a project's `commondir` out of every command.
     environment.GIT_COMMON_DIR = paths.gitDir;
     environment.GIT_OBJECT_DIRECTORY = paths.objectsDir ?? join(paths.gitDir, "objects");
     if (paths.indexFile !== undefined) environment.GIT_INDEX_FILE = paths.indexFile;
+    if (paths.alternateObjectsDir !== undefined) {
+      environment.GIT_ALTERNATE_OBJECT_DIRECTORIES = paths.alternateObjectsDir;
+    }
     environment.GIT_NO_LAZY_FETCH = "1";
   }
   return environment;
