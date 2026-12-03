@@ -39,36 +39,37 @@ test.describe("the file preview", () => {
   });
 
   // The hostile file's remote image is allowed by the sanitizer but blocked
-  // by the preview's sandbox CSP ("Loading the image …"); the test provokes
-  // that console line on purpose.
-  test.use({ allowedConsole: [CONSOLE_RESOURCE, "Loading the image"] });
+  // by the preview's sandbox CSP ("Loading the image …"); this one test
+  // provokes that console line on purpose, so the allowance lives only here.
+  test.describe("the hostile markdown file", () => {
+    test.use({ allowedConsole: [CONSOLE_RESOURCE, "Loading the image"] });
 
-  test("a markdown file renders formatted and inert", async ({ page }) => {
-    const env = await deskEnv();
-    // Track cross-origin loads while the hostile file previews. Responses are
-    // counted, not requests: the sandbox CSP stops a blocked image before any
-    // network traffic, but the browser still emits the request event for it.
-    const remoteResponses: string[] = [];
-    page.on("response", (response) => {
-      if (response.url().includes("example.invalid")) remoteResponses.push(response.url());
+    test("a markdown file renders formatted and inert", async ({ page }) => {
+      const env = await deskEnv();
+      // Track cross-origin loads while the hostile file previews. Responses are
+      // counted, not requests: the sandbox CSP stops a blocked image before any
+      // network traffic, but the browser still emits the request event for it.
+      const remoteResponses: string[] = [];
+      page.on("response", (response) => {
+        if (response.url().includes("example.invalid")) remoteResponses.push(response.url());
+      });
+      await openFile(page, env.files.markdown);
+      const preview = page.locator('[class*="previewMarkdown"]');
+      await expect(preview.getByRole("heading", { name: "Field notes" })).toBeVisible();
+      await expect(preview.locator("strong", { hasText: "bold" })).toBeVisible();
+      // The hostile content never became live markup: no scripts, no frames,
+      // no event handlers, no javascript:/data: links.
+      await expect(preview.locator("script")).toHaveCount(0);
+      await expect(preview.locator("iframe")).toHaveCount(0);
+      await expect(preview.locator("[onclick], [onerror], [onload]")).toHaveCount(0);
+      await expect(preview.locator('a[href^="javascript:"]')).toHaveCount(0);
+      await expect(preview.locator('a[href^="data:"]')).toHaveCount(0);
+      // The sanitizer allows http(s) image markup, and the preview's sandbox
+      // CSP ("img-src 'self' data: blob:") blocks every remote load, so nothing
+      // outside the app is ever fetched.
+      await expect(preview.locator('img[src*="example.invalid"]')).toHaveCount(1);
+      expect(remoteResponses).toEqual([]);
     });
-    void CONSOLE_RESOURCE;
-    await openFile(page, env.files.markdown);
-    const preview = page.locator('[class*="previewMarkdown"]');
-    await expect(preview.getByRole("heading", { name: "Field notes" })).toBeVisible();
-    await expect(preview.locator("strong", { hasText: "bold" })).toBeVisible();
-    // The hostile content never became live markup: no scripts, no frames,
-    // no event handlers, no javascript:/data: links.
-    await expect(preview.locator("script")).toHaveCount(0);
-    await expect(preview.locator("iframe")).toHaveCount(0);
-    await expect(preview.locator("[onclick], [onerror], [onload]")).toHaveCount(0);
-    await expect(preview.locator('a[href^="javascript:"]')).toHaveCount(0);
-    await expect(preview.locator('a[href^="data:"]')).toHaveCount(0);
-    // The sanitizer allows http(s) image markup, and the preview's sandbox
-    // CSP ("img-src 'self' data: blob:") blocks every remote load, so nothing
-    // outside the app is ever fetched.
-    await expect(preview.locator('img[src*="example.invalid"]')).toHaveCount(1);
-    expect(remoteResponses).toEqual([]);
   });
 
   test("a csv renders as a table that scrolls inside its panel", async ({ page }) => {

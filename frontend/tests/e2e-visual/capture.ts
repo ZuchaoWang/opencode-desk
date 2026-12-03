@@ -174,6 +174,16 @@ const captures: Capture[] = [
     },
   },
   {
+    state: "conversation-math",
+    file: "12-conversation-math.png",
+    run: async (page, env) => {
+      await openConversation(page, env, env.conversations.math.id, env.conversations.math.project);
+      // The rendered math, not the LaTeX source: the fraction, the root and
+      // the matrix are legible shapes in the screenshot.
+      await page.locator(".katex").first().waitFor();
+    },
+  },
+  {
     state: "settings",
     file: "11-settings.png",
     run: async (page, env, mobile) => {

@@ -94,6 +94,28 @@ test.describe("the file browser", () => {
     undo = null;
   });
 
+  test("the rename dialog takes focus and Escape changes nothing", async ({ page }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+
+    const row = fileRow(page, env.files.text);
+    await row.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: "Rename" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    // The keyboard lands in the dialog: the name input takes focus on open.
+    await expect(dialog.getByLabel("New name")).toBeFocused();
+
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    // Nothing changed: the fixture kept its name.
+    await expect(fileRow(page, env.files.text)).toBeVisible();
+    await expect(page.getByText("intro.txt", { exact: true })).toHaveCount(0);
+    // Focus came back to the row's menu trigger, so the page stays usable.
+    await expect(row.getByRole("button", { name: "Actions" })).toBeFocused();
+  });
+
   test("the row menu's Copy path gives feedback and fills the clipboard", async ({ page }) => {
     const env = await deskEnv();
     await login(page, env);
@@ -105,6 +127,33 @@ test.describe("the file browser", () => {
     await expect(page.getByText("Copied.")).toBeVisible();
     const clipboard = await page.evaluate(() => navigator.clipboard.readText());
     expect(clipboard).toBe(env.files.csv);
+  });
+
+  test("the delete confirmation takes focus and Escape keeps the file", async ({ page }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    const input = page.locator('input[type="file"]');
+    await input.setInputFiles([
+      { name: "keepme.txt", mimeType: "text/plain", buffer: Buffer.from("keep me\n") },
+    ]);
+    await expect(fileRow(page, "keepme.txt")).toBeVisible();
+
+    const row = fileRow(page, "keepme.txt");
+    await row.getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toContainText("Delete keepme.txt?");
+    // The dialog owns the keyboard while it is open, and it starts on the
+    // safe action: a stray Enter cannot delete.
+    await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    // Nothing was deleted.
+    await expect(fileRow(page, "keepme.txt")).toBeVisible();
+    // Focus came back to the row's menu trigger, so the page stays usable.
+    await expect(row.getByRole("button", { name: "Actions" })).toBeFocused();
   });
 
   test("delete removes the row through its confirmation dialog", async ({ page }) => {
