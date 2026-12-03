@@ -7,6 +7,7 @@ import {
   conversationUpdated,
   formsUpdated,
   initialConversationState,
+  isListChange,
   isTurnEnd,
   loaded,
   messageUpdated,
@@ -299,5 +300,26 @@ describe("isTurnEnd", () => {
   it("ignores idle reminders and running updates", () => {
     expect(isTurnEnd(summary({ state: "idle" }), summary({ state: "idle" }))).toBe(false);
     expect(isTurnEnd(summary({ state: "running" }), summary({ state: "running" }))).toBe(false);
+  });
+});
+
+describe("isListChange", () => {
+  it("counts a summary the lists have not seen, running or idle", () => {
+    expect(isListChange(undefined, summary({ state: "idle" }))).toBe(true);
+    expect(isListChange(undefined, summary({ state: "running" }))).toBe(true);
+  });
+
+  it("counts a state move in either direction", () => {
+    expect(isListChange(summary({ state: "idle" }), summary({ state: "running" }))).toBe(true);
+    expect(isListChange(summary({ state: "running" }), summary({ state: "idle" }))).toBe(true);
+  });
+
+  it("counts a title change with the state unchanged", () => {
+    expect(isListChange(summary({ title: "Old name" }), summary({ title: "New name" }))).toBe(true);
+  });
+
+  it("ignores an unchanged summary", () => {
+    const current = summary({});
+    expect(isListChange(current, { ...current })).toBe(false);
   });
 });

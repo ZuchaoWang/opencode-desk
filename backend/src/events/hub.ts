@@ -29,6 +29,13 @@ export interface EventsHooks {
   // The project travels by id; the hook opens it through the project opener
   // like every other privileged operation.
   onTurnEnd?: (user: UserContext, projectId: string, outcome: TurnOutcome) => void | Promise<void>;
+  // Called synchronously when a root session's summary is about to be emitted
+  // as changed, before the frame reaches any page: the wiring drops the
+  // conversation service's cached list of the session's project, so the
+  // refetch the frame triggers answers fresh. Synchronous on purpose — the
+  // drop must land before the page can react. The project travels by id,
+  // like onTurnEnd.
+  onSummaryChanged?: (user: UserContext, projectId: string) => void;
 }
 
 export interface EventsHubDeps {
@@ -436,6 +443,17 @@ export class EventsHub {
     const serialized = JSON.stringify(summary);
     if (options.force !== true && stream.summaries.get(nativeSessionID) === serialized) {
       return session;
+    }
+    // The summary the lists show — the conversation itself, its state, or its
+    // title — is about to change: drop the project's cached list before the
+    // page hears it, so the refetch the frame triggers reads fresh answers
+    // instead of the entry a read during the turn filled. The directory maps
+    // to its project exactly like a turn end does; the workspace root and
+    // every path outside a project drop nothing.
+    const projectID = this.deps.projectForDirectory(stream.user, session.location.directory);
+    if (projectID !== null) {
+      const user = this.deps.userFor(stream.user.config.id) ?? stream.user;
+      this.hooks.onSummaryChanged?.(user, projectID);
     }
     stream.summaries.set(nativeSessionID, serialized);
     this.emit(stream, { type: "conversation.updated", conversation: summary });

@@ -3,6 +3,7 @@
 // so readiness state and the list cache never leak between tests. Responses
 // are parsed with the contract schemas, the way the browser reads them.
 import { mkdtemp, rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -34,8 +35,12 @@ const passwordHash = await hashPassword("correct horse");
 
 const openedHomes: string[] = [];
 const openedMocks: MockOpenCode[] = [];
+const openedApps: FastifyInstance[] = [];
+const openedStreams: OpenedEventStream[] = [];
 
 afterEach(async () => {
+  for (const stream of openedStreams.splice(0)) await stream.close();
+  for (const app of openedApps.splice(0)) await app.close();
   for (const mock of openedMocks.splice(0)) await mock.close();
   for (const home of openedHomes.splice(0)) {
     await rm(home, { recursive: true, force: true });
@@ -52,7 +57,7 @@ type Fixture = {
   bobCtx: UserContext;
 };
 
-async function setup(options: { ready?: boolean } = {}): Promise<Fixture> {
+async function setup(options: { ready?: boolean; cacheMs?: number } = {}): Promise<Fixture> {
   const mock = await startMockOpenCode();
   openedMocks.push(mock);
   if (options.ready === false) mock.control.setReady(false);
@@ -67,6 +72,7 @@ async function setup(options: { ready?: boolean } = {}): Promise<Fixture> {
   const conversations = createConversationService({
     projects,
     passwords: { "01": mock.password, "02": mock.password },
+    ...(options.cacheMs !== undefined ? { cacheMs: options.cacheMs } : {}),
   });
   const app = await buildApp({
     config,
@@ -125,6 +131,49 @@ async function eventually(check: () => Promise<void> | void, timeoutMs = 3000): 
     }
   }
 }
+
+// A live `/api/events` subscription, held the way the page holds one. The
+// response must stream, so the app under test has to be listening; inject()
+// buffers a response until it ends.
+type OpenedEventStream = {
+  text: () => string;
+  waitFor: (check: (text: string) => boolean, timeoutMs?: number) => Promise<void>;
+  close: () => Promise<void>;
+};
+
+async function openEvents(base: string, token: string): Promise<OpenedEventStream> {
+  const controller = new AbortController();
+  const response = await fetch(`${base}/api/events`, {
+    headers: { authorization: `Bearer ${token}` },
+    signal: controller.signal,
+  });
+  let text = "";
+  const pump = (async () => {
+    const body = response.body;
+    if (body === null) return;
+    const decoder = new TextDecoder();
+    try {
+      for await (const chunk of body) text += decoder.decode(chunk, { stream: true });
+    } catch {
+      // Aborted by this test, or the server ended the stream.
+    }
+  })();
+  const stream: OpenedEventStream = {
+    text: () => text,
+    async waitFor(check, timeoutMs = 3000) {
+      await eventually(() => expect(check(text)).toBe(true), timeoutMs);
+    },
+    async close() {
+      controller.abort();
+      await pump;
+    },
+  };
+  openedStreams.push(stream);
+  return stream;
+}
+
+// How many summary frames the stream has carried so far.
+const summaryFrameCount = (text: string): number => text.split("conversation.updated").length - 1;
 
 function mockSession(mock: MockOpenCode, id: string): MockSession {
   const session = mock.control.session(id);
@@ -603,6 +652,67 @@ describe("conversation routes", () => {
       (await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_root0001")).json(),
     );
     expect(parent.subagents.map((subagent) => subagent.id)).toEqual(["ses_child001"]);
+  });
+
+  // The finding this round answers: a list read during a turn fills the
+  // backend's cache entry with `running`, and without a drop at the turn's
+  // end the entry outlives the turn and the next read serves it. The cache
+  // seam is set to 30 seconds so the entry is certain to outlive the test's
+  // waits: only a drop, never expiry, can make the last read fresh.
+  it("the list reads idle after a turn's end even though it was read during the turn", async () => {
+    const f = await setup({ cacheMs: 30_000 });
+    await f.app.listen({ port: 0, host: "127.0.0.1" });
+    openedApps.push(f.app);
+    const address = f.app.server.address() as AddressInfo;
+    const stream = await openEvents(`http://127.0.0.1:${address.port}`, f.aliceToken);
+    await awaitReady(f, f.aliceCtx);
+
+    const first = await post(f, f.aliceToken, "/api/projects/Lab/conversations", {
+      text: "Start the log",
+      clientSessionId: "ses_cachelist1",
+      clientMessageId: "msg_cachelist1",
+    });
+    expect(first).toMatchObject({ statusCode: 202 });
+    const chatId = conversationCreateResponseSchema.parse(first.json()).conversation.id;
+    await eventually(async () => {
+      const conversation = await get(f, f.aliceToken, `/api/projects/Lab/conversations/${chatId}`);
+      expect(conversationSchema.parse(conversation.json()).state).toBe("idle");
+    });
+
+    // A second turn long enough to be read during.
+    mockSession(f.mock, chatId).script([
+      { type: "tool", name: "read", durationMs: 1_500 },
+      { type: "text", text: "Second turn done." },
+    ]);
+    const second = await post(
+      f,
+      f.aliceToken,
+      `/api/projects/Lab/conversations/${chatId}/messages`,
+      { text: "Run the second pass", clientMessageId: "msg_cachelist2" },
+    );
+    expect(second).toMatchObject({ statusCode: 202 });
+
+    // The read during the turn fills the cache entry with `running`.
+    await eventually(async () => {
+      const list = await get(f, f.aliceToken, "/api/projects/Lab/conversations");
+      const summaries = conversationsResponseSchema.parse(list.json());
+      expect(summaries.conversations.find((c) => c.id === chatId)?.state).toBe("running");
+    });
+    const framesDuringTurn = summaryFrameCount(stream.text());
+
+    // The turn ends, and the stream carries the end to the page as it always
+    // does; the drop must have landed before that frame.
+    await eventually(async () => {
+      const conversation = await get(f, f.aliceToken, `/api/projects/Lab/conversations/${chatId}`);
+      expect(conversationSchema.parse(conversation.json()).state).toBe("idle");
+    });
+    await stream.waitFor((text) => summaryFrameCount(text) > framesDuringTurn, 5000);
+
+    // The read at the turn's end: young enough (30 s) to be served from the
+    // entry the during-turn read filled, unless the hub dropped it.
+    const list = await get(f, f.aliceToken, "/api/projects/Lab/conversations");
+    const summaries = conversationsResponseSchema.parse(list.json());
+    expect(summaries.conversations.find((c) => c.id === chatId)?.state).toBe("idle");
   });
 });
 

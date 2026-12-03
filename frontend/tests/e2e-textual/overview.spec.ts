@@ -1,15 +1,17 @@
 import type { Locator, Page } from "@playwright/test";
 import { type DeskEnv, deskEnv } from "./fixtures";
-import { apiGet, control, expect, login, sendDraft, test } from "./helpers";
+import { apiGet, composer, control, expect, login, sendDraft, test } from "./helpers";
 
 /**
- * One conversation with a turn that has room to leave the page. The project is
- * created through the page; the first send opens the conversation, and the
- * watched turn is its scripted second send: the mock's control can only
- * script a session that already exists (its `script` answers "unknown
- * session" otherwise, and pre-creating the client's own session id makes the
- * first send's create fail), and a first send generates its session id in the
- * browser. Returns the conversation's id.
+ * One conversation with a turn that ends only when the test stops it. The
+ * project is created through the page; the first send opens the conversation,
+ * and the watched turn is its second send: the mock's control can only script
+ * or hang a session that already exists (its answers are "unknown session"
+ * otherwise, and pre-creating the client's own session id makes the first
+ * send's create fail), and a first send generates its session id in the
+ * browser. The watched turn hangs (`setBehavior` "hang"), so its length is
+ * the caller's; the caller ends it through the Stop route. Returns the
+ * conversation's id.
  */
 async function openConversationWithLongTurn(
   page: Page,
@@ -31,14 +33,14 @@ async function openConversationWithLongTurn(
   const chatId = page.url().match(chatUrl)?.[1] ?? "";
   await waitForIdle(env, projectName, chatId);
 
-  // A turn with room: several seconds of tool work before the reply.
-  await control(env.mocks.demo, "script", {
-    sessionId: chatId,
-    steps: [
-      { type: "tool", name: "read", durationMs: 8_000 },
-      { type: "text", text: "The slow pass finished." },
-    ],
-  });
+  // The read of the watched turn must land in a fresh cache entry: a list
+  // answer from the first turn lives five seconds past its fill on the
+  // backend, so the second send waits that lifetime out before it starts.
+  // Without this wait, expiry — not the defect — could decide the outcome.
+  await new Promise((resolve) => setTimeout(resolve, 5_500));
+
+  // A turn with room: it runs until the caller stops it.
+  await control(env.mocks.demo, "setBehavior", { sessionId: chatId, behavior: "hang" });
   await sendDraft(page, "Run the slow pass");
   await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
   return chatId;
@@ -66,6 +68,20 @@ async function waitForIdle(env: DeskEnv, projectName: string, chatId: string): P
 /** The overview's one conversation link. */
 function overviewLink(page: Page): Locator {
   return page.locator('[class*="list"] a[href*="/chats/"]');
+}
+
+/** Stops the running turn through the same route the Stop button takes. */
+async function stopViaApi(
+  env: DeskEnv,
+  project: string,
+  chatId: string,
+  page: Page,
+): Promise<void> {
+  const response = await page.request.post(
+    `${env.baseUrl}api/projects/${encodeURIComponent(project)}/conversations/${chatId}/stop`,
+    { headers: { authorization: `Bearer ${env.tokens.demo}` } },
+  );
+  if (!response.ok()) throw new Error(`stopping ${chatId} failed: ${response.status()}`);
 }
 
 test.describe("the project overview", () => {
@@ -162,9 +178,9 @@ test.describe("the project overview", () => {
   // The two tests below walk the finding's sequence: a turn is running, the
   // user is on a page away from the conversation's project when it ends, and
   // the project's lists must hold the turn's end without a reload. Each one
-  // visits the project's overview once while the turn runs, because that is
-  // the read a turn's end has to refresh — a list never fetched during the
-  // turn holds nothing stale to catch.
+  // visits the project's overview once while the turn runs — that read is
+  // what fills the backend's list cache with the running state, and it is
+  // the read a turn's end has to refresh.
 
   test("a turn that ends on Home still refreshes the project's lists", async ({ page }) => {
     test.setTimeout(90_000);
@@ -181,9 +197,12 @@ test.describe("the project overview", () => {
     await expect(overviewLink(page)).toHaveCount(1);
     await expect(overviewLink(page)).toContainText("Running");
 
-    // Home while the turn runs; the turn ends there.
+    // Home while the turn runs; it is stopped from there, through the same
+    // route the Stop button takes.
     await sidebar.getByRole("link", { name: "OpenCode Desk" }).click();
     await expect(page).toHaveURL(/#\/$/);
+    await stopViaApi(env, project, chatId, page);
+    // An interrupted turn ends idle: the row shows the state, not the outcome.
     await waitForIdle(env, project, chatId);
 
     // Back to the project: the count and the overview's list hold the turn's
@@ -214,9 +233,11 @@ test.describe("the project overview", () => {
     await expect(overviewLink(page)).toHaveCount(1);
     await expect(overviewLink(page)).toContainText("Running");
 
-    // Another project's overview while the turn runs; the turn ends there.
+    // Another project's overview while the turn runs; the turn is stopped
+    // from there.
     await sidebar.getByRole("link", { name: other }).click();
     await expect(page.locator('h1[class*="name"]')).toHaveText(other);
+    await stopViaApi(env, project, chatId, page);
     await waitForIdle(env, project, chatId);
 
     // Back to the conversation's project: its list holds the turn's end.
@@ -226,5 +247,112 @@ test.describe("the project overview", () => {
     await expect(overviewLink(page)).toHaveCount(1);
     await expect(overviewLink(page)).toContainText("Idle");
     await expect(overviewLink(page)).not.toContainText("Running");
+  });
+
+  // The finding the other way round: the page holds a list answer from
+  // before the send (a send on an existing conversation invalidates nothing
+  // in the browser), so a turn that starts while the user is away must still
+  // reach the overview when it is shown.
+
+  test("the overview shows a listed conversation as Running while its new turn runs", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const env = await deskEnv();
+    await login(page, env);
+    const project = "Kelp survey";
+    await page.getByRole("link", { name: "New project" }).click();
+    await page.getByLabel("Project name").fill(project);
+    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(page).toHaveURL(new RegExp(`#/projects/${encodeURIComponent(project)}$`));
+    await page.getByRole("link", { name: "New chat" }).click();
+    await expect(page.getByText("Connected").first()).toBeVisible();
+    await sendDraft(page, "Chart the kelp");
+    const chatUrl = new RegExp(
+      `#/projects/${encodeURIComponent(project)}/chats/(ses_[A-Za-z0-9]{8,64})$`,
+    );
+    await expect(page).toHaveURL(chatUrl);
+    const chatId = page.url().match(chatUrl)?.[1] ?? "";
+    // The first turn ends on its own.
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeHidden();
+
+    // The overview holds the ended state.
+    const sidebar = page.getByRole("complementary", { name: "Projects" });
+    await sidebar.getByRole("link", { name: project }).click();
+    await expect(page.locator('h1[class*="name"]')).toHaveText(project);
+    await expect(overviewLink(page)).toContainText("Idle");
+
+    // Back into the conversation; the next turn hangs until stopped.
+    await overviewLink(page).click();
+    await expect(composer(page)).toBeVisible();
+    await control(env.mocks.demo, "setBehavior", { sessionId: chatId, behavior: "hang" });
+    await sendDraft(page, "Run the long pass");
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+
+    // On the overview again, while the turn still runs: the row must say
+    // Running — the answer the page cached before the send is stale now.
+    await sidebar.getByRole("link", { name: project }).click();
+    await expect(page.locator('h1[class*="name"]')).toHaveText(project);
+    await expect(overviewLink(page)).toContainText("Running");
+  });
+
+  // The real server names a conversation during its turn; the mock stands in
+  // with its rename control. The watched turn is scripted long enough that
+  // the overview is read into the backend's cache mid-turn (the read whose
+  // answer must not outlive the turn) and the turn still ends within the
+  // cache's five seconds of that read.
+
+  test("a title the server gives during a turn reaches the project's lists", async ({ page }) => {
+    test.setTimeout(90_000);
+    const env = await deskEnv();
+    await login(page, env);
+    const project = "Tern counts";
+    await page.getByRole("link", { name: "New project" }).click();
+    await page.getByLabel("Project name").fill(project);
+    await page.getByRole("button", { name: "Create project" }).click();
+    await expect(page).toHaveURL(new RegExp(`#/projects/${encodeURIComponent(project)}$`));
+    await page.getByRole("link", { name: "New chat" }).click();
+    await expect(page.getByText("Connected").first()).toBeVisible();
+    await sendDraft(page, "Count the terns");
+    const chatUrl = new RegExp(
+      `#/projects/${encodeURIComponent(project)}/chats/(ses_[A-Za-z0-9]{8,64})$`,
+    );
+    await expect(page).toHaveURL(chatUrl);
+    const chatId = page.url().match(chatUrl)?.[1] ?? "";
+    await waitForIdle(env, project, chatId);
+
+    await control(env.mocks.demo, "script", {
+      sessionId: chatId,
+      steps: [
+        { type: "tool", name: "read", durationMs: 4_000 },
+        { type: "text", text: "Counted." },
+      ],
+    });
+    await sendDraft(page, "Run the count");
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+
+    // The overview reads the list while the turn runs.
+    const sidebar = page.getByRole("complementary", { name: "Projects" });
+    await sidebar.getByRole("link", { name: project }).click();
+    await expect(page.locator('h1[class*="name"]')).toHaveText(project);
+    await expect(overviewLink(page)).toContainText("Running");
+
+    // Back into the conversation; the server names it while the turn runs.
+    await overviewLink(page).click();
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await control(env.mocks.demo, "renameSession", { id: chatId, title: "Seven eights table" });
+    await waitForIdle(env, project, chatId);
+
+    // The new title must be in both lists without a reload: the sidebar's
+    // expanded list (the overview renders its project expanded) and the
+    // overview's row.
+    await sidebar.getByRole("link", { name: project }).click();
+    await expect(page.locator('h1[class*="name"]')).toHaveText(project);
+    await expect(sidebar.locator('a[href*="/chats/"]')).toHaveCount(1);
+    await expect(sidebar.locator('a[href*="/chats/"]')).toContainText("Seven eights table");
+    await expect(overviewLink(page)).toHaveCount(1);
+    await expect(overviewLink(page)).toContainText("Seven eights table");
+    await expect(overviewLink(page)).toContainText("Idle");
+    await expect(overviewLink(page)).not.toContainText("New conversation");
   });
 });

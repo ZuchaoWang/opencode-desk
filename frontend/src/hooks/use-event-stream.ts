@@ -11,7 +11,7 @@ import {
   type StreamState,
   streamStateChanged,
 } from "../store/connection-slice";
-import { isTurnEnd } from "../store/conversation-slice";
+import { isListChange, isTurnEnd } from "../store/conversation-slice";
 import { clearStoredToken, sessionExpired } from "../store/session";
 import {
   createIdleWatch,
@@ -99,16 +99,18 @@ export function useEventStream(): EventStreamState {
         // replaces the text accumulated from deltas.
         if (isTurnEnd(previous, event.conversation)) {
           invalidateConversation(event.conversation.id);
-          // What the turn changed (title, state, recency) belongs to every
-          // list that holds conversations — the listing, each project's
-          // detail, and each overview's list — wherever the user is when the
-          // turn ends, so both tag types are invalidated without an id: a
-          // tag without an id matches every tag of its type. The
-          // conversation snapshots keep their own tags; invalidating the
-          // whole type would refetch an open conversation that is still
-          // streaming and let the snapshot replace its live text. A list
-          // with no subscriber at this moment applies the invalidation when
-          // it is next subscribed.
+        }
+        // What the lists show changed — a conversation they have not seen, a
+        // state or a title. Both tag types are invalidated without an id: a
+        // tag without an id matches every tag of its type, so the listing,
+        // each project's detail, and each overview's list refresh wherever
+        // the user is when the frame arrives. The backend drops its own list
+        // cache before this frame is sent, so the refetch answers fresh. The
+        // conversation snapshots keep their own tags; invalidating the whole
+        // type would refetch an open conversation that is still streaming and
+        // let the snapshot replace its live text. A list with no subscriber
+        // at this moment applies the invalidation when it is next subscribed.
+        if (isListChange(previous, event.conversation)) {
           dispatch(
             deskApi.util.invalidateTags([{ type: "Project" }, { type: "ConversationList" }]),
           );

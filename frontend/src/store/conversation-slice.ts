@@ -55,6 +55,18 @@ export function isTurnEnd(
   return next.state === "idle" && (previous === undefined || previous.state === "running");
 }
 
+// A `conversation.updated` that changes what the project lists show: a
+// conversation they have not seen, or one whose state or title moved. The
+// browser invalidates its cached list answers for this, type-wide (the
+// summary carries no project), while the open conversation's snapshot follows
+// `isTurnEnd` alone.
+export function isListChange(
+  previous: ConversationSummary | undefined,
+  next: ConversationSummary,
+): boolean {
+  return previous === undefined || previous.state !== next.state || previous.title !== next.title;
+}
+
 function applySummary(state: ConversationState, summary: ConversationSummary): void {
   state.summaries[summary.id] = summary;
   const conversation = state.byId[summary.id];

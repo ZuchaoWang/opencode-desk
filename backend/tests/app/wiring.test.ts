@@ -9,10 +9,11 @@ import { join } from "node:path";
 import { type AppConfig, appConfigSchema, loginResponseSchema } from "@desk/contract";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildApp, wireGitSnapshots } from "../../src/app.js";
+import { buildApp, wireConversationLists, wireGitSnapshots } from "../../src/app.js";
 import { hashPassword } from "../../src/auth/passwords.js";
 import { randomSecret } from "../../src/auth/tokens.js";
 import { type UserContext, userContext } from "../../src/common/config.js";
+import type { ConversationService } from "../../src/conversations/service.js";
 import type { EventsHub } from "../../src/events/hub.js";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
 import type { SnapshotLog } from "../../src/git/snapshot.js";
@@ -180,6 +181,22 @@ describe("the Git snapshot wiring", () => {
     wireGitSnapshots(hub, recorder());
     expect(Object.keys(hub.hooks)).toEqual(["onTurnEnd"]);
     expect(hub.hooks.onTurnEnd).toBeTypeOf("function");
+  });
+
+  it("the list wiring drops the cached list through the conversation service", () => {
+    const hub = stubHub();
+    const dropped: Array<{ user: UserContext; projectId: string }> = [];
+    const conversations = {
+      invalidateList: (user: UserContext, projectId: string) => {
+        dropped.push({ user, projectId });
+      },
+    } as unknown as ConversationService;
+    wireConversationLists(hub, conversations);
+
+    // The hub calls the hook with the session's project and its canonical
+    // user; the service's cached list for that project is what must go.
+    hub.hooks.onSummaryChanged?.(alice, "Lab");
+    expect(dropped).toEqual([{ user: alice, projectId: "Lab" }]);
   });
 });
 
