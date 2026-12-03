@@ -22,6 +22,7 @@ import { sessionExpired } from "../../store/session";
 import { newChatPreviewChanged } from "../../store/ui-slice";
 import files from "../../styles/files.module.css";
 import { type EntryNameProblem, validateEntryName } from "../../utils/file-name";
+import { uploadTouchesOpenPath } from "../../utils/open-path";
 import { filesPath, previewPath as previewHref } from "../../utils/path";
 import { PreviewView } from "./preview-view";
 
@@ -48,6 +49,14 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  // Bumped when an upload wrote the path that is open: the preview refetches
+  // through it, the way `filesVersion` refetches on a `files.changed` event.
+  const [uploadVersion, setUploadVersion] = useState(0);
+  // The path that counts is the one open when the upload finishes, not the
+  // one open when it began: the decision reads this ref, which the render
+  // keeps at the current path.
+  const openPathRef = useRef(openPath);
+  openPathRef.current = openPath;
 
   const openFile = (entry: FileEntry) => {
     if (chatId !== null) navigate(previewHref(projectId, chatId, entry.path));
@@ -70,10 +79,15 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
     setUploading(true);
     setUploadError(null);
     try {
-      await uploadFiles(projectId, "", Array.from(picked), token);
+      const { entries } = await uploadFiles(projectId, "", Array.from(picked), token);
       // No `files.changed` event comes back for the browser's own writes: the
       // listing refetches through the tag here.
       dispatch(deskApi.util.invalidateTags([{ type: "File", id: projectId }]));
+      // When the upload wrote the path that is open now, bump the preview's
+      // version so it refetches; any other upload leaves the preview alone.
+      if (uploadTouchesOpenPath(entries, openPathRef.current)) {
+        setUploadVersion((version) => version + 1);
+      }
     } catch (error) {
       if (error instanceof ApiError && token !== null && error.status === 401) {
         dispatch(sessionExpired());
@@ -122,7 +136,12 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
         onPreviewPathChanged={changePreviewPath}
       />
       {openPath !== null ? (
-        <PreviewView projectId={projectId} path={openPath} onBack={onBack} />
+        <PreviewView
+          projectId={projectId}
+          path={openPath}
+          uploadVersion={uploadVersion}
+          onBack={onBack}
+        />
       ) : null}
       <p className={files.note}>{t("Local version history is saved automatically.")}</p>
     </div>

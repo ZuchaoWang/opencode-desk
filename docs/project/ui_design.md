@@ -157,7 +157,7 @@ The contents are in §7.2.
 
 ### 4.9 File preview
 
-A read-only rendering of one file, opened from the file browser. On desktop it occupies the right panel; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file.
+A read-only rendering of one file, opened from the file browser. On desktop it occupies the right panel; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened.
 
 See the [supported preview formats](#71-files).
 
