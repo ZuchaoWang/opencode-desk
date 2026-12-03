@@ -260,11 +260,18 @@ printf 'hello\n' > "$WORK/upload.txt"
 api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/upload.txt | grep -q '"name":"upload.txt"' || fail "upload failed"
 pass "alice uploads a file"
 check "the upload landed in the project directory" sudo -n docker exec "$NAME" sh -c 'test -f "/home/user-01/workspace/Deploy test/upload.txt"'
-# The Git snapshot hook fires on every file write (Task 10 wiring): the upload
-# produced exactly one commit in the project's repository. Read as desk, the
-# account that owns the repository: root would trip Git's dubious-ownership
+# The Git snapshot hook fires after the upload has answered (it is
+# fire-and-forget), so on a slow host the commit lands a moment later. Poll
+# with a deadline instead of reading the count once. Read as desk, the account
+# the repository belongs to: another account trips Git's dubious-ownership
 # check.
-check "the upload produced one Git commit" exec_as desk 'test "$(git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD)" = 1'
+COMMIT_COUNT=""
+for _ in $(seq 1 30); do
+  COMMIT_COUNT="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD 2>/dev/null' || true)"
+  [ "$COMMIT_COUNT" = "1" ] && break
+  sleep 1
+done
+check "the upload produced one Git commit" test "$COMMIT_COUNT" = "1"
 
 # The image carries LibreOffice; an Office preview converts to PDF. The first
 # conversion in a fresh container builds the LibreOffice profile (~60 s).

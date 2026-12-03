@@ -15,8 +15,12 @@ bash scripts/build.sh >/dev/null
 
 WORK="$(mktemp -d /tmp/opencode-desk-e2e.XXXXXX)"
 OUT="$PWD/test-output/e2e-visual"
+# Every variable cleanup reads starts initialized, so an exit before the
+# capture starts (a mock or the backend that never came up) still reaches
+# every kill and the rm below.
 MOCK_PIDS=()
 BACKEND_PID=""
+CAPTURE_PID=""
 cleanup() {
   local status=$?
   trap - EXIT INT TERM HUP
