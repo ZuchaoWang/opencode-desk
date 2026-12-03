@@ -12,6 +12,7 @@ import {
 } from "node:fs";
 import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -747,6 +748,78 @@ describe("file routes", () => {
         rmSync(join(projectPath, "edge-moved.pdf"), { force: true, recursive: true });
         rmSync(linkTarget, { force: true, recursive: true });
         rmSync(join(projectPath, "plain"), { recursive: true, force: true });
+      }
+    }
+  });
+
+  // Rename and remove of a link that leaves the project act on the link
+  // itself and never open its target: they answer success whatever the link
+  // points to, and the target keeps its bytes after every call. These
+  // answers predate this round and do not change with it, so the test is
+  // green on the base — there is no red to show.
+  it("rename and remove of an outside link answer the link itself and leave its target untouched", async () => {
+    const outside = join(homeRoot, "rr-outside");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "keep.txt"), "known bytes\n");
+    const socketPath = join(homeRoot, "rr-socket");
+    const server = createNetServer();
+    await new Promise<void>((listening) => server.listen(socketPath, listening));
+    await symlink(join(homeRoot, "rr-nowhere"), join(projectPath, "rr-dangling"));
+    await symlink(outside, join(projectPath, "rr-folder"));
+    await symlink(socketPath, join(projectPath, "rr-sock"));
+    // The target's state after every call: the folder and its file keep
+    // their bytes, the absent target stays absent, the socket file stays a
+    // socket.
+    const targetIntact = (name: string) => {
+      if (name === "rr-folder") {
+        expect(readdirSync(outside).sort(), name).toEqual(["keep.txt"]);
+        expect(readFileSync(join(outside, "keep.txt"), "utf8"), name).toBe("known bytes\n");
+      }
+      if (name === "rr-dangling") {
+        expect(() => lstatSync(join(homeRoot, "rr-nowhere")), name).toThrow();
+      }
+      if (name === "rr-sock") expect(lstatSync(socketPath).isSocket(), name).toBe(true);
+    };
+    try {
+      for (const name of ["rr-folder", "rr-dangling", "rr-sock"]) {
+        // Rename answers success: the old name is gone, the new one is a
+        // link, and the target is untouched.
+        const renamed = await app.inject({
+          method: "POST",
+          url: `/api/projects/${PROJECT}/files/rename`,
+          headers: auth(aliceToken),
+          payload: { path: name, name: `${name}-moved` },
+        });
+        expect(renamed.statusCode, name).toBe(200);
+        expect(() => lstatSync(join(projectPath, name)), name).toThrow();
+        expect(lstatSync(join(projectPath, `${name}-moved`)).isSymbolicLink(), name).toBe(true);
+        targetIntact(name);
+
+        // The same on the way back.
+        const back = await app.inject({
+          method: "POST",
+          url: `/api/projects/${PROJECT}/files/rename`,
+          headers: auth(aliceToken),
+          payload: { path: `${name}-moved`, name },
+        });
+        expect(back.statusCode, name).toBe(200);
+        expect(lstatSync(join(projectPath, name)).isSymbolicLink(), name).toBe(true);
+        targetIntact(name);
+
+        // Remove answers success and the link is gone; the target is
+        // untouched.
+        const removed = await route("DELETE", `?path=${name}`);
+        expect(removed.statusCode, name).toBe(204);
+        expect(() => lstatSync(join(projectPath, name)), name).toThrow();
+        targetIntact(name);
+      }
+    } finally {
+      server.close();
+      rmSync(socketPath, { force: true });
+      rmSync(outside, { recursive: true, force: true });
+      for (const name of ["rr-folder", "rr-dangling", "rr-sock"]) {
+        rmSync(join(projectPath, name), { force: true });
+        rmSync(join(projectPath, `${name}-moved`), { force: true });
       }
     }
   });

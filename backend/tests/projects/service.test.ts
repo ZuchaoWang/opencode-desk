@@ -230,6 +230,32 @@ describe("a link at a project entry", () => {
     const restored = await projects.list(alice);
     expect(restored.map((project) => project.id)).toEqual(["default"]);
   });
+
+  it("create against a linked permanent-project entry answers the name's 409", async () => {
+    // The permanent project's entry is a link: the listing still shows the
+    // project and every request on it answers 404, but a creation is not
+    // answered as if absent — the name's 409 refuses it while the entry is
+    // not a directory. The answer predates this round and does not change
+    // with it, so the row is green on the base — there is no red to show.
+    const inside = join(alice.workspace, "sibling");
+    await mkdir(inside, { recursive: true });
+    await rename(alice.projectDir("default"), `${alice.projectDir("default")}.real`);
+    await symlink(inside, alice.projectDir("default"));
+    try {
+      const failure = await projects.create(alice, "default").catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(DeskError);
+      expect((failure as DeskError).status).toBe(409);
+      expect((failure as DeskError).code).toBe("conflict");
+      expect((failure as DeskError).message).toBe("a project with this name already exists");
+      // Nothing was created in the link's target or under the real name.
+      expect(existsSync(join(inside, "default"))).toBe(false);
+      expect(existsSync(join(`${alice.projectDir("default")}.real`, "default"))).toBe(false);
+    } finally {
+      await rm(alice.projectDir("default"), { force: true });
+      await rename(`${alice.projectDir("default")}.real`, alice.projectDir("default"));
+    }
+    await rm(join(alice.workspace, "sibling"), { recursive: true, force: true });
+  });
 });
 
 describe("a handle pins the directory it opened", () => {
