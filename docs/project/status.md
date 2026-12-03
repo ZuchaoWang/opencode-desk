@@ -80,12 +80,10 @@ The two helpers process project-controlled input and are not filesystem-confined
 
 ### Smaller findings, recorded and unfixed
 
+The task reviews, the whole-branch review, and the reviews of the acceptance fixes found these and left them open on 2026-12-03 to keep the first release moving. Each is a candidate for the release work in §2.
+
 - A nested repository is not recorded unless the project's own Git adds it; a gitlink then stays exactly as that Git recorded it, so an advanced nested `HEAD` shows a permanent modification, and a gitlink replaced by a file is a deletion in one snapshot and a file in the next.
 - A split index is not supported: the private copy carries only `index`, so `git ls-files` fails and every snapshot of that project warns and writes nothing. A project above roughly 150,000 entries, or with a repository file above its cap, fails the same way.
-
-
-The task reviews and the whole-branch review found these and left them open on 2026-12-03 to keep the first release moving. Each is a candidate for the release work in §2.
-
 - The login limiter keys on the client address with `trustProxy` off. Behind a reverse proxy every client shares one address, so ten failures against one username lock it for everybody.
 - A startup error that is not a configuration error ends the process through an unhandled rejection, so the log carries a stack trace instead of the one-line form.
 - The backend's reader of the OpenCode event stream holds a frame whose lines end in bare carriage returns until a newline arrives or the stream ends, and it names an event `""` when the `event:` field is empty, where the browser's reader says `message`. OpenCode ends its lines with LF and sends no empty name.
