@@ -383,6 +383,10 @@
   color: #7a5a15;
 }
 
+.composerNotice[data-kind="info"] {
+  color: var(--desk-faint);
+}
+
 .hint {
   margin: 8px 0 0;
   color: var(--desk-faint);

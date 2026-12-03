@@ -13,7 +13,7 @@ import {
   type OpencodeState,
   type UserConfig,
 } from "@desk/contract";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { hashPassword } from "../../src/auth/passwords.js";
 import { type UserContext, userContext } from "../../src/common/config.js";
 import { ReadinessTracker } from "../../src/conversations/readiness.js";
@@ -138,17 +138,26 @@ describe("ConversationService", () => {
     const hits = await s.conversations.list(s.aliceCtx, "Lab", "beta");
     expect(hits.map((summary) => summary.id)).toEqual(["ses_beta0001"]);
 
-    // An unfiltered repeat inside the TTL is served from the cache.
-    const listingRequests = (): number =>
-      s.mock.control
-        .requests()
-        .filter((r) => r.method === "GET" && r.path.includes("/api/session?")).length;
-    const before = listingRequests();
-    expect(await s.conversations.list(s.aliceCtx, "Lab")).toEqual(list);
-    expect(listingRequests()).toBe(before);
-    await sleep(40); // past the 25 ms TTL the list is fetched again
-    await s.conversations.list(s.aliceCtx, "Lab");
-    expect(listingRequests()).toBeGreaterThan(before);
+    // An unfiltered repeat inside the TTL is served from the cache. The clock
+    // is faked so a loaded host cannot stretch real time past the 25 ms TTL
+    // between the cache fill and the repeat.
+    const realNow = Date.now();
+    vi.useFakeTimers();
+    vi.setSystemTime(realNow);
+    try {
+      const listingRequests = (): number =>
+        s.mock.control
+          .requests()
+          .filter((r) => r.method === "GET" && r.path.includes("/api/session?")).length;
+      const before = listingRequests();
+      expect(await s.conversations.list(s.aliceCtx, "Lab")).toEqual(list);
+      expect(listingRequests()).toBe(before);
+      vi.setSystemTime(realNow + 30); // past the 25 ms TTL the list is fetched again
+      await s.conversations.list(s.aliceCtx, "Lab");
+      expect(listingRequests()).toBeGreaterThan(before);
+    } finally {
+      vi.useRealTimers();
+    }
 
     // Projects and sessions of another user are never served.
     expect((await s.conversations.list(s.bobCtx, "default")).map((summary) => summary.id)).toEqual([
@@ -389,6 +398,33 @@ describe("ConversationService", () => {
         clientMessageId: "msg_shared01",
       }),
     ).rejects.toMatchObject({ status: 500, code: "internal" });
+  });
+
+  it("answers 503 opencode_unavailable when the ownership read before a send fails", async () => {
+    const s = await setup();
+    await awaitReady(s.conversations, s.aliceCtx);
+    s.mock.control.seed({
+      id: "ses_ownrd01",
+      directory: s.aliceCtx.projectDir("Lab"),
+      title: "Owned",
+    });
+
+    // The read that checks the session's ownership fails; the answer is the
+    // read failure table's 503, not the send table's uncertain and not a 500.
+    s.mock.control.failNext(
+      { method: "GET", pathPart: "/api/session/ses_ownrd01" },
+      { status: 500 },
+    );
+    await expect(
+      s.conversations.send(s.aliceCtx, "Lab", "ses_ownrd01", {
+        text: "x",
+        clientMessageId: "msg_ownrd01",
+      }),
+    ).rejects.toMatchObject({ status: 503, code: "opencode_unavailable" });
+    // The send gate refused before any prompt left Desk.
+    expect(
+      s.mock.control.requests().filter((r) => r.method === "POST" && r.path.includes("/prompt")),
+    ).toHaveLength(0);
   });
 
   it("answers 503 opencode_unavailable on reads when the server refuses or breaks", async () => {

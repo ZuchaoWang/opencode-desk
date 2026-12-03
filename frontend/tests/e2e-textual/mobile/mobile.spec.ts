@@ -1,0 +1,73 @@
+import { deskEnv } from "../fixtures";
+import { expect, fileRow, login, openConversation, openFile, test } from "../helpers";
+
+// The mobile project's specs: the 390×844 viewport swaps the side panel for
+// the bottom navigation, and the header carries the back action.
+test.describe("mobile", () => {
+  test("Home shows the sidebar with the projects", async ({ page }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    const sidebar = page.getByRole("complementary", { name: "Projects" });
+    await expect(sidebar).toBeVisible();
+    await expect(sidebar.getByRole("link", { name: "Diabetes research" })).toBeVisible();
+    await expect(sidebar.getByRole("link", { name: "New project" })).toBeVisible();
+  });
+
+  test("the bottom navigation switches Chat, Files, and Status", async ({ page }) => {
+    const env = await deskEnv();
+    const seed = env.conversations.survey;
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+    const nav = page.getByRole("navigation", { name: "Conversation views" });
+    await expect(nav).toBeVisible();
+
+    await nav.getByRole("link", { name: "Files" }).click();
+    await expect(page).toHaveURL(/\/files$/);
+    await expect(
+      page.locator('[class*="projectName"]', { hasText: "statistics" }).first(),
+    ).toHaveText("statistics");
+    await expect(page.getByLabel("Message", { exact: true })).toBeHidden();
+
+    await nav.getByRole("link", { name: "Status" }).click();
+    await expect(page).toHaveURL(/\/status$/);
+    await expect(page.getByRole("heading", { name: "Primary agent" })).toBeVisible();
+
+    await nav.getByRole("link", { name: "Chat" }).click();
+    await expect(page).not.toHaveURL(/\/(files|status)$/);
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+  });
+
+  test("a preview replaces the body and Back returns to Files", async ({ page }) => {
+    const env = await deskEnv();
+    const seed = env.conversations.survey;
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+    const nav = page.getByRole("navigation", { name: "Conversation views" });
+    await nav.getByRole("link", { name: "Files" }).click();
+
+    await openFile(page, env.files.text);
+    await expect(page).toHaveURL(new RegExp(`files/${env.files.text}$`));
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    // The tree is out of the way while the preview replaces the body.
+    await expect(fileRow(page, env.files.csv)).toBeHidden();
+
+    await page.getByRole("button", { name: "Back to files" }).click();
+    await expect(page).toHaveURL(new RegExp(`chats/${seed.id}/files$`));
+    await expect(fileRow(page, env.files.csv)).toBeVisible();
+  });
+
+  test("the header's back action returns Home", async ({ page }) => {
+    const env = await deskEnv();
+    const seed = env.conversations.survey;
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+    // The header's back action is an icon link (Mantine ActionIcon as a Link).
+    await page.getByRole("link", { name: "Home" }).click();
+    await expect(page).toHaveURL(/#\/$/);
+    // Home's headline is hidden on the mobile viewport; the project list shows.
+    await expect(page.getByRole("complementary", { name: "Projects" })).toBeVisible();
+    await expect(
+      page.getByRole("complementary", { name: "Projects" }).getByRole("link", { name: "default" }),
+    ).toBeVisible();
+  });
+});

@@ -564,6 +564,9 @@ const CONTROL_HANDLERS: Record<string, (state: MockState, args: JsonObject) => u
   setReady: (state, args) => {
     state.ready = args.ready === true;
   },
+  closeStreams: (state) => {
+    state.endSubscribers();
+  },
   modelCount: (state) => (state.ready ? state.modelTotal : 0),
   failNext: (state, args) => {
     const match = args.match;

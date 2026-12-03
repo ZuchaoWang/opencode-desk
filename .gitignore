@@ -5,6 +5,7 @@ dist/
 
 # local test artifacts
 test-output/
+test-results/
 playwright-report/
 coverage/
 

@@ -13,6 +13,7 @@ import { EventsHub } from "./events/hub.js";
 import { eventRoutes } from "./events/routes.js";
 import { type FileHooks, filesRoutes } from "./files/routes.js";
 import { createFileService } from "./files/service.js";
+import { catchUp, type SnapshotLog, snapshot } from "./git/snapshot.js";
 import { previewRoutes } from "./previews/routes.js";
 import { projectRoutes } from "./projects/routes.js";
 import { createProjectService } from "./projects/service.js";
@@ -67,6 +68,18 @@ function clientErrorMessage(status: number): string {
     default:
       return "the request is invalid";
   }
+}
+
+// Git snapshots for the live streams: a finished turn commits the project it
+// ran in. The hook is fire-and-forget — a failing snapshot is logged and never
+// fails the turn, the stream, or a request. Exported so the wiring tests can
+// pass a stub hub and observe the commits.
+export function wireGitSnapshots(hub: EventsHub, log: SnapshotLog): void {
+  // The promise is returned for the wiring test; the hub discards it, so a
+  // snapshot still never holds a turn, a stream, or a request open.
+  hub.hooks.onTurnEnd = async (_user, projectDir, outcome) => {
+    await snapshot(projectDir, `turn ${outcome}`, log);
+  };
 }
 
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
@@ -135,6 +148,11 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     if (pathname === "/api" || pathname.startsWith("/api/")) {
       return jsonError(reply, 404, errorCodes.notFound, "unknown API route");
     }
+    // The application root is the shell, whatever the client claims to accept:
+    // a plain `curl http://host/` must land on the interface, not a 404.
+    if (staticDir !== undefined && request.method === "GET" && pathname === "/") {
+      return reply.sendFile("index.html");
+    }
     const accept = request.headers.accept;
     if (
       staticDir !== undefined &&
@@ -193,6 +211,25 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     },
   });
   for (const user of options.config.users) hub.register(userContext(options.config, user));
+
+  // One logger for every snapshot line: failures at warn, one line per commit
+  // at info. No file names, no paths — see the snapshot module.
+  const snapshotLog: SnapshotLog = {
+    info: (message) => app.log.info(message),
+    warn: (message) => app.log.warn(message),
+  };
+  wireGitSnapshots(hub, snapshotLog);
+
+  // Startup catch-up per user: commits what an earlier run or the agent left
+  // behind before this process started. Runs in the background; it never
+  // blocks the start and its failure never fails it.
+  for (const user of options.config.users) {
+    const context = userContext(options.config, user);
+    void catchUp(context.workspace, snapshotLog).catch(() => {
+      app.log.warn({ userId: user.id }, "startup catch-up failed");
+    });
+  }
+
   app.addHook("onClose", async () => {
     await hub.close();
   });
@@ -203,8 +240,13 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     files,
     projects,
     maxUploadBytes: options.config.maxUploadBytes,
-    // Task 10 wires the default hook to the events hub and Git snapshots.
-    hooks: options.fileHooks ?? { afterWrite: () => {} },
+    // The default hook commits the project after every browser write; tests
+    // pass a spy instead.
+    hooks: options.fileHooks ?? {
+      afterWrite: (_user, projectDir) => {
+        void snapshot(projectDir, "file write", snapshotLog);
+      },
+    },
   });
   await app.register(previewRoutes, { projects, files, config: options.config });
   await app.register(eventRoutes, {

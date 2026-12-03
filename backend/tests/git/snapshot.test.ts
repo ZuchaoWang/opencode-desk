@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -116,6 +116,28 @@ describe("snapshot", () => {
 
     expect(await snapshot(dir, "after-hook")).toBe(true);
     expect(existsSync(marker)).toBe(false);
+  });
+
+  it("a failing snapshot's log lines carry the step and exit status, never a path or file name", async () => {
+    const dir = await newProject({ "locked.txt": "unreadable" });
+    await chmod(join(dir, "locked.txt"), 0o000);
+    const lines: string[] = [];
+    const warn = vi.spyOn(console, "warn").mockImplementation((line) => {
+      lines.push(String(line));
+    });
+
+    expect(await snapshot(dir, "locked")).toBe(false);
+    expect(lines.length).toBeGreaterThan(0);
+    for (const line of lines) {
+      expect(line).not.toContain(dir);
+      expect(line).not.toContain("locked.txt");
+    }
+    // The step and the exit status are the evidence; git's stderr, which
+    // names the file and its path, is not.
+    expect(lines.join("\n")).toContain("git add failed");
+    expect(lines.join("\n")).toMatch(/exit 128/);
+    warn.mockRestore();
+    await chmod(join(dir, "locked.txt"), 0o644);
   });
 
   it("rewrites a planted .git/config to the fixed content", async () => {

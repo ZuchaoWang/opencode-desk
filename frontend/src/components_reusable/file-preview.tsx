@@ -52,6 +52,11 @@ export function FilePreview({
   // agent may have rewritten the file.
   const filesVersion = useAppSelector((state) => state.conversation.filesVersions[projectId] ?? 0);
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
+  // Which path the loaded state was fetched for. The body only shows a loaded
+  // state for the path it belongs to: the moment the route's path changes
+  // (rename, navigation), the old bytes are gone from that same render — they
+  // never stay on screen under a path they were not fetched for.
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const { copied, copy } = useCopy();
@@ -75,6 +80,7 @@ export function FilePreview({
           const blob = await apiFetchBlob(previewUrl(projectId, path), { token });
           const data = await blob.arrayBuffer();
           if (detached) return;
+          setLoadedFor(path);
           setLoaded({ status: "ready", kind: "pdf", data });
           return;
         }
@@ -82,12 +88,14 @@ export function FilePreview({
           const blob = await apiFetchBlob(rawUrl(projectId, path), { token });
           if (detached) return;
           objectUrl = URL.createObjectURL(blob);
+          setLoadedFor(path);
           setLoaded({ status: "ready", kind: "image", url: objectUrl });
           return;
         }
         if (previewKindUsesRawUrl(kind)) {
           const text = await apiFetchText(rawUrl(projectId, path), { token });
           if (detached) return;
+          setLoadedFor(path);
           setLoaded({ status: "ready", kind, text });
         }
       } catch (error) {
@@ -100,6 +108,7 @@ export function FilePreview({
         const feedback = previewFeedback(status);
         const serverMessage =
           error instanceof ApiError && error.message !== "" ? error.message : null;
+        setLoadedFor(path);
         setLoaded({
           status: "error",
           notFound: feedback.notFound,
@@ -146,42 +155,47 @@ export function FilePreview({
     }
   };
 
+  // The state this render shows: the loaded state only for the path it was
+  // fetched for, the loading state the moment the path differs — so a path
+  // change clears the old content in the same render that names the new path.
+  const current: Loaded = loadedFor === path ? loaded : { status: "loading" };
+
   let body: ReactNode;
-  if (loaded.status === "loading") {
+  if (current.status === "loading") {
     body = (
       <div className={styles.loader}>
         <Loader size="sm" aria-label={t("Loading…")} />
       </div>
     );
-  } else if (loaded.status === "unavailable") {
+  } else if (current.status === "unavailable") {
     body = <p className={styles.previewMessage}>{t("No preview available")}</p>;
-  } else if (loaded.status === "error") {
+  } else if (current.status === "error") {
     body = (
       <p className={styles.previewMessage}>
-        {loaded.message === null ? t("This file cannot be previewed") : loaded.message}
+        {current.message === null ? t("This file cannot be previewed") : current.message}
       </p>
     );
-  } else if (loaded.kind === "pdf") {
-    body = <PdfDocument data={loaded.data} name={name} />;
-  } else if (loaded.kind === "image") {
+  } else if (current.kind === "pdf") {
+    body = <PdfDocument data={current.data} name={name} />;
+  } else if (current.kind === "image") {
     // A project SVG can carry script: it renders as an image, never inline.
-    body = <img className={styles.previewImage} src={loaded.url} alt={name} />;
-  } else if (loaded.kind === "markdown") {
+    body = <img className={styles.previewImage} src={current.url} alt={name} />;
+  } else if (current.kind === "markdown") {
     body = (
       <div className={styles.previewMarkdown}>
-        <Markdown>{loaded.text}</Markdown>
+        <Markdown>{current.text}</Markdown>
       </div>
     );
-  } else if (loaded.kind === "csv") {
+  } else if (current.kind === "csv") {
     body = (
-      <CsvTable text={loaded.text} separator={name.toLowerCase().endsWith(".tsv") ? "\t" : ","} />
+      <CsvTable text={current.text} separator={name.toLowerCase().endsWith(".tsv") ? "\t" : ","} />
     );
   } else {
-    body = <pre className={styles.previewText}>{loaded.text}</pre>;
+    body = <pre className={styles.previewText}>{current.text}</pre>;
   }
 
   // A missing open path offers nothing to download; the bytes are gone.
-  const fileMissing = loaded.status === "error" && loaded.notFound;
+  const fileMissing = current.status === "error" && current.notFound;
 
   return (
     <div className={styles.previewBox}>

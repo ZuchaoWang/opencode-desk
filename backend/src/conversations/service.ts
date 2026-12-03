@@ -304,7 +304,14 @@ export function createConversationService(options: {
           "OpenCode is not ready to accept messages",
         );
       }
-      await loadOwnedSession(user, dir, chatId);
+      // The ownership read is a read: if the server cannot be reached for it,
+      // the message never left, and the answer is the read failure table's
+      // (503 opencode_unavailable), not the catch-all's 500.
+      try {
+        await loadOwnedSession(user, dir, chatId);
+      } catch (error) {
+        mapReadFailure(error);
+      }
       try {
         await clientFor(user).prompt(chatId, {
           id: input.clientMessageId,

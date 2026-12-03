@@ -2,7 +2,9 @@
 
 How the application is packaged, configured, and operated. One container, one Compose file, three host directories.
 
-> **Status: specification.** None of the artifacts described here exist yet — no Dockerfile, no `compose.yaml`, no `templates/`. This document defines what implementation must produce and how an operator will run it once it does.
+The artifacts described here exist: `docker/Dockerfile`, `docker/supervisor.mjs`, `compose.yaml`, and `templates/` are in the repository, and the packaged deployment is checked by `scripts/test-deploy.sh` (what it covers is recorded in [architecture §7.2](architecture.md#72-packaged-deployment)).
+
+> **Portability.** The Dockerfile's install step selects the OpenCode binary for the build host's platform and CPU features (on this host: x64, AVX2, glibc), and its `opencode --version` step verifies the binary there. Build the image on the target host, or on a host with the same CPU features; an image built for a different CPU generation can carry a binary the target cannot run.
 
 ## 1. Deployment model
 
@@ -34,7 +36,7 @@ flowchart TD
 
 The deployment requires no external database, execution service, Open WebUI, or Open Terminal installation.
 
-### 1.1 What the image will contain
+### 1.1 What the image contains
 
 - The frontend build and the application backend.
 - A compatible, pinned OpenCode V2 release.
@@ -46,7 +48,7 @@ The deployment requires no external database, execution service, Open WebUI, or 
 
 ### 1.2 Starting and stopping
 
-Once the image exists, run these from the repository root, where `compose.yaml` will sit:
+Run these from the repository root, where `compose.yaml` sits:
 
 ```bash
 docker compose up -d --build
@@ -205,7 +207,7 @@ Third-party skills, MCP servers, plugins, and LLM services are not bundled or ma
 
 ## 6. Deliverables
 
-The repository will provide:
+The repository provides:
 
 1. **Application source** — frontend, backend, and the native OpenCode integration.
 2. **Dockerfile** — a reproducible definition of the application and its runtime environment, including the supervisor and account tools.

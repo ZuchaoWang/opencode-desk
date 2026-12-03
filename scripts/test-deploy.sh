@@ -20,8 +20,8 @@ log() { printf '%s\n' "$*"; }
 pass() { PASSED=$((PASSED + 1)); log "ok   - $*"; }
 fail() { log "FAIL - $*" >&2; exit 1; }
 check() { # check <description> <command...>
-  local desc="$1"; shift
-  if "$@" >/dev/null 2>&1; then pass "$desc"; else fail "$desc"; fi
+  local desc="$1" out; shift
+  if out="$( "$@" 2>&1 )"; then pass "$desc"; else fail "$desc${out:+ — command output: $out}"; fi
 }
 check_fails() { # the command is expected to fail
   local desc="$1"; shift
@@ -44,14 +44,9 @@ if [ "${1:-}" != "--no-build" ]; then
   log "building the application"
   npm run build --workspace @desk/contract >/dev/null
   npm run build --workspace @desk/backend >/dev/null
-  if [ -n "$(ls frontend/src 2>/dev/null)" ]; then
-    npm run build --workspace @desk/frontend >/dev/null
-  else
-    # The frontend sources arrive in Task 6; until then the image carries an
-    # empty frontend/dist and the checks cover the API only.
-    log "no frontend sources; building an empty frontend/dist"
-    mkdir -p frontend/dist
-  fi
+  # The product ships its frontend; a real deployment builds everything and
+  # fails when the frontend build fails.
+  npm run build --workspace @desk/frontend >/dev/null
   log "building $IMAGE (set BASE_IMAGE to use a registry mirror)"
   build_args=()
   if [ -n "${BASE_IMAGE:-}" ]; then build_args=(--build-arg "BASE_IMAGE=$BASE_IMAGE"); fi
@@ -87,8 +82,15 @@ run_container() { # $1 = extra env assignments (may be empty)
     "$IMAGE" >/dev/null
   CONTAINER_STARTED=1
 }
-exec_as() { # exec_as <user> <shell command>
-  sudo -n docker exec "$NAME" runuser -u "$1" -- sh -c "$2" 2>/dev/null
+exec_as() { # exec_as <user> <shell command> — fails, with the output on stderr, when the command fails
+  local out
+  if ! out="$(sudo -n docker exec "$NAME" runuser -u "$1" -- sh -c "$2" 2>&1)"; then
+    printf 'exec_as %s failed: %s\n' "$1" "${out:-<no output>}" >&2
+    return 1
+  fi
+}
+exec_as_out() { # exec_as_out <user> <shell command> — prints the command's stdout
+  sudo -n docker exec "$NAME" runuser -u "$1" -- sh -c "$2"
 }
 api() { # api <method> <path> [curl args...]
   local method="$1" path="$2"; shift 2
@@ -117,11 +119,14 @@ check "user-02 has uid 1002" sudo -n docker exec "$NAME" sh -c 'test "$(id -u us
 check "workspace-01 has gid 2001" sudo -n docker exec "$NAME" sh -c 'test "$(getent group workspace-01 | cut -d: -f3)" = 2001'
 check "user-01 and desk are in workspace-01" sudo -n docker exec "$NAME" sh -c 'id -nG user-01 | grep -qw workspace-01 && id -nG desk | grep -qw workspace-01'
 check "user-02 and desk are in workspace-02" sudo -n docker exec "$NAME" sh -c 'id -nG user-02 | grep -qw workspace-02 && id -nG desk | grep -qw workspace-02'
-check "accounts have no login shell" sudo -n docker exec "$NAME" sh -c 'test "$(getent passwd user-01 | cut -d: -f7)" = /usr/sbin/nologin'
-check "home is 0711" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %a /home/user-01)" = 711'
-check "private dirs are 0700 and owned by the user" sudo -n docker exec "$NAME" sh -c 'for d in .config .local .cache .local/share .local/state; do test "$(stat -c %a /home/user-01/$d)" = 700 || exit 1; test "$(stat -c %u /home/user-01/$d)" = 1001 || exit 1; done'
+check "accounts have no login shell" sudo -n docker exec "$NAME" sh -c 'for u in user-01 user-02; do test "$(getent passwd "$u" | cut -d: -f7)" = /usr/sbin/nologin || exit 1; done'
+check "home-01 is 0711" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %a /home/user-01)" = 711'
+check "home-02 is 0711" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %a /home/user-02)" = 711'
+check "private dirs are 0700 and owned by the user" sudo -n docker exec "$NAME" sh -c 'for u in user-01 user-02; do uid="$(id -u "$u")"; for d in .config .local .cache .local/share .local/state; do test "$(stat -c %a "/home/$u/$d")" = 700 || exit 1; test "$(stat -c %u "/home/$u/$d")" = "$uid" || exit 1; done; done'
 check "workspace is 2770 user-01:workspace-01" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %a:%U:%G /home/user-01/workspace)" = 2770:user-01:workspace-01'
-check "workspace has default ACLs for desk and the group" sudo -n docker exec "$NAME" sh -c 'getfacl -p /home/user-01/workspace | grep -q "^default:user:desk:rwx" && getfacl -p /home/user-01/workspace | grep -q "^default:group:workspace-01:rwx"'
+# The workspace must be usable through both the access ACL (the entries the
+# kernel enforces today) and the default ACL (what new files inherit).
+check "workspace ACLs cover desk and the group, access and default" sudo -n docker exec "$NAME" sh -c 'a="$(getfacl -p /home/user-01/workspace)" && printf "%s" "$a" | grep -q "^user:desk:rwx" && printf "%s" "$a" | grep -q "^group:workspace-01:rwx" && printf "%s" "$a" | grep -q "^default:user:desk:rwx" && printf "%s" "$a" | grep -q "^default:group:workspace-01:rwx"'
 check "default project exists and is a Git repository" sudo -n docker exec "$NAME" sh -c 'test -d /home/user-01/workspace/default/.git'
 check_fails "desk cannot list the private config dir" exec_as desk 'ls /home/user-01/.config'
 check_fails "desk cannot read a private home file" exec_as desk 'cat /home/user-01/.local/state/x 2>/dev/null; test -r /home/user-01/.local'
@@ -213,7 +218,7 @@ then
   if sudo -n docker exec "$NAME" sh -c '
     found=0
     for p in /proc/[0-9]*; do
-      if grep -qf /dev/shm/desk-pw-patterns "$p/cmdline" 2>/dev/null; then found=1; break; fi
+      if grep -qFf /dev/shm/desk-pw-patterns "$p/cmdline" 2>/dev/null; then found=1; break; fi
     done
     rm -f /dev/shm/desk-pw-patterns
     [ "$found" = 0 ]
@@ -227,36 +232,26 @@ else
 fi
 
 # --- 4. the backend API end to end ---------------------------------------------------------
-log "waiting for OpenCode to load its model catalog"
 TOKEN_01="$(api POST /api/auth/login -H 'content-type: application/json' -d '{"username":"alice","password":"test-pass-01"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 [ -n "$TOKEN_01" ] || fail "alice could not sign in"
 pass "alice signs in"
 check_fails "a wrong password is refused" curl -fsS -X POST "http://127.0.0.1:$PORT/api/auth/login" -H 'content-type: application/json' -d '{"username":"alice","password":"nope"}'
-# The readiness signal is the server's own catalog (GET /api/model non-empty).
-# The backend's /api/me reports the same state only from Task 4 (plugin.ts
-# returns a fixed "unavailable" until then), so the poll reads the server
-# directly, with the supervisor-held control password.
-server_state() { # server_state <user id> <port> → ready | starting | unavailable
-  sudo -n docker exec "$NAME" sh -c '
-    JSON="$(for p in /proc/[0-9]*; do
-      if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^node /opt/opencode-desk/docker/supervisor.mjs"; then
-        tr "\0" "\n" < "$p/environ" | grep -m1 "^DESK_OPENCODE_PASSWORDS=" | cut -d= -f2-
-      fi
-    done)"
-    [ -n "$JSON" ] || { echo unavailable; exit 0; }
-    PW="$(printf "%s" "$JSON" | sed -n "s/.*\"'"$1"'\":\"\([0-9a-f]*\)\".*/\1/p")"
-    [ -n "$PW" ] || { echo unavailable; exit 0; }
-    if ! BODY="$(curl -fsS -u "opencode:$PW" "http://127.0.0.1:'"$2"'/api/model")"; then echo unavailable; exit 0; fi
-    if printf "%s" "$BODY" | grep -q "\"data\":\[\]"; then echo starting; else echo ready; fi'
-}
-STATE=""
-for _ in $(seq 1 90); do
-  STATE="$(server_state 01 4096)"
-  [ "$STATE" = ready ] && break
+
+# The readiness signal asserted the way the product sees it: the backend's
+# /api/me reports the per-user tracker state. Polled, never read once.
+ME_STATE=""
+for _ in $(seq 1 120); do
+  ME_STATE="$(api GET /api/me -H "authorization: Bearer $TOKEN_01" | sed -n 's/.*"state":"\([a-z]*\)".*/\1/p')"
+  [ "$ME_STATE" = ready ] && break
   sleep 2
 done
-[ "$STATE" = ready ] || fail "user-01's OpenCode server never became ready (last state: ${STATE:-none})"
-pass "user-01's OpenCode server becomes ready"
+[ "$ME_STATE" = ready ] || fail "alice's OpenCode server never reported ready through the backend (last state: ${ME_STATE:-none})"
+pass "alice's OpenCode server reports ready through the backend"
+
+# GET / must serve the built frontend; Task 9 started the backend without its
+# static directory and nothing noticed.
+check "GET / serves the built index page" bash -c "api GET / | grep -qi '<title>OpenCode Desk</title>'"
+
 check "the backend serves alice's profile" bash -c "api GET /api/me -H 'authorization: Bearer $TOKEN_01' | grep -q '\"username\":\"alice\"'"
 check "default project is listed first" bash -c "api GET /api/projects -H 'authorization: Bearer $TOKEN_01' | grep -q '\"name\":\"default\",\"permanent\":true'"
 api POST /api/projects -H "authorization: Bearer $TOKEN_01" -H 'content-type: application/json' -d '{"name":"Deploy test"}' | grep -q '"name":"Deploy test"' || fail "project creation failed"
@@ -264,15 +259,58 @@ pass "alice creates a project"
 printf 'hello\n' > "$WORK/upload.txt"
 api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$WORK/upload.txt | grep -q '"name":"upload.txt"' || fail "upload failed"
 pass "alice uploads a file"
-# The Git snapshot hook is wired in Task 10 (app.ts stubs afterWrite), so the
-# upload cannot produce a commit on this branch. The deployment-level fact the
-# check can assert here is that the file landed in the bind-mounted home.
 check "the upload landed in the project directory" sudo -n docker exec "$NAME" sh -c 'test -f "/home/user-01/workspace/Deploy test/upload.txt"'
+# The Git snapshot hook fires after the upload has answered (it is
+# fire-and-forget), so on a slow host the commit lands a moment later. Poll
+# with a deadline instead of reading the count once. Read as desk, the account
+# the repository belongs to: another account trips Git's dubious-ownership
+# check.
+COMMIT_COUNT=""
+for _ in $(seq 1 30); do
+  COMMIT_COUNT="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD 2>/dev/null' || true)"
+  [ "$COMMIT_COUNT" = "1" ] && break
+  sleep 1
+done
+check "the upload produced one Git commit" test "$COMMIT_COUNT" = "1"
+
+# The image carries LibreOffice; an Office preview converts to PDF. The first
+# conversion in a fresh container builds the LibreOffice profile (~60 s).
+DOCX_FIXTURE="$PWD/backend/tests/previews/fixtures/minimal.docx"
+[ -f "$DOCX_FIXTURE" ] || fail "the docx fixture is missing"
+api POST "/api/projects/Deploy%20test/files/upload?path=" -H "authorization: Bearer $TOKEN_01" -F 'files=@'$DOCX_FIXTURE | grep -q '"name":"minimal.docx"' || fail "docx upload failed"
+pass "alice uploads a docx"
+PDF_CT=""
+for _ in $(seq 1 45); do
+  PDF_CT="$(curl -s --max-time 90 -o /dev/null -w '%{content_type}' "http://127.0.0.1:$PORT/api/projects/Deploy%20test/files/preview?path=minimal.docx" -H "authorization: Bearer $TOKEN_01")"
+  case "$PDF_CT" in application/pdf*) break;; esac
+  sleep 2
+done
+case "$PDF_CT" in
+  application/pdf*) pass "the docx preview converts to application/pdf" ;;
+  *) fail "the docx preview never converted to PDF (last content type: ${PDF_CT:-none})" ;;
+esac
+
 TOKEN_02="$(api POST /api/auth/login -H 'content-type: application/json' -d '{"username":"bob","password":"test-pass-02"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+[ -n "$TOKEN_02" ] || fail "bob could not sign in"
+pass "bob signs in"
+# Bob's server is polled alone: the second account's readiness is its own.
+BOB_STATE=""
+for _ in $(seq 1 120); do
+  BOB_STATE="$(api GET /api/me -H "authorization: Bearer $TOKEN_02" | sed -n 's/.*"state":"\([a-z]*\)".*/\1/p')"
+  [ "$BOB_STATE" = ready ] && break
+  sleep 2
+done
+[ "$BOB_STATE" = ready ] || fail "bob's OpenCode server never reported ready through the backend (last state: ${BOB_STATE:-none})"
+pass "bob's OpenCode server reports ready through the backend"
 check_fails "bob cannot see alice's project" bash -c "api GET /api/projects -H 'authorization: Bearer $TOKEN_02' | grep -q 'Deploy test'"
 check_fails "bob cannot read alice's file with his own token" curl -fsS "http://127.0.0.1:$PORT/api/projects/Deploy%20test/files/raw?path=upload.txt" -H "authorization: Bearer $TOKEN_02"
 
 # --- 5. recreate with the same homes ---------------------------------------------------------
+# The docx upload above wrote to this project too, so the repository carries
+# two snapshot commits by now. Capture the count and require it unchanged
+# across the recreate; that is the survival claim worth checking.
+COMMIT_COUNT="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD')" \
+  || fail "could not count the project's Git commits before the recreate"
 log "recreating the container with the same homes"
 sudo -n docker rm -f "$NAME" >/dev/null
 CONTAINER_STARTED=0
@@ -283,6 +321,10 @@ check "the backend starts again on the existing homes" bash -c "api GET /api/hea
 check "ownership is preserved after the recreate" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %u:%g /home/user-01/workspace)" = 1001:2001 && test "$(stat -c %a /home/user-01)" = 711'
 check "the permanent project's repository survived" sudo -n docker exec "$NAME" sh -c 'test -d "/home/user-01/workspace/default/.git"'
 check "the uploaded file survived" sudo -n docker exec "$NAME" sh -c 'test -f "/home/user-01/workspace/Deploy test/upload.txt"'
+# The recreate re-provisions the homes, so the repository may belong to either
+# account; Git 2.38+ honors safe.directory from the command line, which lets
+# desk read the count no matter which account owns the directory.
+check "the project's Git history survived the recreate" exec_as desk "test \"\$(git -c safe.directory='/home/user-01/workspace/Deploy test' -C '/home/user-01/workspace/Deploy test' rev-list --count HEAD)\" = '$COMMIT_COUNT'"
 TOKEN_01="$(api POST /api/auth/login -H 'content-type: application/json' -d '{"username":"alice","password":"test-pass-01"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
 check "alice's project is still there" bash -c "api GET /api/projects -H 'authorization: Bearer $TOKEN_01' | grep -q 'Deploy test'"
 sudo -n docker rm -f "$NAME" >/dev/null

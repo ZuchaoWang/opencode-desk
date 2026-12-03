@@ -366,6 +366,10 @@ export type MockControl = {
   setReady(ready: boolean): void;
   modelCount(): number;
   failNext(match: FailNextMatch, failure: FailNextFailure): void;
+  // Ends every open server-sent-events response, so a test can force the
+  // backend to reconnect its upstream event stream (a `failNext` drop only
+  // arms the NEXT request; an established stream never re-requests).
+  closeStreams(): void;
   touchFile(directory: string, file: string, event: "add" | "change" | "unlink"): void;
   openStreams(): number;
   requests(): { method: string; path: string }[];
@@ -383,6 +387,7 @@ export function createControl(state: MockState): MockControl {
     },
     modelCount: () => (state.ready ? state.modelTotal : 0),
     failNext: (match, failure) => state.failNext(match, failure),
+    closeStreams: () => state.endSubscribers(),
     touchFile: (directory, file, event) => state.touchFile(directory, file, event),
     openStreams: () => state.subscribers.size,
     requests: () => state.requestLog.map((entry) => ({ method: entry.method, path: entry.path })),

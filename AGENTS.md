@@ -4,7 +4,7 @@ Instructions for coding agents working on OpenCode Desk.
 
 ## What this repository is
 
-A self-hosted web frontend for OpenCode, aimed at nontechnical users who research, investigate, analyze data, and produce documents. The repository contains design documents and a low-fidelity UI mockup in `frontend/design/`.
+A self-hosted web frontend for OpenCode, aimed at nontechnical users who research, investigate, analyze data, and produce documents. The application is implemented: `frontend/` and `backend/` carry the product and its tests, `docker/` and `compose.yaml` the single-container deployment, and `docs/` with the low-fidelity mockup in `frontend/design/` the design record.
 
 Read [README.md](README.md) and [docs/index.md](docs/index.md) first. Before changing behavior or architecture, read [docs/project/mission.md](docs/project/mission.md) and [docs/implementation/architecture.md](docs/implementation/architecture.md).
 
@@ -20,27 +20,43 @@ Read [README.md](README.md) and [docs/index.md](docs/index.md) first. Before cha
 
 ## Current stage
 
-Documentation only. Do not create application code until the architecture and integration points are agreed. [docs/project/status.md](docs/project/status.md) lists what comes next.
+Implemented against the pinned OpenCode 2.4.3: the app, tests, container, and deployment checks exist. What comes next is whole-branch review and release preparation. [docs/project/status.md](docs/project/status.md) lists the current decisions and open items.
 
-## Planned repository layout
-
-`docs/` and `frontend/design/` exist. Follow this layout when implementation starts:
+## Repository layout
 
 ```
-frontend/            # web interface: source, design mockups, tests
+frontend/            # web interface: source, tests, and the design mockups in frontend/design/
 backend/             # application backend: auth, adapter, files, previews, Git
-scripts/             # repo-level setup and build scripts
+scripts/             # repo-level setup, build, test, and deployment scripts
 docker/              # Dockerfile and entrypoint
 templates/           # example application and per-user OpenCode configuration
 compose.yaml         # at the repository root
-docs/                # documentation (this repo's current content)
+docs/                # documentation
 ```
 
-The planned deployment keeps the checkout at `/opt/opencode-desk/app/`, with live configuration and user homes in sibling `config/` and `data/` directories. Operators will run Compose from `app/`. See [Deployment](docs/implementation/deploy.md) for the mounts and permissions.
+The deployment keeps the checkout at `/opt/opencode-desk/app/`, with live configuration and user homes in sibling `config/` and `data/` directories. Operators run Compose from `app/`. See [Deployment](docs/implementation/deploy.md) for the mounts and permissions.
 
 ## Commands
 
-None yet. When code exists, document install, dev, build, test, lint, and format commands here, and add scripts to `scripts/` rather than long command lines.
+All scripts run from the repository root and are additive-safe to re-run.
+
+| Command | What it does |
+|---|---|
+| `bash scripts/setup.sh` | Install dependencies from the lockfile (`npm ci`). |
+| `bash scripts/check.sh` | Lint (Biome), type-check, and unit/route tests — run before every commit. |
+| `bash scripts/build.sh` | Compile `shared/` and `backend/`, build `frontend/` into `frontend/dist/`. |
+| `bash scripts/lint.sh` | Biome check. |
+| `bash scripts/format.sh` | Fix formatting and safe lint findings with Biome. |
+| `bash scripts/typecheck.sh` | TypeScript project checks only. |
+| `bash scripts/test.sh` | Vitest unit and route tests. |
+| `bash scripts/e2e.sh [playwright args]` | Build, start two mock OpenCode servers plus the backend on a throwaway tree, run the Playwright end-to-end suite (desktop and mobile), tear everything down. |
+| `bash scripts/e2e-visual.sh` | The same stack; capture the canonical screenshots on both viewports into `test-output/e2e-visual/` with a `manifest.json`. |
+| `bash scripts/dev.sh` | The development stack: mock OpenCode server, backend, and Vite with its `/api` proxy. Everything local lives under `test-output/dev/`. |
+| `bash scripts/build-contract.sh` | Compile the shared contract when its build output is missing or stale; a fresh checkout needs this before typecheck or test. |
+| `bash scripts/test-deploy.sh [--no-build]` | Build the image and run the packaged-deployment checks (needs `sudo -n docker`; set `BASE_IMAGE` for a registry mirror). |
+| `bash scripts/hash-password.sh [password]` | Print a scrypt hash for `config.json`; without an argument the password is read without echo. |
+
+Failed Playwright tests leave artifacts in `frontend/test-results/` (git-ignored). The runner prints with the list reporter and writes no HTML report.
 
 ## Conventions
 
