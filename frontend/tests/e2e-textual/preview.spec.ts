@@ -206,4 +206,75 @@ test.describe("the file preview", () => {
     await expect(fileRow(page, env.files.pdf)).toHaveCount(0);
     await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toHaveCount(0);
   });
+
+  test("uploading a replacement of the file whose preview is open shows the new bytes", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await openFile(page, env.files.text);
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    await expect(page).toHaveURL(/files\/readme\.txt$/);
+
+    // The replacement overwrites a shared fixture: the afterEach restores the
+    // seeded bytes even when this test fails midway.
+    const bytes = await fixtureBytes(env, env.projects.statistics, env.files.text);
+    undo = (page) => uploadViaApi(env, page, env.projects.statistics, env.files.text, bytes);
+
+    // The user replaces the file through the Upload button while its preview
+    // is open, under the same name.
+    const chooserPromise = page.waitForEvent("filechooser");
+    // `exact`: a row named `uploaded.txt …` would otherwise substring-match.
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles([
+      {
+        name: env.files.text,
+        mimeType: "text/plain",
+        buffer: Buffer.from("Replacement contents written through the upload form.\n"),
+      },
+    ]);
+
+    // The preview shows the replacement without being reopened: the new text
+    // is there, the old text is gone, and the URL never left the preview
+    // route — Back was not used.
+    await expect(
+      page.getByText("Replacement contents written through the upload form."),
+    ).toBeVisible();
+    await expect(page.getByText("Week 1: collected 42 records.")).toHaveCount(0);
+    await expect(page).toHaveURL(/files\/readme\.txt$/);
+  });
+
+  test("uploading another file leaves the preview of the open file alone", async ({ page }) => {
+    const env = await deskEnv();
+    // Every request for the open file's raw bytes is counted, the initial
+    // load included.
+    const rawBytesUrl = `${env.baseUrl}api/projects/${encodeURIComponent(
+      env.projects.statistics,
+    )}/files/raw?path=${encodeURIComponent(env.files.text)}`;
+    let rawRequests = 0;
+    page.on("request", (request) => {
+      if (request.url() === rawBytesUrl) rawRequests += 1;
+    });
+
+    await openFile(page, env.files.text);
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    const before = rawRequests;
+    expect(before).toBeGreaterThanOrEqual(1);
+
+    // An upload that writes a different file must not touch the open preview.
+    const chooserPromise = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
+    const chooser = await chooserPromise;
+    await chooser.setFiles([
+      { name: "unrelated.txt", mimeType: "text/plain", buffer: Buffer.from("A different file.\n") },
+    ]);
+
+    // The listing refetches and gains the row; then any straggler raw request
+    // has a second to show up before the count is compared.
+    await expect(fileRow(page, "unrelated.txt")).toBeVisible();
+    await page.waitForTimeout(1_000);
+    expect(rawRequests).toBe(before);
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    await expect(page).toHaveURL(/files\/readme\.txt$/);
+  });
 });

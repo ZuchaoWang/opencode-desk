@@ -38,11 +38,16 @@ export function FilePreview({
   projectId,
   path,
   name,
+  uploadVersion,
   onBack,
 }: {
   projectId: string;
   path: string;
   name: string;
+  // Bumped when an upload by this browser wrote this path: the refetch
+  // trigger for the browser's own writes, as `filesVersion` is for the
+  // agent's `files.changed` events.
+  uploadVersion: number;
   onBack: () => void;
 }) {
   const { t } = useTranslation();
@@ -63,7 +68,7 @@ export function FilePreview({
 
   const kind = previewKindFor(name);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: filesVersion is the refetch trigger for files.changed, not a value the effect reads
+  // biome-ignore lint/correctness/useExhaustiveDependencies: filesVersion and uploadVersion are refetch triggers (a files.changed event, an upload that wrote the open path), not values the effect reads
   useEffect(() => {
     let detached = false;
     let objectUrl: string | null = null;
@@ -122,7 +127,7 @@ export function FilePreview({
       detached = true;
       if (objectUrl !== null) URL.revokeObjectURL(objectUrl);
     };
-  }, [dispatch, kind, path, projectId, filesVersion, token]);
+  }, [dispatch, kind, path, projectId, filesVersion, uploadVersion, token]);
 
   const download = async () => {
     setDownloading(true);

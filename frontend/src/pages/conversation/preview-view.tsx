@@ -8,16 +8,24 @@ import files from "../../styles/files.module.css";
 export interface PreviewViewProps {
   projectId: string;
   path: string;
+  // Bumped when an upload by this browser wrote `path`: the preview refetches.
+  uploadVersion: number;
   onBack: () => void;
 }
 
-export function PreviewView({ projectId, path, onBack }: PreviewViewProps) {
+export function PreviewView({ projectId, path, uploadVersion, onBack }: PreviewViewProps) {
   const { t } = useTranslation();
   const name = path.split("/").pop() ?? path;
   return (
     <section className={files.previewSection} aria-label={t("File preview")}>
       <p className={files.previewLabel}>{t("File preview")}</p>
-      <FilePreview projectId={projectId} path={path} name={name} onBack={onBack} />
+      <FilePreview
+        projectId={projectId}
+        path={path}
+        name={name}
+        uploadVersion={uploadVersion}
+        onBack={onBack}
+      />
     </section>
   );
 }
