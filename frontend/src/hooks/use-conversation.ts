@@ -8,7 +8,7 @@ import { type Conversation, type ConversationSummary, conversationSchema } from 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, apiFetch } from "../api/client";
-import { deskApi, useConversationQuery } from "../api/deskApi";
+import { conversationListTags, deskApi, useConversationQuery } from "../api/deskApi";
 import { useTranslation } from "../hooks/use-language";
 import type { MessageKey } from "../i18n";
 import { useAppDispatch, useAppSelector } from "../store";
@@ -205,6 +205,10 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
         attempt.current = null;
         setSendState("idle");
         if (chatId === null) {
+          // The conversation now exists: the sidebar's count and expanded
+          // list and the overview's list hold stale answers until their tags
+          // say otherwise.
+          dispatch(deskApi.util.invalidateTags(conversationListTags(projectId)));
           navigate(chatPath(projectId, ids.sessionId));
         } else {
           // The snapshot picks up the new queued message and the turn start
@@ -251,7 +255,12 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
         attempt.current = null;
         setSendState("idle");
         if (probed !== null) dispatch(loaded(probed));
-        if (chatId === null) navigate(chatPath(projectId, ids.sessionId));
+        if (chatId === null) {
+          // The conversation came to exist even though the send itself gave
+          // no answer; the lists that would show it are stale all the same.
+          dispatch(deskApi.util.invalidateTags(conversationListTags(projectId)));
+          navigate(chatPath(projectId, ids.sessionId));
+        }
         return { kind: "delivered" };
       }
 

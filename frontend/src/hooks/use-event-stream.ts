@@ -97,7 +97,22 @@ export function useEventStream(): EventStreamState {
         dispatch(handleEvent(event));
         // The turn ended: the stored snapshot is the source of truth and
         // replaces the text accumulated from deltas.
-        if (isTurnEnd(previous, event.conversation)) invalidateConversation(event.conversation.id);
+        if (isTurnEnd(previous, event.conversation)) {
+          invalidateConversation(event.conversation.id);
+          // What the turn changed (title, state, recency) belongs to every
+          // list that holds conversations — the listing, each project's
+          // detail, and each overview's list — wherever the user is when the
+          // turn ends, so both tag types are invalidated without an id: a
+          // tag without an id matches every tag of its type. The
+          // conversation snapshots keep their own tags; invalidating the
+          // whole type would refetch an open conversation that is still
+          // streaming and let the snapshot replace its live text. A list
+          // with no subscriber at this moment applies the invalidation when
+          // it is next subscribed.
+          dispatch(
+            deskApi.util.invalidateTags([{ type: "Project" }, { type: "ConversationList" }]),
+          );
+        }
         return;
       }
 

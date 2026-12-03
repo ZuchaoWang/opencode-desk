@@ -14,7 +14,7 @@ import {
   filesResponseSchema,
   filesUploadResponseSchema,
 } from "@desk/contract";
-import { type BaseQueryFn, createApi } from "@reduxjs/toolkit/query/react";
+import { type BaseQueryFn, createApi, type TagDescription } from "@reduxjs/toolkit/query/react";
 import type { z } from "zod";
 import { clearStoredToken, sessionExpired } from "../store/session";
 import { ApiError, apiFetch } from "./client";
@@ -121,7 +121,7 @@ export async function uploadFiles(
 export const deskApi = createApi({
   reducerPath: "deskApi",
   baseQuery,
-  tagTypes: ["Project", "Conversation", "File"],
+  tagTypes: ["Project", "Conversation", "ConversationList", "File"],
   endpoints: (build) => ({
     login: build.mutation<LoginResponse, { username: string; password: string }>({
       query: (credentials) => ({
@@ -153,8 +153,11 @@ export const deskApi = createApi({
         const query = q === "" ? "" : `?q=${encodeURIComponent(q)}`;
         return `projects/${encodeProject(projectId)}/conversations${query}`;
       },
+      // The overview's list, tagged apart from the conversation snapshots so
+      // an invalidation of every list never refetches a conversation that is
+      // open and streaming.
       providesTags: (_result, _error, { projectId }) => [
-        { type: "Conversation", id: `${projectId}:list` },
+        { type: "ConversationList", id: projectId },
       ],
     }),
     conversation: build.query<Conversation, { projectId: string; chatId: string }>({
@@ -204,6 +207,24 @@ export const deskApi = createApi({
     }),
   }),
 });
+
+// Every cached answer that lists a project's conversations, with the tag each
+// is held under: the sidebar's count beside each project (`projects`, tagged
+// Project/LIST), the sidebar's expanded list and the overview's count
+// (`project`, tagged Project/<id>), and the overview's list (`conversations`,
+// tagged ConversationList/<id>). A send that starts a conversation and a
+// turn's end invalidate these, so the lists hold the conversation without a
+// reload; a list with no subscriber at that moment applies the invalidation
+// when it is next subscribed.
+export function conversationListTags(
+  projectId: string,
+): TagDescription<"Project" | "ConversationList">[] {
+  return [
+    { type: "Project", id: "LIST" },
+    { type: "Project", id: projectId },
+    { type: "ConversationList", id: projectId },
+  ];
+}
 
 export const {
   useLoginMutation,
