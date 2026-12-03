@@ -5,7 +5,7 @@
 // project handle itself are all closed before the answer is done.
 
 import { mkdirSync, readdirSync, renameSync, rmSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -154,6 +154,45 @@ describe("one hundred requests of each route leak no descriptor", () => {
     await settle();
     const after = openDescriptors();
     expect(after).toEqual(before);
+  });
+
+  it("requests refused below an outside link leak no descriptor", async () => {
+    const before = openDescriptors();
+    const outside = join(homeRoot, "fd-outside");
+    mkdirSync(outside, { recursive: true });
+    await writeFile(join(outside, "target.txt"), "outside\n");
+    await rm(join(projectPath, "edge.pdf"), { force: true });
+    await symlink(join(outside, "target.txt"), join(projectPath, "edge.pdf"));
+    try {
+      for (let round = 0; round < 25; round += 1) {
+        // The link's descriptor is judged outside after the open; whatever
+        // the answer below it, every descriptor the chain opened closes
+        // before the answer is done.
+        expect(
+          (
+            await app.inject({
+              method: "GET",
+              url: `/api/projects/${PROJECT}/files/raw?path=edge.pdf/inside.txt`,
+              headers: auth(),
+            })
+          ).statusCode,
+        ).toBe(403);
+        expect(
+          (
+            await app.inject({
+              method: "GET",
+              url: `/api/projects/${PROJECT}/files?path=edge.pdf/inside.txt`,
+              headers: auth(),
+            })
+          ).statusCode,
+        ).toBe(403);
+      }
+      await settle();
+      expect(openDescriptors()).toEqual(before);
+    } finally {
+      await rm(join(projectPath, "edge.pdf"), { force: true });
+      await rm(outside, { recursive: true, force: true });
+    }
   });
 
   it("an upload refused at commit leaks no descriptor and leaves no part file", async () => {

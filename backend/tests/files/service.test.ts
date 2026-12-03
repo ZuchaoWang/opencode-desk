@@ -477,12 +477,12 @@ describe("listing an outside target", () => {
         status: 403,
         code: "forbidden",
       });
-      // A listing whose path continues through the outside file keeps the
-      // intermediate answer: the next open fails with ENOTDIR before any
-      // judgment, exactly as an intermediate component does inside.
+      // A listing whose path continues through the outside file answers the
+      // link's 403 like every route below it: the chain judges the link's
+      // descriptor before it opens anything through it.
       await expect(service.list(handle, "to-file/keep.txt")).rejects.toMatchObject({
-        status: 400,
-        code: "invalid_request",
+        status: 403,
+        code: "forbidden",
       });
     });
     expect(await readFile(join(outside, "target.txt"), "utf8")).toBe("outside");

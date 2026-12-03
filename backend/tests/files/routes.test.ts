@@ -696,25 +696,24 @@ describe("file routes", () => {
         for (const [cell, expected, response] of cells) {
           expect(response.statusCode, cell).toBe(expected);
         }
-        // A path that continues through the link: a to-directory link's
-        // entry is judged (403 when it exists, 404 when it does not); a
-        // to-file link cannot complete the open, and its ENOTDIR keeps the
-        // structural answer (404 raw, 400 listing, 404 preview for a name
-        // preview would open, whose own type check answers 415 before any
-        // open otherwise).
+        // Every path below the link answers the link's 403, whether the
+        // entry below it exists or not and whatever the target is: the chain
+        // judges the link's descriptor before it opens anything through it.
+        // Preview is the one partial exception, decided by the route itself
+        // before any open: a name it would not open answers its 415 by the
+        // extension.
         if (kind === "directory") {
           expect((await route("GET", "/raw?path=edge.pdf/inside.txt")).statusCode).toBe(403);
           expect((await route("GET", "/preview?path=edge.pdf/inside.pdf")).statusCode).toBe(403);
-          // The same rule one level deeper: the entry below the outside
-          // folder that does not exist answers 404.
-          expect((await route("GET", "/raw?path=edge.pdf/absent.txt")).statusCode).toBe(404);
+          expect((await route("GET", "/raw?path=edge.pdf/absent.txt")).statusCode).toBe(403);
+          expect((await route("GET", "?path=edge.pdf/absent.txt")).statusCode).toBe(403);
           expect((await route("GET", "?path=edge.pdf")).statusCode).toBe(403);
         }
         if (kind === "file") {
-          expect((await route("GET", "/raw?path=edge.pdf/inside.txt")).statusCode).toBe(404);
-          expect((await route("GET", "/preview?path=edge.pdf/inside.pdf")).statusCode).toBe(404);
+          expect((await route("GET", "/raw?path=edge.pdf/inside.txt")).statusCode).toBe(403);
+          expect((await route("GET", "/preview?path=edge.pdf/inside.pdf")).statusCode).toBe(403);
           expect((await route("GET", "/preview?path=edge.pdf/inside.txt")).statusCode).toBe(415);
-          expect((await route("GET", "?path=edge.pdf/inside.txt")).statusCode).toBe(400);
+          expect((await route("GET", "?path=edge.pdf/inside.txt")).statusCode).toBe(403);
         }
 
         // Rename and remove act on the link itself, whatever it points to.
@@ -803,7 +802,23 @@ describe("file routes", () => {
       expect(made.statusCode).toBe(404);
       const uploaded = await upload("locked-dir", [{ filename: "up.txt", content: "hi" }]);
       expect(uploaded.statusCode).toBe(404);
+
+      // A target path that passes through the unopenable folder: the open
+      // answers EACCES, the listing maps it to the same 403, the rest 404.
+      await symlink(join(outsideDir, "inside.txt"), join(projectPath, "locked-below"));
+      const belowListed = await route("GET", "?path=locked-below");
+      expect(belowListed.statusCode).toBe(403);
+      expect(belowListed.json()).toMatchObject({ error: "forbidden" });
+      expect((await route("GET", "/raw?path=locked-below")).statusCode).toBe(404);
+      const belowMade = await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/mkdir`,
+        headers: auth(aliceToken),
+        payload: { path: "locked-below", name: "made" },
+      });
+      expect(belowMade.statusCode).toBe(404);
     } finally {
+      rmSync(join(projectPath, "locked-below"), { force: true });
       chmodSync(outsideDir, 0o755);
       chmodSync(outsideFile, 0o644);
       rmSync(join(projectPath, "locked-dir"), { force: true });
@@ -836,6 +851,119 @@ describe("file routes", () => {
     } finally {
       chmodSync(locked, 0o755);
       rmSync(locked, { recursive: true, force: true });
+    }
+  });
+
+  // A link whose target path cannot be resolved answers the open's own
+  // error, before there is any descriptor to judge; item 1's judgment does
+  // not reach it, and none of these cells changes with it.
+  it("a link whose target path passes through a non-directory or a missing entry", async () => {
+    const outsideFile = join(homeRoot, "nd-file.txt");
+    writeFileSync(outsideFile, "outside\n");
+    const lockedFile = join(homeRoot, "nd-locked.txt");
+    writeFileSync(lockedFile, "outside\n");
+    await symlink(`${outsideFile}/absent`, join(projectPath, "through-file"));
+    await symlink(`${lockedFile}/absent`, join(projectPath, "through-locked-file"));
+    await symlink(join(homeRoot, "nd-nowhere", "deeper"), join(projectPath, "through-missing"));
+    // Two more states the open refuses before any descriptor: a target name
+    // over the filesystem's component limit, and a pair of links that loop.
+    await symlink(join(homeRoot, `${"x".repeat(300)}`), join(projectPath, "over-long"));
+    await symlink("loop-b", join(projectPath, "loop-a"));
+    await symlink("loop-a", join(projectPath, "loop-b"));
+    chmodSync(lockedFile, 0o000);
+    try {
+      for (const [name, listed] of [
+        ["through-file", 400],
+        ["through-locked-file", 400],
+        ["through-missing", 404],
+        ["over-long", 404],
+        ["loop-a", 404],
+      ] as const) {
+        const listing = await route("GET", `?path=${name}`);
+        expect(listing.statusCode, name).toBe(listed);
+        if (listed === 400) {
+          expect(listing.json()).toMatchObject({ error: "invalid_request" });
+        }
+        expect((await route("GET", `/raw?path=${name}`)).statusCode).toBe(404);
+        const made = await app.inject({
+          method: "POST",
+          url: `/api/projects/${PROJECT}/files/mkdir`,
+          headers: auth(aliceToken),
+          payload: { path: name, name: "made" },
+        });
+        expect(made.statusCode, name).toBe(404);
+        const uploadAnswer = await upload(name, [{ filename: "up.txt", content: "hi" }]);
+        expect(uploadAnswer.statusCode, name).toBe(404);
+      }
+    } finally {
+      chmodSync(lockedFile, 0o644);
+      rmSync(join(projectPath, "through-file"), { force: true });
+      rmSync(join(projectPath, "through-locked-file"), { force: true });
+      rmSync(join(projectPath, "through-missing"), { force: true });
+      rmSync(join(projectPath, "over-long"), { force: true });
+      rmSync(join(projectPath, "loop-a"), { force: true });
+      rmSync(join(projectPath, "loop-b"), { force: true });
+      rmSync(outsideFile, { force: true });
+      rmSync(lockedFile, { force: true });
+    }
+  });
+
+  // A link to an outside socket: the open answers ENXIO before there is any
+  // descriptor to judge, and that is a little the answers tell about the
+  // target (raw "not a file", a listing "not a folder", the writes 404).
+  it("a link to an outside socket answers the open's own error", async () => {
+    const socketPath = join(homeRoot, "nd-socket");
+    const server = createServer();
+    await new Promise<void>((listening) => server.listen(socketPath, listening));
+    await symlink(socketPath, join(projectPath, "to-sock"));
+    try {
+      const raw = await route("GET", "/raw?path=to-sock");
+      expect(raw.statusCode).toBe(400);
+      expect(raw.json()).toMatchObject({ error: "invalid_request" });
+
+      const listed = await route("GET", "?path=to-sock");
+      expect(listed.statusCode).toBe(400);
+      expect(listed.json()).toMatchObject({ error: "invalid_request" });
+
+      const made = await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/mkdir`,
+        headers: auth(aliceToken),
+        payload: { path: "to-sock", name: "made" },
+      });
+      expect(made.statusCode).toBe(404);
+    } finally {
+      server.close();
+      rmSync(join(projectPath, "to-sock"), { force: true });
+      rmSync(socketPath, { force: true });
+    }
+  });
+
+  // A path that leaves the project and comes back through a second link is
+  // refused like any path below a link that leaves: the chain judges the
+  // first descriptor outside before it opens anything through it.
+  it("a path that leaves the project and comes back answers 403", async () => {
+    const outside = join(homeRoot, "back-outside");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(projectPath, "keep.txt"), "own\n");
+    await symlink(join(projectPath, "keep.txt"), join(outside, "back"));
+    await symlink(outside, join(projectPath, "l"));
+    try {
+      const raw = await route("GET", "/raw?path=l/back");
+      expect(raw.statusCode).toBe(403);
+      expect(raw.json()).toMatchObject({ error: "forbidden" });
+
+      const listed = await route("GET", "?path=l/back");
+      expect(listed.statusCode).toBe(403);
+      expect(listed.json()).toMatchObject({ error: "forbidden" });
+
+      // The content stayed where it is; nothing was served from it.
+      expect(readFileSync(join(projectPath, "keep.txt"), "utf8")).toBe("own\n");
+    } finally {
+      rmSync(join(projectPath, "l"), { force: true });
+      rmSync(join(outside, "back"), { force: true });
+      rmSync(outside, { recursive: true, force: true });
+      rmSync(join(projectPath, "keep.txt"), { force: true });
     }
   });
 
