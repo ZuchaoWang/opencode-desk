@@ -1,11 +1,16 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { errorCodes } from "@desk/contract";
+import {
+  confineArguments,
+  confineProgram,
+  sofficeConfinementRules,
+} from "../common/confinement.js";
 import { DeskError } from "../common/errors.js";
 
 const execFileAsync = promisify(execFile);
@@ -121,6 +126,11 @@ export async function convertToPdf(
     const copyPath = join(tempDir, copyName);
     await copyFile(sourcePath, copyPath);
 
+    // LibreOffice writes the PDF into the conversion's own private directory;
+    // Desk moves it into the preview cache, so the helper never gets that
+    // directory.
+    const convertedDir = join(tempDir, "out");
+    await mkdir(convertedDir, { mode: 0o700 });
     await mkdir(outputDir, { recursive: true, mode: 0o700 });
     const profileUrl = pathToFileURL(profileDir).href;
     const args = [
@@ -130,10 +140,16 @@ export async function convertToPdf(
       "--convert-to",
       "pdf",
       "--outdir",
-      outputDir,
+      convertedDir,
       copyPath,
     ];
-    await execFileAsync("soffice", args, {
+    const command = [
+      confineProgram(),
+      ...confineArguments(sofficeConfinementRules(tempDir)),
+      "soffice",
+      ...args,
+    ];
+    await execFileAsync(command[0]!, command.slice(1), {
       cwd: tempDir,
       env: converterEnvironment(tempDir),
       timeout: timeoutMs,
@@ -141,10 +157,21 @@ export async function convertToPdf(
       encoding: "utf8",
     });
 
-    const produced = join(outputDir, `${basename(copyPath, extension)}.pdf`);
+    const producedName = `${basename(copyPath, extension)}.pdf`;
+    const produced = join(convertedDir, producedName);
     const info = await fileInfo(produced);
     if (info === null || !info.isFile()) throw conversionFailed();
-    return produced;
+    const target = join(outputDir, producedName);
+    try {
+      await rename(produced, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+      // The preview cache can sit on another filesystem; the copy is the same
+      // file the rename would have placed there.
+      await copyFile(produced, target);
+      await rm(produced, { force: true });
+    }
+    return target;
   } catch (error) {
     if (error instanceof DeskError) throw error;
     throw conversionFailed();

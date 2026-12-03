@@ -7,6 +7,8 @@ cd "$(dirname "$0")/.."
 ROOT="$(pwd)"
 DEV_DIR="$ROOT/test-output/dev"
 
+bash scripts/build-native.sh
+
 # --- build what the dev servers run ----------------------------------------
 if [ ! -f backend/dist/main.js ] ||
   [ -n "$(find backend/src shared/src -newer backend/dist/main.js -print -quit 2>/dev/null)" ]; then

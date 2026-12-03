@@ -11,12 +11,27 @@ import {
   loginResponseSchema,
 } from "@desk/contract";
 import type { FastifyInstance } from "fastify";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../../src/app.js";
 import { hashPassword } from "../../src/auth/passwords.js";
 import { randomSecret } from "../../src/auth/tokens.js";
 import { SANDBOX_CSP } from "../../src/common/http.js";
 import { contentDisposition } from "../../src/files/routes.js";
+
+// The product starts LibreOffice through the real confinement program. This
+// file fakes `soffice` with a script on PATH, which the confinement would not
+// let run; the program is therefore substituted with a pass-through that drops
+// its own arguments up to `--` and executes the rest. The real LibreOffice
+// confinement is proven by the packaged-deployment check.
+const confineState = vi.hoisted(() => ({ program: "" }));
+vi.mock("../../src/common/confinement.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/common/confinement.js")>();
+  return {
+    ...actual,
+    confineProgram: () =>
+      confineState.program === "" ? actual.confineProgram() : confineState.program,
+  };
+});
 
 let app: FastifyInstance;
 let homeRoot: string;
@@ -564,6 +579,24 @@ describe("file routes", () => {
   it("converts an office file once and serves the cached PDF", async () => {
     const binDir = await mkdtemp(join(tmpdir(), "desk-routes-soffice-"));
     const counter = join(binDir, "calls.txt");
+    const passThrough = join(binDir, "desk-confine-passthrough");
+    await writeFile(
+      passThrough,
+      [
+        "#!/bin/sh",
+        'while [ "$#" -gt 0 ]; do',
+        '  if [ "$1" = "--" ]; then',
+        "    shift",
+        '    exec "$@"',
+        "  fi",
+        "  shift",
+        "done",
+        "exit 125",
+        "",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+    confineState.program = passThrough;
     await writeFile(
       join(binDir, "soffice"),
       `#!/usr/bin/env node
@@ -596,6 +629,7 @@ fs.writeFileSync(path.join(outdir, path.basename(source, path.extname(source)) +
       // The cached PDF is served; the converter is not started a second time.
       expect(await readFile(counter, "utf8")).toBe("x");
     } finally {
+      confineState.program = "";
       if (savedPath === undefined) delete process.env.PATH;
       else process.env.PATH = savedPath;
       await rm(binDir, { recursive: true, force: true });

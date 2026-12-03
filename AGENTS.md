@@ -53,6 +53,7 @@ All scripts run from the repository root and are additive-safe to re-run.
 | `bash scripts/e2e-visual.sh` | The same stack; capture the canonical screenshots on both viewports into `test-output/e2e-visual/` with a `manifest.json`. |
 | `bash scripts/dev.sh` | The development stack: mock OpenCode server, backend, and Vite with its `/api` proxy. Everything local lives under `test-output/dev/`. |
 | `bash scripts/build-contract.sh` | Compile the shared contract when its build output is missing or stale; a fresh checkout needs this before typecheck or test. |
+| `bash scripts/build-native.sh` | Compile the Landlock confinement program to `backend/dist/native/desk-confine` when it is missing or stale. `scripts/build.sh`, `scripts/dev.sh`, and `scripts/test.sh` call it, so a fresh checkout has it before the tests. |
 | `bash scripts/test-deploy.sh [--no-build]` | Build the image and run the packaged-deployment checks (needs `sudo -n docker`; set `BASE_IMAGE` for a registry mirror). |
 | `bash scripts/hash-password.sh [password]` | Print a scrypt hash for `config.json`; without an argument the password is read without echo. |
 
@@ -60,7 +61,7 @@ Failed Playwright tests leave artifacts in `frontend/test-results/` (git-ignored
 
 ## Conventions
 
-- Node 24 (`.nvmrc`), TypeScript everywhere, Biome for lint and format (`biome.json`).
+- Node 24 (`.nvmrc`), TypeScript everywhere, Biome for lint and format (`biome.json`). A C compiler with the static C library is a build prerequisite: it compiles the confinement program. The test suite needs `python3`, which drives that program's probes.
 - Files `kebab-case`; components `PascalCase`; functions and variables `camelCase`.
 - Docs in English, Markdown, `-` bullets, Mermaid for diagrams. Keep each doc short enough to review in one pass.
 - Commit to `dev`. Documentation-only changes may go directly to `main`.

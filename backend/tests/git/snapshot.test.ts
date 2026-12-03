@@ -218,6 +218,68 @@ describe("snapshot", () => {
   });
 });
 
+describe("the confinement boundary", () => {
+  it("refuses a branch whose commit exists only in another project's object store", async () => {
+    const project = await projectWithSnapshot({ "a.txt": "one" });
+    const other = await newProject({ "b.txt": "two" });
+    expect(git(other, ["init", "-q"]).status).toBe(0);
+    expect(git(other, ["add", "-A"]).status).toBe(0);
+    expect(
+      git(other, [
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@localhost",
+        "commit",
+        "-q",
+        "-m",
+        "outside",
+      ]).status,
+    ).toBe(0);
+    const outsideHead = String(git(other, ["rev-parse", "HEAD"]).stdout).trim();
+    expect(outsideHead).toMatch(/^[0-9a-f]{40,64}$/);
+
+    // The project's branch now names a commit that lives only in `other`, and
+    // its object store reaches it through an alternate. Unconfined, Git reads
+    // that commit (the controller's control); confined, the parent's tree
+    // cannot be read, so the snapshot fails before it publishes anything.
+    const branch = "refs/heads/master";
+    const branchFile = join(project, ".git", "refs", "heads", "master");
+    const reflogFile = join(project, ".git", "logs", "refs", "heads", "master");
+    await mkdir(join(project, ".git", "objects", "info"), { recursive: true });
+    await writeFile(
+      join(project, ".git", "objects", "info", "alternates"),
+      `${join(other, ".git", "objects")}\n`,
+    );
+    await writeFile(branchFile, `${outsideHead}\n`);
+    expect(String(git(project, ["rev-parse", branch]).stdout).trim()).toBe(outsideHead);
+
+    const branchBefore = readFileSync(branchFile, "utf8");
+    const reflogBefore = readFileSync(reflogFile, "utf8");
+    const countBefore = commitCount(project);
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: (message) => lines.push(message),
+      debug: () => {},
+    };
+
+    expect(await snapshot(project, "outside store", log)).toBe(false);
+    expect(readFileSync(branchFile, "utf8")).toBe(branchBefore);
+    expect(readFileSync(reflogFile, "utf8")).toBe(reflogBefore);
+    expect(commitCount(project)).toBe(countBefore);
+    expect(lines.join("\n")).toContain("failed for");
+
+    // The control: the same shape with the parent in the project's own store
+    // snapshots, so the refusal above is the confinement's and not a broken
+    // project.
+    const control = await projectWithSnapshot({ "c.txt": "three" });
+    await writeFile(join(control, "d.txt"), "four");
+    expect(await snapshot(control, "own store")).toBe(true);
+    expect(commitCount(control)).toBe(2);
+  });
+});
+
 describe("catchUp", () => {
   it("snapshots only the projects with changes, once", async () => {
     const catchUpWorkspace = await mkdtemp(join(tmpdir(), "desk-git-catchup-"));

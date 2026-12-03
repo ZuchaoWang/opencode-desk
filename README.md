@@ -12,6 +12,8 @@ cd opencode-desk
 docker compose up -d --build
 ```
 
+Building from source needs Node 24 and a C compiler with the static C library. `bash scripts/build-native.sh` compiles the Landlock confinement program that every Git command and every document conversion runs through; the build stops with a message naming the missing compiler. The test suite also needs `python3`, which drives the confinement program's probes.
+
 Before the first start, prepare the host side: copy [`templates/config.json`](templates/config.json) into `config/`, which lives beside the checkout (`compose.yaml` mounts `../config`), set the users and password hashes, create each user's `data/` home with the right owners, and add one bind mount per user to `compose.yaml`. The exact commands are in [templates/README.md](templates/README.md) and the [deployment guide](docs/implementation/deploy.md). Build the image on the target host (or a host with the same CPU features); the OpenCode binary is selected at build time. See [status](docs/project/status.md) for what is verified and what is still open.
 
 ## Why
