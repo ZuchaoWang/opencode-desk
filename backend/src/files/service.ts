@@ -1,7 +1,24 @@
 import { randomBytes } from "node:crypto";
-import { createReadStream, type Dirent, type PathLike, type Stats } from "node:fs";
-import { chmod, lstat, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
-import { basename, dirname, join } from "node:path";
+import {
+  constants as C,
+  closeSync,
+  createReadStream,
+  type Dirent,
+  fstatSync,
+  type PathLike,
+  type Stats,
+} from "node:fs";
+import {
+  chmod,
+  type FileHandle,
+  lstat,
+  mkdir,
+  open,
+  readdir,
+  rename,
+  rmdir,
+  unlink,
+} from "node:fs/promises";
 import type { Readable } from "node:stream";
 import {
   errorCodes,
@@ -10,16 +27,15 @@ import {
   fileEntrySchema,
   filesResponseSchema,
 } from "@desk/contract";
-import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
-import type { ProjectService } from "../projects/service.js";
+import { fdPath } from "../common/fds.js";
+import type { ProjectHandle } from "../projects/service.js";
+import { openBelow, openFileBelow, refusedOpen } from "./descriptors.js";
 import {
+  checkPath,
   hasHiddenEntry,
-  hasHiddenRealPath,
   isHiddenEntry,
   MAX_ENTRY_NAME_BYTES,
-  resolveEntryInside,
-  resolveInside,
   validateEntryName,
 } from "./paths.js";
 
@@ -46,41 +62,39 @@ export type OpenedFile = { stream: Readable; size: number; mtime: Date };
 
 // One part of an upload, written to its temporary file but not yet visible in
 // the project. The route stages every part first and commits the whole request
-// once, so a failure on a later part leaves nothing behind.
+// once, so a failure on a later part leaves nothing behind. The parent
+// directory is addressed by its segments: the commit re-opens and re-judges it
+// through the project handle it is called with.
 export type StagedUpload = {
   relative: string;
   filename: string;
-  target: string;
+  directory: string;
   temp: string;
   size: number;
 };
 
+// One open, verified project file: a regular file inside the project, judged
+// through its descriptor. The descriptor is a raw number — the office preview
+// copies from its `/proc/self/fd` path — and the caller closes it once.
+export type OpenedSource = { fd: number; size: number; mtimeMs: number };
+
 export type FileService = {
-  list(user: UserContext, projectId: string, dirRelative: string): Promise<FilesResponse>;
-  mkdir(
-    user: UserContext,
-    projectId: string,
-    dirRelative: string,
-    name: string,
-  ): Promise<FileEntry>;
-  rename(
-    user: UserContext,
-    projectId: string,
-    relative: string,
-    newName: string,
-  ): Promise<FileEntry>;
-  remove(user: UserContext, projectId: string, relative: string): Promise<void>;
-  open(user: UserContext, projectId: string, relative: string): Promise<OpenedFile>;
+  list(handle: ProjectHandle, dirRelative: string): Promise<FilesResponse>;
+  mkdir(handle: ProjectHandle, dirRelative: string, name: string): Promise<FileEntry>;
+  rename(handle: ProjectHandle, relative: string, newName: string): Promise<FileEntry>;
+  remove(handle: ProjectHandle, relative: string): Promise<void>;
+  open(handle: ProjectHandle, relative: string): Promise<OpenedFile>;
+  // The verified descriptor the office preview copies its source from.
+  openSource(handle: ProjectHandle, relative: string): Promise<OpenedSource>;
   stageUploaded(
-    user: UserContext,
-    projectId: string,
+    handle: ProjectHandle,
     dirRelative: string,
     filename: string,
     stream: Readable,
     maxBytes: number,
   ): Promise<StagedUpload>;
-  commitUploads(staged: readonly StagedUpload[]): Promise<FileEntry[]>;
-  discardUploads(staged: readonly StagedUpload[]): Promise<void>;
+  commitUploads(handle: ProjectHandle, staged: readonly StagedUpload[]): Promise<FileEntry[]>;
+  discardUploads(handle: ProjectHandle, staged: readonly StagedUpload[]): Promise<void>;
 };
 
 function notFound(message: string): DeskError {
@@ -95,7 +109,7 @@ function invalid(message: string): DeskError {
   return new DeskError(400, errorCodes.invalidRequest, message);
 }
 
-function forbidden(message: string): DeskError {
+function forbiddenError(message: string): DeskError {
   return new DeskError(403, errorCodes.forbidden, message);
 }
 
@@ -106,8 +120,12 @@ function invalidName(problem: string): DeskError {
 // Hidden configuration entries may not be created, renamed onto, or written
 // inside. `.git` is already refused earlier as a reserved name.
 function refuseHiddenSegments(parts: readonly string[]): void {
-  if (hasHiddenEntry(parts)) throw forbidden("this path is not part of the files view");
+  if (hasHiddenEntry(parts)) throw forbiddenError("this path is not part of the files view");
 }
+
+const hiddenWriteAnswer = (): DeskError =>
+  forbiddenError("this path is not part of the files view");
+const hiddenReadAnswer = (): DeskError => notFound("this file does not exist");
 
 function joinRelative(directory: string, name: string): string {
   return directory === "" ? name : `${directory}/${name}`;
@@ -116,14 +134,6 @@ function joinRelative(directory: string, name: string): string {
 function parentOf(relative: string): string {
   const cut = relative.lastIndexOf("/");
   return cut === -1 ? "" : relative.slice(0, cut);
-}
-
-async function statOrNull(path: PathLike): Promise<Stats | null> {
-  try {
-    return await stat(path);
-  } catch {
-    return null;
-  }
 }
 
 async function lstatOrNull(path: PathLike): Promise<Stats | null> {
@@ -138,8 +148,67 @@ function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException).code;
 }
 
-async function entryAt(relative: string, name: string, absolute: string): Promise<FileEntry> {
-  const info = await lstat(absolute);
+// Opens a directory below the project for a listing. The answers follow the
+// mapping the listing has always given: a missing folder is 404, a path that
+// is not a folder is 400, an inaccessible one is 403.
+async function openListedDirectory(
+  handle: ProjectHandle,
+  dirRelative: string,
+): Promise<FileHandle> {
+  const parts = checkPath(dirRelative);
+  try {
+    return await openBelow(handle, parts, { hiddenAllowed: true });
+  } catch (error) {
+    if (error instanceof DeskError) throw error;
+    if (!refusedOpen(error)) throw error;
+    if (errorCode(error) === "ENOTDIR") throw invalid("this path is not a folder");
+    if (errorCode(error) === "EACCES") throw forbiddenError("this folder is not accessible");
+    throw notFound("this folder does not exist");
+  }
+}
+
+// Opens the parent directory of an entry a write acts on. A parent that is
+// gone, not a folder, or inaccessible answers `missing`, the 404 the checks
+// have always given for that shape. `hiddenAllowed` keeps removal by alias
+// working: removing is allowed where serving and writing are not.
+async function openParentDirectory(
+  handle: ProjectHandle,
+  dirRelative: string,
+  missing: DeskError,
+  options: { hiddenAllowed?: boolean } = {},
+): Promise<FileHandle> {
+  const parts = checkPath(dirRelative);
+  try {
+    return await openBelow(handle, parts, {
+      onHidden: hiddenWriteAnswer,
+      ...options,
+    });
+  } catch (error) {
+    if (error instanceof DeskError) throw error;
+    if (!refusedOpen(error)) throw error;
+    throw missing;
+  }
+}
+
+// Opens one project file, judged through its descriptor. A name that is gone,
+// stops mid-path, or cannot be opened answers 404 — what the checks have
+// always answered when `stat` failed — and a link that leaves the project
+// answers 403 when its target exists and can be opened.
+function openVerifiedFileDescriptor(handle: ProjectHandle, relative: string): number {
+  if (relative === "") throw invalid("the project root is not a file");
+  const parts = checkPath(relative);
+  if (hasHiddenEntry(parts)) throw notFound("this file does not exist");
+  try {
+    return openFileBelow(handle, parts, hiddenReadAnswer);
+  } catch (error) {
+    if (error instanceof DeskError) throw error;
+    if (!refusedOpen(error)) throw error;
+    throw notFound("this file does not exist");
+  }
+}
+
+async function entryAt(parentFd: number, name: string, relative: string): Promise<FileEntry> {
+  const info = await lstat(fdPath(parentFd, name));
   const kind: FileEntry["kind"] = info.isDirectory() ? "dir" : "file";
   return fileEntrySchema.parse({
     name,
@@ -150,23 +219,66 @@ async function entryAt(relative: string, name: string, absolute: string): Promis
   });
 }
 
+// Removes one directory through its own descriptor: the entries are read
+// through the descriptor, each child directory is opened with
+// `O_DIRECTORY | O_NOFOLLOW` — a link is unlinked, never entered — and the
+// directory itself is removed through its parent's descriptor, whose last
+// component the kernel never follows. Nothing outside the tree is ever listed
+// or removed, and an entry that disappears mid-walk is already gone.
+async function removeDirectory(parentFd: number, name: string): Promise<void> {
+  let directory: FileHandle | null = null;
+  let entryChanged = false;
+  try {
+    directory = await open(fdPath(parentFd, name), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
+  } catch (error) {
+    if (errorCode(error) === "EACCES") {
+      throw forbiddenError("this folder is not accessible");
+    }
+    if (!refusedOpen(error)) throw error;
+    // The entry stopped being a directory (or is gone): what sits at the
+    // name now is a link or a file, which the final unlink removes.
+    if (errorCode(error) !== "ENOENT") entryChanged = true;
+  }
+  if (directory !== null) {
+    try {
+      const entries: Dirent[] = await readdir(fdPath(directory.fd), { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory()) {
+          await removeDirectory(directory.fd, entry.name);
+        } else {
+          // A symlink at a child name is the entry that disappears.
+          await unlinkIgnoringMissing(fdPath(directory.fd, entry.name));
+        }
+      }
+    } finally {
+      await directory.close();
+    }
+  }
+  if (directory !== null || entryChanged) {
+    await unlinkIgnoringMissing(fdPath(parentFd, name), { directory: directory !== null });
+  }
+}
+
+async function unlinkIgnoringMissing(
+  path: string,
+  options: { directory?: boolean } = {},
+): Promise<void> {
+  try {
+    if (options.directory === true) await rmdir(path);
+    else await unlink(path);
+  } catch (error) {
+    if (errorCode(error) !== "ENOENT") throw error;
+  }
+}
+
 // The smallest seam needed to drive a rename failure in tests; production uses
 // the real `fs/promises` function.
 export interface FileServiceDependencies {
   rename?: (oldPath: PathLike, newPath: PathLike) => Promise<void>;
 }
 
-export function createFileService(
-  projects: ProjectService,
-  dependencies: FileServiceDependencies = {},
-): FileService {
+export function createFileService(dependencies: FileServiceDependencies = {}): FileService {
   const renameFile = dependencies.rename ?? rename;
-
-  function requireProject(user: UserContext, projectId: string): string {
-    const dir = projects.resolveDir(user, projectId);
-    if (dir === null) throw notFound("this project does not exist");
-    return dir;
-  }
 
   // The bytes of one part. A failure while reading them is the multipart
   // parser's (it destroys the part's stream when the body is incomplete or
@@ -186,12 +298,12 @@ export function createFileService(
     }
   }
 
-  // Validates one part and writes it to a temporary file next to its target.
-  // Nothing becomes visible here: `commitUploads` renames the whole request
-  // into place, so a later part's failure can still discard this one.
+  // Validates one part and writes it to a temporary file next to its target,
+  // through the pinned parent directory. Nothing becomes visible here:
+  // `commitUploads` renames the whole request into place, so a later part's
+  // failure can still discard this one.
   async function stageUploaded(
-    user: UserContext,
-    projectId: string,
+    handle: ProjectHandle,
     dirRelative: string,
     filename: string,
     stream: Readable,
@@ -199,240 +311,346 @@ export function createFileService(
   ): Promise<StagedUpload> {
     const problem = validateEntryName(filename);
     if (problem !== null) throw invalidName(problem);
-    const projectDir = requireProject(user, projectId);
-    const directory = resolveInside(projectDir, dirRelative);
-    refuseHiddenSegments([...directory.parts, filename]);
-    const directoryInfo = await statOrNull(directory.path);
-    if (directoryInfo === null || !directoryInfo.isDirectory()) {
-      throw notFound("this folder does not exist");
-    }
-    const relative = joinRelative(dirRelative, filename);
-    const target = resolveInside(projectDir, relative).path;
-    const existing = await lstatOrNull(target);
-    if (existing?.isDirectory()) {
-      throw conflict("an entry with this name already exists");
-    }
-
-    const suffix = randomBytes(6).toString("hex");
-    const temp = join(directory.path, temporaryName(filename, suffix));
-
-    const handle = await open(temp, "w", FILE_MODE);
-    let written = 0;
-    let tooLarge = false;
+    const parts = checkPath(dirRelative);
+    refuseHiddenSegments([...parts, filename]);
+    const parent = await openParentDirectory(
+      handle,
+      dirRelative,
+      notFound("this folder does not exist"),
+    );
     try {
-      for await (const buffer of chunksOf(stream)) {
-        if (tooLarge) continue; // drain the request, keep nothing
-        written += buffer.length;
-        if (written > maxBytes) {
-          tooLarge = true;
-          continue;
-        }
-        let offset = 0;
-        while (offset < buffer.length) {
-          const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset);
-          offset += bytesWritten;
-        }
-      }
-    } catch (error) {
-      await handle.close().catch(() => {});
-      await rm(temp, { force: true }).catch(() => {});
-      throw error;
-    }
-    if (tooLarge) {
-      // Release the bytes before the file goes, but a failure in releasing or
-      // closing must not keep the temporary file.
-      await handle.truncate(0).catch(() => {});
-      await handle.close().catch(() => {});
-      await rm(temp, { force: true });
-      throw new DeskError(413, errorCodes.tooLarge, "this file is larger than the upload limit");
-    }
-    try {
-      await handle.close();
-      await chmod(temp, FILE_MODE);
-    } catch (error) {
-      await rm(temp, { force: true }).catch(() => {});
-      throw error;
-    }
-    return { relative, filename, target, temp, size: written };
-  }
-
-  async function discardUploads(staged: readonly StagedUpload[]): Promise<void> {
-    await Promise.all(staged.map((upload) => rm(upload.temp, { force: true }).catch(() => {})));
-  }
-
-  // All or none: the temporary files are already written, so this only renames.
-  // An entry that already exists is moved aside first and put back when a
-  // later rename fails. Two parts may name the same file; renaming in request
-  // order keeps exactly one file, the last part's content, as before.
-  async function commitUploads(staged: readonly StagedUpload[]): Promise<FileEntry[]> {
-    const targets: string[] = [];
-    for (const upload of staged) {
-      if (!targets.includes(upload.target)) targets.push(upload.target);
-    }
-    const backups = new Map<string, string | null>();
-    try {
-      for (const target of targets) {
-        const existing = await lstatOrNull(target);
-        if (existing?.isDirectory()) throw conflict("an entry with this name already exists");
-        if (existing === null) {
-          backups.set(target, null);
-          continue;
-        }
-        const backup = join(
-          dirname(target),
-          temporaryName(basename(target), randomBytes(6).toString("hex")),
-        );
-        await renameFile(target, backup);
-        backups.set(target, backup);
-      }
-      for (const upload of staged) {
-        await renameFile(upload.temp, upload.target);
-      }
-    } catch (error) {
-      // Nothing may land: put the original entries back, delete what this
-      // request already renamed into place, and drop every temporary file.
-      for (const target of [...targets].reverse()) {
-        const backup = backups.get(target);
-        if (backup === null) {
-          await rm(target, { force: true }).catch(() => {});
-        } else if (backup !== undefined) {
-          await renameFile(backup, target).catch(() => {});
-        }
-      }
-      await discardUploads(staged);
-      const code = errorCode(error);
-      if (code === "ENOENT") throw notFound("this file does not exist");
-      if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR") {
+      const existing = await lstatOrNull(fdPath(parent.fd, filename));
+      if (existing?.isDirectory()) {
         throw conflict("an entry with this name already exists");
       }
-      throw error;
+
+      const suffix = randomBytes(6).toString("hex");
+      const temp = temporaryName(filename, suffix);
+
+      const file = await open(fdPath(parent.fd, temp), "w", FILE_MODE);
+      let written = 0;
+      let tooLarge = false;
+      try {
+        for await (const buffer of chunksOf(stream)) {
+          if (tooLarge) continue; // drain the request, keep nothing
+          written += buffer.length;
+          if (written > maxBytes) {
+            tooLarge = true;
+            continue;
+          }
+          let offset = 0;
+          while (offset < buffer.length) {
+            const { bytesWritten } = await file.write(buffer, offset, buffer.length - offset);
+            offset += bytesWritten;
+          }
+        }
+      } catch (error) {
+        await file.close().catch(() => {});
+        await unlinkIgnoringMissing(fdPath(parent.fd, temp)).catch(() => {});
+        throw error;
+      }
+      if (tooLarge) {
+        // Release the bytes before the file goes, but a failure in releasing
+        // or closing must not keep the temporary file.
+        await file.truncate(0).catch(() => {});
+        await file.close().catch(() => {});
+        await unlinkIgnoringMissing(fdPath(parent.fd, temp));
+        throw new DeskError(413, errorCodes.tooLarge, "this file is larger than the upload limit");
+      }
+      try {
+        await file.close();
+        await chmod(fdPath(parent.fd, temp), FILE_MODE);
+      } catch (error) {
+        await unlinkIgnoringMissing(fdPath(parent.fd, temp)).catch(() => {});
+        throw error;
+      }
+      return {
+        relative: joinRelative(dirRelative, filename),
+        filename,
+        directory: dirRelative,
+        temp,
+        size: written,
+      };
+    } finally {
+      await parent.close();
     }
-    for (const backup of backups.values()) {
-      if (backup !== null) await rm(backup, { force: true }).catch(() => {});
-    }
-    return await Promise.all(
-      staged.map((upload) => entryAt(upload.relative, upload.filename, upload.target)),
+  }
+
+  async function discardUploads(
+    handle: ProjectHandle,
+    staged: readonly StagedUpload[],
+  ): Promise<void> {
+    await Promise.all(
+      staged.map(async (upload) => {
+        try {
+          const parent = await openParentDirectory(
+            handle,
+            upload.directory,
+            notFound("this folder does not exist"),
+            { hiddenAllowed: true },
+          );
+          try {
+            await unlinkIgnoringMissing(fdPath(parent.fd, upload.temp));
+          } finally {
+            await parent.close();
+          }
+        } catch {
+          // Best effort, as `rm force` was: an undiscardable part stays a
+          // `.part` file beside its target.
+        }
+      }),
     );
   }
 
-  return {
-    async list(user, projectId, dirRelative) {
-      const projectDir = requireProject(user, projectId);
-      const resolved = resolveInside(projectDir, dirRelative);
-      let dirents: Dirent[];
+  // All or none: the temporary files are already written, so this only
+  // renames — through parent directories re-opened and re-judged at commit
+  // time, so nothing moves into a directory that was swapped for a link. An
+  // entry that already exists is moved aside first and put back when a later
+  // rename fails. Two parts may name the same file; renaming in request order
+  // keeps exactly one file, the last part's content, as before.
+  async function commitUploads(
+    handle: ProjectHandle,
+    staged: readonly StagedUpload[],
+  ): Promise<FileEntry[]> {
+    const parents = new Map<string, FileHandle>();
+    const targets: string[] = [];
+    try {
+      for (const upload of staged) {
+        if (!parents.has(upload.directory)) {
+          parents.set(
+            upload.directory,
+            await openParentDirectory(
+              handle,
+              upload.directory,
+              notFound("this file does not exist"),
+            ),
+          );
+        }
+        const key = joinRelative(upload.directory, upload.filename);
+        if (!targets.includes(key)) targets.push(key);
+      }
+      const backups = new Map<string, string | null>();
       try {
-        dirents = await readdir(resolved.path, { withFileTypes: true });
+        for (const target of targets) {
+          const [directory, filename] = splitTarget(target);
+          const parent = parents.get(directory) as FileHandle;
+          const existing = await lstatOrNull(fdPath(parent.fd, filename));
+          if (existing?.isDirectory()) throw conflict("an entry with this name already exists");
+          if (existing === null) {
+            backups.set(target, null);
+            continue;
+          }
+          const backup = temporaryName(filename, randomBytes(6).toString("hex"));
+          await renameFile(fdPath(parent.fd, filename), fdPath(parent.fd, backup));
+          backups.set(target, backup);
+        }
+        for (const upload of staged) {
+          const parent = parents.get(upload.directory) as FileHandle;
+          await renameFile(fdPath(parent.fd, upload.temp), fdPath(parent.fd, upload.filename));
+        }
       } catch (error) {
-        if (errorCode(error) === "ENOENT") throw notFound("this folder does not exist");
-        if (errorCode(error) === "ENOTDIR") throw invalid("this path is not a folder");
-        if (errorCode(error) === "EACCES")
-          throw new DeskError(403, errorCodes.forbidden, "this folder is not accessible");
+        // Nothing may land: put the original entries back, delete what this
+        // request already renamed into place, and drop every temporary file.
+        for (const target of [...targets].reverse()) {
+          const [directory, filename] = splitTarget(target);
+          const parent = parents.get(directory) as FileHandle;
+          const backup = backups.get(target);
+          if (backup === null) {
+            await unlinkIgnoringMissing(fdPath(parent.fd, filename)).catch(() => {});
+          } else if (backup !== undefined) {
+            await renameFile(fdPath(parent.fd, backup), fdPath(parent.fd, filename)).catch(
+              () => {},
+            );
+          }
+        }
+        for (const upload of staged) {
+          const parent = parents.get(upload.directory) as FileHandle;
+          await unlinkIgnoringMissing(fdPath(parent.fd, upload.temp)).catch(() => {});
+        }
+        const code = errorCode(error);
+        if (code === "ENOENT") throw notFound("this file does not exist");
+        if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR") {
+          throw conflict("an entry with this name already exists");
+        }
         throw error;
       }
-
-      const entries = await Promise.all(
-        dirents
-          .filter((dirent) => !isHiddenEntry(dirent.name))
-          .map(async (dirent): Promise<FileEntry> => {
-            const absolute = join(resolved.path, dirent.name);
-            const relative = joinRelative(dirRelative, dirent.name);
-            const info = await lstatOrNull(absolute);
-            const kind: FileEntry["kind"] = dirent.isDirectory() ? "dir" : "file";
-            return {
-              name: dirent.name,
-              path: relative,
-              kind,
-              size: kind === "file" && info !== null ? info.size : null,
-              modifiedAt: info !== null ? Math.floor(info.mtimeMs) : null,
-            };
-          }),
+      for (const [target, backup] of backups) {
+        if (backup !== null) {
+          const [directory] = splitTarget(target);
+          const parent = parents.get(directory) as FileHandle;
+          await unlinkIgnoringMissing(fdPath(parent.fd, backup)).catch(() => {});
+        }
+      }
+      return await Promise.all(
+        staged.map(async (upload) => {
+          const parent = parents.get(upload.directory) as FileHandle;
+          return entryAt(parent.fd, upload.filename, upload.relative);
+        }),
       );
-      entries.sort((a, b) => {
-        if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
-        return collator.compare(a.name, b.name);
-      });
-      return filesResponseSchema.parse({ path: dirRelative, entries });
+    } finally {
+      for (const parent of parents.values()) await parent.close().catch(() => {});
+    }
+  }
+
+  return {
+    async list(handle, dirRelative) {
+      const directory = await openListedDirectory(handle, dirRelative);
+      try {
+        const dirents: Dirent[] = await readdir(fdPath(directory.fd), { withFileTypes: true });
+        const entries = await Promise.all(
+          dirents
+            .filter((dirent) => !isHiddenEntry(dirent.name))
+            .map(async (dirent): Promise<FileEntry> => {
+              const info = await lstatOrNull(fdPath(directory.fd, dirent.name));
+              const kind: FileEntry["kind"] = dirent.isDirectory() ? "dir" : "file";
+              return {
+                name: dirent.name,
+                path: joinRelative(dirRelative, dirent.name),
+                kind,
+                size: kind === "file" && info !== null ? info.size : null,
+                modifiedAt: info !== null ? Math.floor(info.mtimeMs) : null,
+              };
+            }),
+        );
+        entries.sort((a, b) => {
+          if (a.kind !== b.kind) return a.kind === "dir" ? -1 : 1;
+          return collator.compare(a.name, b.name);
+        });
+        return filesResponseSchema.parse({ path: dirRelative, entries });
+      } finally {
+        await directory.close();
+      }
     },
 
-    async mkdir(user, projectId, dirRelative, name) {
+    async mkdir(handle, dirRelative, name) {
       const problem = validateEntryName(name);
       if (problem !== null) throw invalidName(problem);
-      const projectDir = requireProject(user, projectId);
-      const parent = resolveInside(projectDir, dirRelative);
-      refuseHiddenSegments([...parent.parts, name]);
-      const parentInfo = await statOrNull(parent.path);
-      if (parentInfo === null || !parentInfo.isDirectory()) {
-        throw notFound("this folder does not exist");
-      }
-      const relative = joinRelative(dirRelative, name);
-      const target = resolveInside(projectDir, relative).path;
+      const parts = checkPath(dirRelative);
+      refuseHiddenSegments([...parts, name]);
+      const parent = await openParentDirectory(
+        handle,
+        dirRelative,
+        notFound("this folder does not exist"),
+      );
       try {
-        await mkdir(target, { mode: DIRECTORY_MODE });
-      } catch (error) {
-        if (errorCode(error) === "EEXIST") throw conflict("an entry with this name already exists");
-        if (errorCode(error) === "ENOENT") throw notFound("this folder does not exist");
-        throw error;
+        try {
+          await mkdir(fdPath(parent.fd, name), { mode: DIRECTORY_MODE });
+        } catch (error) {
+          if (errorCode(error) === "EEXIST") {
+            throw conflict("an entry with this name already exists");
+          }
+          if (refusedOpen(error)) throw notFound("this folder does not exist");
+          throw error;
+        }
+        // The mode keeps the setgid bit the directory convention asks for
+        // whatever the umask did; the entry is brand new, judged by the open.
+        await chmod(fdPath(parent.fd, name), DIRECTORY_MODE);
+        return await entryAt(parent.fd, name, joinRelative(dirRelative, name));
+      } finally {
+        await parent.close();
       }
-      await chmod(target, DIRECTORY_MODE);
-      return entryAt(relative, name, target);
     },
 
-    async rename(user, projectId, relative, newName) {
+    async rename(handle, relative, newName) {
       if (relative === "") throw invalid("the project root cannot be renamed");
       const problem = validateEntryName(newName);
       if (problem !== null) throw invalidName(problem);
-      const projectDir = requireProject(user, projectId);
-      // The entry itself is resolved without following it, so a symlink is
-      // what moves; its target keeps its place.
-      const source = resolveEntryInside(projectDir, relative);
-      refuseHiddenSegments(source.parts);
-      const sourceInfo = await lstatOrNull(source.path);
-      if (sourceInfo === null) throw notFound("this entry does not exist");
-      const targetRelative = joinRelative(parentOf(relative), newName);
-      const targetResolved = resolveEntryInside(projectDir, targetRelative);
-      refuseHiddenSegments(targetResolved.parts);
-      const target = targetResolved.path;
-      if (target !== source.path) {
-        const existing = await lstatOrNull(target);
-        if (existing !== null) throw conflict("an entry with this name already exists");
+      const sourceParts = checkPath(relative);
+      refuseHiddenSegments(sourceParts);
+      const missing = notFound("this entry does not exist");
+      const sourceParent = await openParentDirectory(handle, parentOf(relative), missing);
+      try {
+        const sourceName = sourceParts[sourceParts.length - 1] as string;
+        // The entry itself is addressed by name through the pinned parent, so
+        // a symlink is what moves; its target keeps its place.
+        const sourceInfo = await lstatOrNull(fdPath(sourceParent.fd, sourceName));
+        if (sourceInfo === null) throw missing;
+        const targetRelative = joinRelative(parentOf(relative), newName);
+        refuseHiddenSegments(checkPath(targetRelative));
+        const targetParent = await openParentDirectory(handle, parentOf(targetRelative), missing);
         try {
-          await rename(source.path, target);
-        } catch (error) {
-          if (errorCode(error) === "ENOENT") throw notFound("this entry does not exist");
-          if (errorCode(error) === "EEXIST" || errorCode(error) === "ENOTEMPTY") {
-            throw conflict("an entry with this name already exists");
+          const samePlace =
+            parentOf(relative) === parentOf(targetRelative) && sourceName === newName;
+          if (!samePlace) {
+            const existing = await lstatOrNull(fdPath(targetParent.fd, newName));
+            if (existing !== null) throw conflict("an entry with this name already exists");
+            try {
+              await rename(fdPath(sourceParent.fd, sourceName), fdPath(targetParent.fd, newName));
+            } catch (error) {
+              if (errorCode(error) === "ENOENT") throw missing;
+              if (errorCode(error) === "EEXIST" || errorCode(error) === "ENOTEMPTY") {
+                throw conflict("an entry with this name already exists");
+              }
+              throw error;
+            }
           }
-          throw error;
+          return await entryAt(targetParent.fd, newName, targetRelative);
+        } finally {
+          await targetParent.close();
         }
+      } finally {
+        await sourceParent.close();
       }
-      return entryAt(targetRelative, newName, target);
     },
 
-    async remove(user, projectId, relative) {
+    async remove(handle, relative) {
       if (relative === "") throw invalid("the project root cannot be removed");
-      const projectDir = requireProject(user, projectId);
-      // Like rename: the link is what disappears, never its target.
-      const resolved = resolveEntryInside(projectDir, relative);
-      const info = await lstatOrNull(resolved.path);
-      if (info === null) throw notFound("this entry does not exist");
-      await rm(resolved.path, { recursive: true, force: false });
+      const parts = checkPath(relative);
+      const missing = notFound("this entry does not exist");
+      const parent = await openParentDirectory(handle, parentOf(relative), missing, {
+        hiddenAllowed: true,
+      });
+      try {
+        const name = parts[parts.length - 1] as string;
+        const info = await lstatOrNull(fdPath(parent.fd, name));
+        if (info === null) throw missing;
+        if (info.isDirectory()) {
+          await removeDirectory(parent.fd, name);
+        } else {
+          // A link is what disappears, never its target.
+          await unlinkIgnoringMissing(fdPath(parent.fd, name));
+        }
+      } finally {
+        await parent.close();
+      }
     },
 
-    async open(user, projectId, relative) {
-      if (relative === "") throw invalid("the project root is not a file");
-      const projectDir = requireProject(user, projectId);
-      const resolved = resolveInside(projectDir, relative);
-      if (hasHiddenEntry(resolved.parts) || hasHiddenRealPath(projectDir, resolved.path)) {
-        throw notFound("this file does not exist");
+    async open(handle, relative) {
+      const fd = openVerifiedFileDescriptor(handle, relative);
+      // The stream owns the descriptor: it closes it when the response has
+      // been sent (or on error), so no request leaks one.
+      const info = fstatSync(fd);
+      if (!info.isFile()) {
+        closeSync(fd);
+        throw invalid("this path is not a file");
       }
-      const info = await statOrNull(resolved.path);
-      if (info === null) throw notFound("this file does not exist");
-      if (!info.isFile()) throw invalid("this path is not a file");
-      return { stream: createReadStream(resolved.path), size: info.size, mtime: info.mtime };
+      let stream: Readable;
+      try {
+        stream = createReadStream("", { fd, autoClose: true, start: 0 });
+      } catch (error) {
+        closeSync(fd);
+        throw error;
+      }
+      return { stream, size: info.size, mtime: info.mtime };
+    },
+
+    async openSource(handle, relative) {
+      const fd = openVerifiedFileDescriptor(handle, relative);
+      const info = fstatSync(fd);
+      if (!info.isFile()) {
+        closeSync(fd);
+        throw invalid("this path is not a file");
+      }
+      return { fd, size: info.size, mtimeMs: info.mtimeMs };
     },
 
     stageUploaded,
     commitUploads,
     discardUploads,
   };
+}
+
+function splitTarget(target: string): [directory: string, filename: string] {
+  const cut = target.lastIndexOf("/");
+  return cut === -1 ? ["", target] : [target.slice(0, cut), target.slice(cut + 1)];
 }

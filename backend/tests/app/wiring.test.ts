@@ -3,7 +3,7 @@
 // configured user, and none of it can fail a request or the stream.
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type AppConfig, appConfigSchema, loginResponseSchema } from "@desk/contract";
@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp, wireGitSnapshots } from "../../src/app.js";
 import { hashPassword } from "../../src/auth/passwords.js";
 import { randomSecret } from "../../src/auth/tokens.js";
-import type { UserContext } from "../../src/common/config.js";
+import { type UserContext, userContext } from "../../src/common/config.js";
 import type { EventsHub } from "../../src/events/hub.js";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
 import type { SnapshotLog } from "../../src/git/snapshot.js";
@@ -76,10 +76,6 @@ function stubHub(): EventsHub {
   return { hooks: {} } as EventsHub;
 }
 
-function asUser(id: string): UserContext {
-  return { config: { id } } as unknown as UserContext;
-}
-
 function recorder(): SnapshotLog & { infos: string[]; warns: string[] } {
   const infos: string[] = [];
   const warns: string[] = [];
@@ -92,52 +88,88 @@ function recorder(): SnapshotLog & { infos: string[]; warns: string[] } {
 }
 
 describe("the Git snapshot wiring", () => {
-  let workspace: string;
+  let homeRoot: string;
+  let alice: UserContext;
 
   beforeAll(async () => {
-    workspace = await mkdtemp(join(tmpdir(), "desk-wiring-"));
+    homeRoot = await mkdtemp(join(tmpdir(), "desk-wiring-"));
+    const config: AppConfig = appConfigSchema.parse({
+      homeRoot,
+      users: [
+        {
+          username: "alice",
+          id: "01",
+          passwordHash: "scrypt$32768$8$1$c2FsdA==$aGFzaA==",
+          uid: 1001,
+          gid: 2001,
+          opencodeUrl: "http://127.0.0.1:4096",
+        },
+      ],
+    });
+    alice = userContext(config, config.users[0] as (typeof config.users)[number]);
+    await mkdir(alice.workspace, { recursive: true });
   });
 
   afterAll(async () => {
-    await rm(workspace, { recursive: true, force: true });
+    await rm(homeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   });
 
   it("one turn end produces one snapshot commit and one commit log line", async () => {
-    const project = join(workspace, "Lab");
-    await mkdir(project);
-    await writeFile(join(project, "result.txt"), "the agent wrote this");
+    await mkdir(alice.projectDir("Lab"), { recursive: true });
+    await writeFile(join(alice.projectDir("Lab"), "result.txt"), "the agent wrote this");
     const log = recorder();
     const hub = stubHub();
     wireGitSnapshots(hub, log);
 
     // The hook returns its promise, so awaiting it guarantees the commit and
     // the log line both exist before the assertions — no polling, no timing.
-    await hub.hooks.onTurnEnd?.(asUser("01"), project, "succeeded");
-    expect(commitCount(project)).toBe(1);
-    expect(commitSubject(project)).toBe("Desk snapshot: turn succeeded");
+    await hub.hooks.onTurnEnd?.(alice, "Lab", "succeeded");
+    expect(commitCount(alice.projectDir("Lab"))).toBe(1);
+    expect(commitSubject(alice.projectDir("Lab"))).toBe("Desk snapshot: turn succeeded");
     // One line per commit, naming the project and the reason: never a path,
     // never a file name.
     expect(log.infos).toEqual([`snapshot: committed Lab (turn succeeded)`]);
     // A second turn over an unchanged tree commits nothing.
-    await hub.hooks.onTurnEnd?.(asUser("01"), project, "succeeded");
-    expect(commitCount(project)).toBe(1);
+    await hub.hooks.onTurnEnd?.(alice, "Lab", "succeeded");
+    expect(commitCount(alice.projectDir("Lab"))).toBe(1);
     expect(log.infos).toHaveLength(1);
   });
 
   it("a failing snapshot is logged and never throws out of the hook", async () => {
-    const project = join(workspace, "Broken");
-    await mkdir(project);
+    await mkdir(alice.projectDir("Broken"), { recursive: true });
     // A `.git` file makes every snapshot refuse the project.
-    writeFileSync(join(project, ".git"), "not a directory\n");
+    writeFileSync(join(alice.projectDir("Broken"), ".git"), "not a directory\n");
     const log = recorder();
     const hub = stubHub();
     wireGitSnapshots(hub, log);
 
-    expect(() => hub.hooks.onTurnEnd?.(asUser("01"), project, "failed")).not.toThrow();
+    expect(() => hub.hooks.onTurnEnd?.(alice, "Broken", "failed")).not.toThrow();
 
     await eventually(() => expect(log.warns.length).toBeGreaterThan(0));
-    expect(commitCount(project)).toBe(0);
-    expect(log.warns.join("\n")).not.toContain(workspace);
+    expect(commitCount(alice.projectDir("Broken"))).toBe(0);
+    expect(log.warns.join("\n")).not.toContain(homeRoot);
+  });
+
+  it("a project entry that is a link snapshots nothing, with one warning", async () => {
+    // The account renames the project and leaves a link to an outside
+    // directory at its name; the turn-end hook must refuse it wholesale.
+    const outside = join(homeRoot, "outside");
+    await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, "secret.txt"), "outside\n");
+    await mkdir(alice.projectDir("Linked"), { recursive: true });
+    await rename(alice.projectDir("Linked"), `${alice.projectDir("Linked")}.real`);
+    await symlink(outside, alice.projectDir("Linked"));
+    try {
+      const log = recorder();
+      const hub = stubHub();
+      wireGitSnapshots(hub, log);
+      await hub.hooks.onTurnEnd?.(alice, "Linked", "succeeded");
+      expect(log.warns).toEqual(["snapshot: the project is not a directory; skipping"]);
+      expect(existsSync(join(outside, ".git"))).toBe(false);
+    } finally {
+      await rm(alice.projectDir("Linked"), { force: true, recursive: true });
+      await rename(`${alice.projectDir("Linked")}.real`, alice.projectDir("Linked"));
+    }
   });
 
   it("the wiring installs exactly the snapshot hook", () => {

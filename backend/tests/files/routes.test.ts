@@ -1,4 +1,12 @@
-import { mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,7 +48,7 @@ let aliceToken: string;
 let bobToken: string;
 let projectPath: string;
 const config = {} as AppConfig;
-const hookCalls: { userId: string; projectDir: string }[] = [];
+const hookCalls: { userId: string; projectId: string }[] = [];
 
 const PROJECT = "Analysis";
 
@@ -85,7 +93,7 @@ beforeAll(async () => {
     passwords: {},
     logLevel: "silent",
     fileHooks: {
-      afterWrite: (user, dir) => hookCalls.push({ userId: user.config.id, projectDir: dir }),
+      afterWrite: (user, projectId) => hookCalls.push({ userId: user.config.id, projectId }),
     },
   });
   const alice = await app.inject({
@@ -544,6 +552,87 @@ describe("file routes", () => {
     expect(response.json()).toMatchObject({ error: "forbidden" });
   });
 
+  it("refuses a link to an outside directory on every route and leaves it untouched", async () => {
+    // A link inside the project naming a directory outside it: every route
+    // refuses it with the answer today's checks give — 403 while the target
+    // exists — and the outside directory keeps exactly its own entries.
+    const outside = join(homeRoot, "outside-anchor");
+    mkdirSync(outside, { recursive: true });
+    writeFileSync(join(outside, "keep.txt"), "outside\n");
+    writeFileSync(join(outside, "doc.pdf"), "%PDF-1.4\n");
+    await symlink(outside, join(projectPath, "link"));
+    try {
+      const responses = [
+        await route("GET", "?path=link"),
+        await route("GET", "/raw?path=link/keep.txt"),
+        await route("GET", "/preview?path=link/doc.pdf"),
+        await app.inject({
+          method: "POST",
+          url: `/api/projects/${PROJECT}/files/mkdir`,
+          headers: auth(aliceToken),
+          payload: { path: "link", name: "made" },
+        }),
+        await upload("link", [{ filename: "up.txt", content: "hi" }]),
+        await app.inject({
+          method: "POST",
+          url: `/api/projects/${PROJECT}/files/rename`,
+          headers: auth(aliceToken),
+          payload: { path: "link/keep.txt", name: "moved.txt" },
+        }),
+        await route("DELETE", "?path=link/keep.txt"),
+      ];
+      // A listing whose path continues through the link names a file, so it
+      // keeps the plain file answer (400, not a folder) — nothing is listed.
+      const through = await route("GET", "?path=link/keep.txt");
+      expect(through.statusCode).toBe(400);
+      expect(through.json()).toMatchObject({ error: "invalid_request" });
+
+      // Rename cannot cross directories at all, so a rename into the link is
+      // refused structurally, before any containment question arises.
+      const cross = await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/rename`,
+        headers: auth(aliceToken),
+        payload: { path: "a.txt", name: "link/moved.txt" },
+      });
+      expect(cross.statusCode).toBe(400);
+      expect(cross.json()).toMatchObject({ error: "invalid_request" });
+
+      for (const [index, response] of responses.entries()) {
+        expect(response.statusCode, `response ${index}`).toBe(403);
+        expect(response.json()).toMatchObject({ error: "forbidden" });
+      }
+      expect(readdirSync(outside).sort()).toEqual(["doc.pdf", "keep.txt"]);
+      expect(readFileSync(join(outside, "keep.txt"), "utf8")).toBe("outside\n");
+
+      // Removing the link itself is allowed: the link is what disappears.
+      const removed = await route("DELETE", "?path=link");
+      expect(removed.statusCode).toBe(204);
+      expect(existsSync(join(outside, "keep.txt"))).toBe(true);
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("lists and reads through a link that stays inside the project", async () => {
+    mkdirSync(join(projectPath, "inside-dir"), { recursive: true });
+    writeFileSync(join(projectPath, "inside-dir", "note.txt"), "inside\n");
+    await symlink("inside-dir", join(projectPath, "alias"));
+    try {
+      const listed = await route("GET", "?path=alias");
+      expect(listed.statusCode).toBe(200);
+      const body = filesResponseSchema.parse(listed.json());
+      expect(body.entries.map((entry) => entry.name)).toEqual(["note.txt"]);
+
+      const raw = await route("GET", "/raw?path=alias/note.txt");
+      expect(raw.statusCode).toBe(200);
+      expect(raw.body).toBe("inside\n");
+    } finally {
+      rmSync(join(projectPath, "inside-dir"), { recursive: true, force: true });
+      rmSync(join(projectPath, "alias"), { force: true });
+    }
+  });
+
   it("never serves Git metadata through raw or preview", async () => {
     const raw = await route("GET", "/raw?path=.git/config");
     expect(raw.statusCode).toBe(403);
@@ -784,7 +873,9 @@ fs.writeFileSync(path.join(outdir, path.basename(source, path.extname(source)) +
 
     for (const call of hookCalls) {
       expect(call.userId).toBe("01");
-      expect(call.projectDir).toBe(realpathSync(projectPath));
+      // The hook receives the project id; the snapshot it triggers opens the
+      // project through the one opener itself.
+      expect(call.projectId).toBe(PROJECT);
     }
 
     hookCalls.length = 0;

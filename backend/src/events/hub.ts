@@ -26,7 +26,9 @@ import { subscribeUpstream } from "./upstream.js";
 export interface EventsHooks {
   // A hook may return its promise so a caller (the wiring test) can await the
   // work; the hub itself never awaits it: a turn is never held open by a hook.
-  onTurnEnd?: (user: UserContext, projectDir: string, outcome: TurnOutcome) => void | Promise<void>;
+  // The project travels by id; the hook opens it through the project opener
+  // like every other privileged operation.
+  onTurnEnd?: (user: UserContext, projectId: string, outcome: TurnOutcome) => void | Promise<void>;
 }
 
 export interface EventsHubDeps {
@@ -525,7 +527,7 @@ export class EventsHub {
     const projectID = this.deps.projectForDirectory(stream.user, session.location.directory);
     if (projectID === null) return;
     const user = this.deps.userFor(stream.user.config.id) ?? stream.user;
-    this.hooks.onTurnEnd?.(user, user.projectDir(projectID), outcome);
+    this.hooks.onTurnEnd?.(user, projectID, outcome);
   }
 
   private handleFileChanged(stream: UserStream, event: NativeEvent): void {

@@ -1,9 +1,9 @@
-import { type Dirent, realpathSync, statSync } from "node:fs";
+import type { Dirent } from "node:fs";
 import { mkdir, readdir } from "node:fs/promises";
-import { isAbsolute, relative } from "node:path";
 import { errorCodes, type ProjectSummary } from "@desk/contract";
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
+import { closeDescriptor, fdPath, openDirectoryNoFollow, realPathOfFd } from "../common/fds.js";
 import { ensureRepo } from "../git/snapshot.js";
 import { validateProjectName } from "./names.js";
 
@@ -12,37 +12,111 @@ import { validateProjectName } from "./names.js";
 // (built on the conversation service's cached list) when it needs counts.
 export type ConversationCount = (projectId: string) => Promise<number>;
 
+// One open project directory. `openProject` decides what a project is: the
+// workspace entry and the project entry are each opened as directories
+// without following a link, so the handle pins the directory itself, whatever
+// later happens to the names. `path` addresses entries below it through
+// `/proc/self/fd/<fd>/`; `realPath` is the kernel's answer for what the
+// descriptor pins and never changes.
+export type ProjectHandle = {
+  fd: number;
+  path: string;
+  realPath: string;
+};
+
+// The only way a project directory is opened. A link at the workspace entry
+// or at the project entry is not a project — a link was never a listed
+// project — and any failure answers `null`. The workspace descriptor is
+// closed before the handle is returned; only the project's stays open, and
+// `closeProject` closes it.
+export function openProject(user: UserContext, projectId: string): ProjectHandle | null {
+  // Structural validation also refuses traversal ("..") and hidden names
+  // before any path is built; `default` passes.
+  if (validateProjectName(projectId, []) !== null) return null;
+  const workspace = openDirectoryNoFollow(user.workspace);
+  if (workspace === null) return null;
+  const fd = openDirectoryNoFollow(fdPath(workspace, projectId));
+  closeDescriptor(workspace);
+  if (fd === null) return null;
+  let realPath: string;
+  try {
+    realPath = realPathOfFd(fd);
+  } catch {
+    closeDescriptor(fd);
+    return null;
+  }
+  return { fd, path: fdPath(fd), realPath };
+}
+
+// Closes a handle `openProject` returned. Idempotent enough for tests: a
+// second close of the same descriptor throws, so callers close exactly once.
+export function closeProject(handle: ProjectHandle): void {
+  closeDescriptor(handle.fd);
+}
+
 export type ProjectService = {
   list(user: UserContext, conversationCount?: ConversationCount): Promise<ProjectSummary[]>;
   create(user: UserContext, name: string): Promise<ProjectSummary>;
   // Absolute project directory for a valid, existing project, else null.
+  // Implemented on the opener: the comparison sites only need the string.
   resolveDir(user: UserContext, projectId: string): string | null;
 };
 
 export const PROJECT_MODE = 0o2775;
 
-async function projectNames(user: UserContext): Promise<string[]> {
-  let entries: Dirent[];
+// Opens the workspace entry as a directory, creating it when missing (the
+// automatic `default` project needs a workspace to sit in). A link at the
+// entry — or any other non-directory — answers null.
+async function openWorkspace(user: UserContext): Promise<number | null> {
+  const existing = openDirectoryNoFollow(user.workspace);
+  if (existing !== null) return existing;
   try {
-    entries = await readdir(user.workspace, { withFileTypes: true });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
+    await mkdir(user.workspace, { recursive: true, mode: PROJECT_MODE });
+  } catch {
+    return null;
   }
-  return entries
-    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-    .map((entry) => entry.name);
+  return openDirectoryNoFollow(user.workspace);
+}
+
+// The project directory names under the workspace, read through the
+// workspace descriptor. Directories only; hidden entries are not projects.
+async function projectNames(user: UserContext): Promise<string[]> {
+  const workspace = await openWorkspace(user);
+  if (workspace === null) return [];
+  try {
+    const entries: Dirent[] = await readdir(fdPath(workspace), { withFileTypes: true });
+    return entries
+      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .map((entry) => entry.name);
+  } finally {
+    closeDescriptor(workspace);
+  }
 }
 
 export function createProjectService(): ProjectService {
   return {
     async list(user, conversationCount) {
-      const names = await projectNames(user);
-      if (!names.includes("default")) {
-        // The permanent project exists in every workspace; create it on demand
-        // so a fresh workspace is usable without provisioning steps.
-        await mkdir(user.projectDir("default"), { recursive: true, mode: PROJECT_MODE });
-        names.push("default");
+      const workspace = await openWorkspace(user);
+      // A link at the workspace entry: no projects.
+      if (workspace === null) return [];
+      let names: string[];
+      try {
+        const entries: Dirent[] = await readdir(fdPath(workspace), { withFileTypes: true });
+        names = entries
+          .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+          .map((entry) => entry.name);
+        if (!names.includes("default")) {
+          // The permanent project exists in every workspace; create it on
+          // demand so a fresh workspace is usable without provisioning steps.
+          try {
+            await mkdir(fdPath(workspace, "default"), { mode: PROJECT_MODE });
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+          }
+          names.push("default");
+        }
+      } finally {
+        closeDescriptor(workspace);
       }
       const summaries = names
         .map(
@@ -78,37 +152,48 @@ export function createProjectService(): ProjectService {
           `this project name cannot be used (${problem})`,
         );
       }
-      await mkdir(user.workspace, { recursive: true, mode: PROJECT_MODE });
-      try {
-        await mkdir(user.projectDir(name), { mode: PROJECT_MODE });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
-          throw new DeskError(409, errorCodes.conflict, "a project with this name already exists");
-        }
-        throw error;
+      // The workspace must be a directory Desk opened itself: a missing one
+      // is created, a link at the entry refuses the whole request.
+      const workspace = await openWorkspace(user);
+      if (workspace === null) {
+        throw new DeskError(
+          409,
+          errorCodes.conflict,
+          "the workspace is not a folder; no project can be created",
+        );
       }
-      // Git owns local history: every project is a repository from the start.
-      await ensureRepo(user.projectDir(name));
-      return { id: name, name, permanent: false, conversationCount: 0 };
+      try {
+        try {
+          await mkdir(fdPath(workspace, name), { mode: PROJECT_MODE });
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+            throw new DeskError(
+              409,
+              errorCodes.conflict,
+              "a project with this name already exists",
+            );
+          }
+          throw error;
+        }
+        // Git owns local history: every project is a repository from the
+        // start. If the fresh entry was replaced before this ran, the refusal
+        // is right and the first snapshot creates the repository instead.
+        try {
+          await ensureRepo(user.projectDir(name));
+        } catch {
+          // The next snapshot creates the skeleton.
+        }
+        return { id: name, name, permanent: false, conversationCount: 0 };
+      } finally {
+        closeDescriptor(workspace);
+      }
     },
 
     resolveDir(user, projectId) {
-      // Structural validation also refuses traversal ("..") before any path is
-      // built; `default` passes, so the permanent project resolves normally.
-      if (validateProjectName(projectId, []) !== null) return null;
-      const dir = user.projectDir(projectId);
-      try {
-        // Symlinks are resolved before the containment check, so an entry that
-        // points outside the workspace never counts as a project directory.
-        const real = realpathSync(dir);
-        const realWorkspace = realpathSync(user.workspace);
-        const rel = relative(realWorkspace, real);
-        if (rel === "" || rel.startsWith("..") || isAbsolute(rel)) return null;
-        if (!statSync(real).isDirectory()) return null;
-        return dir;
-      } catch {
-        return null;
-      }
+      const handle = openProject(user, projectId);
+      if (handle === null) return null;
+      closeProject(handle);
+      return user.projectDir(projectId);
     },
   };
 }

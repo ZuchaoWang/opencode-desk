@@ -18,10 +18,18 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type UserContext, userContext } from "../../src/common/config.js";
 import { DeskError } from "../../src/common/errors.js";
 import { createFileService } from "../../src/files/service.js";
-import { createProjectService, type ProjectService } from "../../src/projects/service.js";
+import {
+  closeProject,
+  createProjectService,
+  openProject,
+  type ProjectHandle,
+  type ProjectService,
+} from "../../src/projects/service.js";
 
 // Covers the upload seam that the HTTP tests cannot reach deterministically:
 // the target changes or the final rename fails after the stream was consumed.
+// Every call runs on a handle the opener opened — the service never takes a
+// path by name.
 let homeRoot: string;
 let user: UserContext;
 let projects: ProjectService;
@@ -49,8 +57,20 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await rm(homeRoot, { recursive: true, force: true });
+  await rm(homeRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
 });
+
+// One handle for one call: the opener decides what the project is, and the
+// descriptor is closed before the assertion runs.
+async function withHandle<T>(run: (handle: ProjectHandle) => Promise<T>): Promise<T> {
+  const handle = openProject(user, "p");
+  if (handle === null) throw new Error("the project did not open");
+  try {
+    return await run(handle);
+  } finally {
+    closeProject(handle);
+  }
+}
 
 async function partNames(): Promise<string[]> {
   return (await readdir(projectDir)).filter((name) => name.endsWith(".part"));
@@ -70,11 +90,13 @@ describe("upload commit", () => {
       })(),
     );
 
-    const service = createFileService(projects);
-    const staged = await service.stageUploaded(user, "p", "", "report.txt", stream, 100);
-    await expect(service.commitUploads([staged])).rejects.toMatchObject({
-      status: 409,
-      code: "conflict",
+    const service = createFileService();
+    await withHandle(async (handle) => {
+      const staged = await service.stageUploaded(handle, "", "report.txt", stream, 100);
+      await expect(service.commitUploads(handle, [staged])).rejects.toMatchObject({
+        status: 409,
+        code: "conflict",
+      });
     });
 
     expect(appeared).toBe(true);
@@ -84,26 +106,29 @@ describe("upload commit", () => {
 
   it("removes the part and rethrows an unexpected rename failure", async () => {
     const injected = Object.assign(new Error("injected rename failure"), { code: "EACCES" });
-    const service = createFileService(projects, {
+    const service = createFileService({
       rename: async () => {
         throw injected;
       },
     });
 
-    const staged = await service.stageUploaded(
-      user,
-      "p",
-      "",
-      "blocked.txt",
-      Readable.from([Buffer.from("hi")]),
-      100,
-    );
-    const failure = await service.commitUploads([staged]).catch((error: unknown) => error);
+    await withHandle(async (handle) => {
+      const staged = await service.stageUploaded(
+        handle,
+        "",
+        "blocked.txt",
+        Readable.from([Buffer.from("hi")]),
+        100,
+      );
+      const failure = await service
+        .commitUploads(handle, [staged])
+        .catch((error: unknown) => error);
 
-    // A non-DeskError propagates to the app error handler, which answers the
-    // generic 500 `internal`.
-    expect(failure).toBe(injected);
-    expect(failure).not.toBeInstanceOf(DeskError);
+      // A non-DeskError propagates to the app error handler, which answers the
+      // generic 500 `internal`.
+      expect(failure).toBe(injected);
+      expect(failure).not.toBeInstanceOf(DeskError);
+    });
     expect(existsSync(join(projectDir, "blocked.txt"))).toBe(false);
     expect(await partNames()).toEqual([]);
   });
@@ -113,54 +138,58 @@ describe("upload commit", () => {
 // the request commits; the commit is all-or-none.
 describe("staged uploads", () => {
   it("keeps a staged part invisible and removes it on discard", async () => {
-    const service = createFileService(projects);
-    const staged = await service.stageUploaded(
-      user,
-      "p",
-      "",
-      "staged.txt",
-      Readable.from([Buffer.from("hi")]),
-      100,
-    );
+    const service = createFileService();
+    await withHandle(async (handle) => {
+      const staged = await service.stageUploaded(
+        handle,
+        "",
+        "staged.txt",
+        Readable.from([Buffer.from("hi")]),
+        100,
+      );
 
-    expect(existsSync(join(projectDir, "staged.txt"))).toBe(false);
-    expect(await partNames()).toHaveLength(1);
+      expect(existsSync(join(projectDir, "staged.txt"))).toBe(false);
+      expect(await partNames()).toHaveLength(1);
 
-    await service.discardUploads([staged]);
-    expect(await partNames()).toEqual([]);
-    expect(existsSync(join(projectDir, "staged.txt"))).toBe(false);
+      await service.discardUploads(handle, [staged]);
+      expect(await partNames()).toEqual([]);
+      expect(existsSync(join(projectDir, "staged.txt"))).toBe(false);
+    });
   });
 
   it("restores an overwritten file when a later rename fails", async () => {
     await writeFile(join(projectDir, "kept.txt"), "old");
-    const failOn = join(projectDir, "second.txt");
-    const service = createFileService(projects, {
+    const service = createFileService({
       rename: async (oldPath, newPath) => {
-        if (String(newPath) === failOn) {
+        // The renames travel through pinned directory descriptors, so the
+        // entry name is what identifies the target.
+        if (String(newPath).endsWith("/second.txt")) {
           throw Object.assign(new Error("injected rename failure"), { code: "EACCES" });
         }
         await rename(oldPath, newPath);
       },
     });
 
-    const first = await service.stageUploaded(
-      user,
-      "p",
-      "",
-      "kept.txt",
-      Readable.from([Buffer.from("new")]),
-      100,
-    );
-    const second = await service.stageUploaded(
-      user,
-      "p",
-      "",
-      "second.txt",
-      Readable.from([Buffer.from("more")]),
-      100,
-    );
+    await withHandle(async (handle) => {
+      const first = await service.stageUploaded(
+        handle,
+        "",
+        "kept.txt",
+        Readable.from([Buffer.from("new")]),
+        100,
+      );
+      const second = await service.stageUploaded(
+        handle,
+        "",
+        "second.txt",
+        Readable.from([Buffer.from("more")]),
+        100,
+      );
 
-    await expect(service.commitUploads([first, second])).rejects.toThrow("injected rename failure");
+      await expect(service.commitUploads(handle, [first, second])).rejects.toThrow(
+        "injected rename failure",
+      );
+    });
     expect(await readFile(join(projectDir, "kept.txt"), "utf8")).toBe("old");
     expect(existsSync(join(projectDir, "second.txt"))).toBe(false);
     expect(await partNames()).toEqual([]);
@@ -172,53 +201,65 @@ describe("staged uploads", () => {
 // inside a hidden entry is never served) keep holding through the link.
 describe("symlink entries", () => {
   it("renames and removes the link itself, leaving its target in place", async () => {
-    const service = createFileService(projects);
+    const service = createFileService();
     const target = join(projectDir, "target.txt");
     await writeFile(target, "kept");
     await symlink("target.txt", join(projectDir, "link.txt"));
 
-    const renamed = await service.rename(user, "p", "link.txt", "moved.txt");
-    expect(renamed).toMatchObject({ name: "moved.txt", path: "moved.txt", kind: "file" });
+    await withHandle(async (handle) => {
+      const renamed = await service.rename(handle, "link.txt", "moved.txt");
+      expect(renamed).toMatchObject({ name: "moved.txt", path: "moved.txt", kind: "file" });
+    });
     expect(await readFile(target, "utf8")).toBe("kept");
     // The link still resolves through the new name.
     expect(await readFile(join(projectDir, "moved.txt"), "utf8")).toBe("kept");
     await expect(lstat(join(projectDir, "link.txt"))).rejects.toMatchObject({ code: "ENOENT" });
 
-    await service.remove(user, "p", "moved.txt");
+    await withHandle(async (handle) => {
+      await service.remove(handle, "moved.txt");
+    });
     expect(await readFile(target, "utf8")).toBe("kept");
     await expect(lstat(join(projectDir, "moved.txt"))).rejects.toMatchObject({ code: "ENOENT" });
   });
 
   it("renames and removes a link that leaves the project but never reads it", async () => {
-    const service = createFileService(projects);
+    const service = createFileService();
     await symlink("/etc/passwd", join(projectDir, "outside.txt"));
 
-    const renamed = await service.rename(user, "p", "outside.txt", "outside2.txt");
-    expect(renamed).toMatchObject({ name: "outside2.txt", path: "outside2.txt" });
-    await expect(service.open(user, "p", "outside2.txt")).rejects.toMatchObject({
-      status: 403,
-      code: "forbidden",
+    await withHandle(async (handle) => {
+      const renamed = await service.rename(handle, "outside.txt", "outside2.txt");
+      expect(renamed).toMatchObject({ name: "outside2.txt", path: "outside2.txt" });
+      await expect(service.open(handle, "outside2.txt")).rejects.toMatchObject({
+        status: 403,
+        code: "forbidden",
+      });
     });
 
-    await service.remove(user, "p", "outside2.txt");
+    await withHandle(async (handle) => {
+      await service.remove(handle, "outside2.txt");
+    });
     expect(existsSync(join(projectDir, "outside2.txt"))).toBe(false);
     expect(existsSync("/etc/passwd")).toBe(true);
   });
 
   it("never reads through a link whose target is a hidden entry", async () => {
-    const service = createFileService(projects);
+    const service = createFileService();
     await mkdir(join(projectDir, ".opencode"), { recursive: true });
     await writeFile(join(projectDir, ".opencode", "secret.txt"), "s");
     await symlink(".opencode/secret.txt", join(projectDir, "alias.txt"));
 
-    await expect(service.open(user, "p", "alias.txt")).rejects.toMatchObject({
-      status: 404,
-      code: "not_found",
+    await withHandle(async (handle) => {
+      await expect(service.open(handle, "alias.txt")).rejects.toMatchObject({
+        status: 404,
+        code: "not_found",
+      });
     });
 
     // The alias can still move and disappear; the hidden target stays.
-    const renamed = await service.rename(user, "p", "alias.txt", "alias2.txt");
-    expect(renamed).toMatchObject({ path: "alias2.txt" });
+    await withHandle(async (handle) => {
+      const renamed = await service.rename(handle, "alias.txt", "alias2.txt");
+      expect(renamed).toMatchObject({ path: "alias2.txt" });
+    });
     expect(await readFile(join(projectDir, ".opencode", "secret.txt"), "utf8")).toBe("s");
   });
 });

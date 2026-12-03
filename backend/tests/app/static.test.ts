@@ -101,10 +101,11 @@ describe("static serving", () => {
     expect(response.headers["x-content-type-options"]).toBe("nosniff");
   });
 
-  it("answers unexpected failures with a 500 that leaks nothing, carrying the headers", async () => {
-    // A workspace path that is a regular file makes the project listing fail
-    // unexpectedly: readdir raises ENOTDIR, which no handler maps to a client
-    // error. (An unreadable directory would not do: root can read it anyway.)
+  it("answers a workspace entry that is not a directory with no projects, carrying the headers", async () => {
+    // The workspace entry belongs to the account, so it can hold anything. A
+    // regular file there is not a workspace: the listing answers Desk's words
+    // — no projects — never a raw file-system error. (A truly unexpected
+    // failure still answers a generic 500; error-handler.test.ts covers it.)
     const workspace = join(homeRoot, "user-01", "workspace");
     await mkdir(dirname(workspace), { recursive: true });
     await rm(workspace, { recursive: true, force: true });
@@ -115,11 +116,8 @@ describe("static serving", () => {
         url: "/api/projects",
         headers: { authorization: `Bearer ${aliceToken}` },
       });
-      expect(response.statusCode).toBe(500);
-      expect(response.json()).toEqual({
-        error: "internal",
-        message: "an internal error occurred",
-      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ projects: [] });
       expect(response.headers["content-security-policy"]).toBe(HTML_CSP);
       expect(response.headers["x-content-type-options"]).toBe("nosniff");
     } finally {

@@ -13,7 +13,7 @@ import { EventsHub } from "./events/hub.js";
 import { eventRoutes } from "./events/routes.js";
 import { type FileHooks, filesRoutes } from "./files/routes.js";
 import { createFileService } from "./files/service.js";
-import { catchUp, type SnapshotLog, snapshot } from "./git/snapshot.js";
+import { catchUp, type SnapshotLog, snapshotProject } from "./git/snapshot.js";
 import { previewRoutes } from "./previews/routes.js";
 import { projectRoutes } from "./projects/routes.js";
 import { createProjectService } from "./projects/service.js";
@@ -72,13 +72,15 @@ function clientErrorMessage(status: number): string {
 
 // Git snapshots for the live streams: a finished turn commits the project it
 // ran in. The hook is fire-and-forget — a failing snapshot is logged and never
-// fails the turn, the stream, or a request. Exported so the wiring tests can
-// pass a stub hub and observe the commits.
+// fails the turn, the stream, or a request. The project travels by id and the
+// snapshot opens it through the one opener; a name that is a link snapshots
+// nothing. Exported so the wiring tests can pass a stub hub and observe the
+// commits.
 export function wireGitSnapshots(hub: EventsHub, log: SnapshotLog): void {
   // The promise is returned for the wiring test; the hub discards it, so a
   // snapshot still never holds a turn, a stream, or a request open.
-  hub.hooks.onTurnEnd = async (_user, projectDir, outcome) => {
-    await snapshot(projectDir, `turn ${outcome}`, log);
+  hub.hooks.onTurnEnd = async (user, projectId, outcome) => {
+    await snapshotProject(user, projectId, `turn ${outcome}`, log);
   };
 }
 
@@ -172,7 +174,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const projects = createProjectService();
   const conversations =
     options.conversations ?? createConversationService({ projects, passwords: options.passwords });
-  const files = createFileService(projects);
+  const files = createFileService();
 
   // Called directly so the auth guard and `request.user` apply app-wide.
   await authPlugin(app, {
@@ -225,7 +227,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   // blocks the start and its failure never fails it.
   for (const user of options.config.users) {
     const context = userContext(options.config, user);
-    void catchUp(context.workspace, snapshotLog).catch(() => {
+    void catchUp(context, snapshotLog).catch(() => {
       app.log.warn({ userId: user.id }, "startup catch-up failed");
     });
   }
@@ -243,10 +245,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     maxUploadFiles: options.config.maxUploadFiles,
     maxUploadTotalBytes: options.config.maxUploadTotalBytes,
     // The default hook commits the project after every browser write; tests
-    // pass a spy instead.
+    // pass a spy instead. The project travels by id.
     hooks: options.fileHooks ?? {
-      afterWrite: (_user, projectDir) => {
-        void snapshot(projectDir, "file write", snapshotLog);
+      afterWrite: (user, projectId) => {
+        void snapshotProject(user, projectId, "file write", snapshotLog);
       },
     },
   });
