@@ -73,8 +73,8 @@ type Conversation = {
 type Message =
   | { id: string; role: "user"; text: string; createdAt: number }
   | { id: string; role: "assistant"; createdAt: number; parts: Part[];
-      state: "streaming" | "complete" | "error" | "incomplete"; error: string | null }
-  | { id: string; role: "notice"; outcome: Outcome; error: string | null; createdAt: number;
+      state: "streaming" | "complete" | "error" | "incomplete"; error: Reason | null }
+  | { id: string; role: "notice"; outcome: Outcome; error: Reason | null; createdAt: number;
       source: "opencode" | "desk" };
 type Part = { type: "text"; text: string }
           | { type: "tool"; id: string; name: string; status: "running" | "completed" | "error";
@@ -83,7 +83,23 @@ type Form = { id: string; title: string; fields: Field[] };
 type Subagent = { id: string; title: string; state: "running" | "idle"; createdAt: number; endedAt: number | null };
 ```
 
-A `notice` with `source: "desk"` means Desk inferred `interrupted` after the OpenCode server was cut off mid-turn and recorded no outcome; the reply above it is `incomplete`. A message's `error` is the provider's own reason for the failure, reduced to one line, with links and token-like values removed, at most 300 characters; OpenCode's log keeps the full text. Tool parts carry the name, status, and times only; arguments, output, and reasoning never leave the backend.
+A `notice` with `source: "desk"` means Desk inferred `interrupted` after the OpenCode server was cut off mid-turn and recorded no outcome; the reply above it is `incomplete`.
+
+A message's `error` is one reason from a closed vocabulary, or `null`:
+
+```ts
+type Reason =
+  | "rate_limited"        // wait a moment, then send again
+  | "credential_rejected" // the server's model credential was refused: tell the operator
+  | "quota_exhausted"     // quota or billing is exhausted: tell the operator
+  | "model_unavailable"   // the model is not available: tell the operator
+  | "request_too_long"    // start a new conversation
+  | "service_unavailable" // try again shortly
+  | "timed_out"           // send again
+  | "other";              // try again; if it persists, tell the operator
+```
+
+The server classifies the provider's failure text into this set and drops the text. No free text from a provider or from the native server reaches the browser: not in a transcript, a conversation read, a list summary, an event frame, a send receipt, or an error response. The interface shows its own sentence for the reason, in the user's language; OpenCode's log keeps the full text. API error `message` values are Desk's own sentences for the same reason. Tool parts carry the name, status, and times only; arguments, output, and reasoning never leave the backend.
 
 ### 4.1 Sending
 
