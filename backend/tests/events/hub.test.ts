@@ -41,7 +41,6 @@ afterEach(async () => {
 
 type Recorded = { user: UserContext; connected: boolean };
 type TurnEnd = { user: UserContext; projectDir: string; outcome: TurnOutcome };
-type FileChange = { user: UserContext; projectDir: string | null; path: string | null };
 
 type Fixture = {
   config: AppConfig;
@@ -54,7 +53,6 @@ type Fixture = {
   bob: UserContext;
   upstreamStates: Recorded[];
   turnEnds: TurnEnd[];
-  fileChanges: FileChange[];
   warnings: string[];
 };
 
@@ -177,7 +175,6 @@ async function setup(
 
   const upstreamStates: Recorded[] = [];
   const turnEnds: TurnEnd[] = [];
-  const fileChanges: FileChange[] = [];
   const warnings: string[] = [];
   const hub = new EventsHub({
     clientFor: (user) => must(clientFor.get(user.config.id), "client"),
@@ -190,8 +187,6 @@ async function setup(
   });
   openedHubs.push(hub);
   hub.hooks.onTurnEnd = (user, projectDir, outcome) => turnEnds.push({ user, projectDir, outcome });
-  hub.hooks.onFileChanged = (user, projectDir, path) =>
-    fileChanges.push({ user, projectDir, path });
 
   if (options.failFirstEventStream === true) {
     // The next GET /api/event is dropped before it connects; the hub must
@@ -211,7 +206,6 @@ async function setup(
     bob,
     upstreamStates,
     turnEnds,
-    fileChanges,
     warnings,
   };
 }
@@ -298,7 +292,7 @@ class Collector {
 }
 
 describe("events hub", () => {
-  it("forwards a file change inside a project and reports a change outside to the hook", async () => {
+  it("forwards a file change inside a project and emits nothing for one outside", async () => {
     const f = await setup();
     const mock = must(f.mockFor.get("01"), "alice mock");
     const lab = f.alice.projectDir("Lab");
@@ -312,13 +306,18 @@ describe("events hub", () => {
       project: "Lab",
       path: "notes.md",
     });
-    expect(f.fileChanges).toEqual([{ user: f.alice, projectDir: lab, path: "notes.md" }]);
 
+    // A change outside every project carries no project id: no frame, no
+    // hook. The in-project change that follows proves the outside one was
+    // processed and dropped, not left pending.
     const outside = join(tmpdir(), "opencode-task4-outside");
     mock.control.touchFile(outside, "x.txt", "change");
-    await eventually(() => expect(f.fileChanges).toHaveLength(2));
-    expect(fileChanges_(collector.events)).toHaveLength(1);
-    expect(f.fileChanges[1]).toEqual({ user: f.alice, projectDir: null, path: "x.txt" });
+    mock.control.touchFile(lab, "more.md", "add");
+    await collector.waitFor((events) => fileChanges_(events).length === 2, "second files.changed");
+    expect(fileChanges_(collector.events)).toEqual([
+      { type: "files.changed", project: "Lab", path: "notes.md" },
+      { type: "files.changed", project: "Lab", path: "more.md" },
+    ]);
     collector.close();
   });
 

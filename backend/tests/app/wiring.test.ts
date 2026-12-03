@@ -16,6 +16,8 @@ import type { UserContext } from "../../src/common/config.js";
 import type { EventsHub } from "../../src/events/hub.js";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
 import type { SnapshotLog } from "../../src/git/snapshot.js";
+import { type MockOpenCode, startMockOpenCode } from "../../src/mock/index.js";
+import { OpenCodeClient } from "../../src/opencode/client.js";
 
 // The same hardening flags the implementation uses; the tests must not depend
 // on the host's global Git configuration either.
@@ -50,11 +52,18 @@ function commitSubject(cwd: string): string {
   return git(cwd, ["log", "-1", "--format=%s"]).stdout.trim();
 }
 
-async function eventually(check: () => void, timeoutMs = 3000): Promise<void> {
+function commitSubjects(cwd: string): string[] {
+  return git(cwd, ["log", "--format=%s"])
+    .stdout.trim()
+    .split("\n")
+    .filter((line) => line !== "");
+}
+
+async function eventually(check: () => void | Promise<void>, timeoutMs = 3000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
     try {
-      check();
+      await check();
       return;
     } catch (error) {
       if (Date.now() > deadline) throw error;
@@ -131,14 +140,14 @@ describe("the Git snapshot wiring", () => {
     expect(log.warns.join("\n")).not.toContain(workspace);
   });
 
-  it("the wiring leaves the hub's file-change frame untouched", () => {
+  it("the wiring installs exactly the snapshot hook", () => {
     // The `files.changed` frame for agent and OpenCode changes is emitted by
     // the events hub itself (Task 4, with its own tests); the wiring adds only
-    // the snapshot hook. This pins that no second hook appeared.
+    // the snapshot hook, and nothing else appears beside it.
     const hub = stubHub();
     wireGitSnapshots(hub, recorder());
+    expect(Object.keys(hub.hooks)).toEqual(["onTurnEnd"]);
     expect(hub.hooks.onTurnEnd).toBeTypeOf("function");
-    expect(hub.hooks.onFileChanged).toBeUndefined();
   });
 });
 
@@ -257,5 +266,183 @@ describe("the startup catch-up and the default file hook", () => {
     expect(upload.statusCode).toBe(201);
     expect(await readFile(join(projectPath, "after.txt"), "utf8")).toBe("still stored");
     expect(existsSync(join(projectPath, "after.txt"))).toBe(true);
+  });
+});
+
+// The real call site: buildApp wires the real hub with wireGitSnapshots, and a
+// turn fed through the mock's event stream must land as a commit. Deleting the
+// wiring call in buildApp fails this describe — the hook would never be
+// installed and no commit would appear.
+describe("the turn-end call site in buildApp", () => {
+  let homeRoot: string;
+  let app: FastifyInstance;
+  let aliceToken: string;
+  let bobToken: string;
+  let mocks: MockOpenCode[] = [];
+  const config = {} as AppConfig;
+
+  const lab = () => join(homeRoot, "user-01", "workspace", "Lab");
+  const notes = () => join(homeRoot, "user-02", "workspace", "Notes");
+  const workspaceOf = (id: string) => join(homeRoot, `user-${id}`, "workspace");
+
+  function bearer(token: string): Record<string, string> {
+    return { authorization: `Bearer ${token}` };
+  }
+
+  beforeAll(async () => {
+    homeRoot = await mkdtemp(join(tmpdir(), "desk-wiring-callsite-"));
+    mocks = [await startMockOpenCode(), await startMockOpenCode()];
+    const passwordHash = await hashPassword("correct horse");
+    Object.assign(
+      config,
+      appConfigSchema.parse({
+        homeRoot,
+        users: [
+          {
+            username: "alice",
+            id: "01",
+            passwordHash,
+            uid: 1001,
+            gid: 2001,
+            opencodeUrl: mocks[0]?.url,
+          },
+          {
+            username: "bob",
+            id: "02",
+            passwordHash,
+            uid: 1002,
+            gid: 2002,
+            opencodeUrl: mocks[1]?.url,
+          },
+        ],
+      }),
+    );
+    // One project per user, both empty: the startup catch-up skips an empty
+    // project, so the only commit a repository can carry is the turn's. The
+    // canary project next to it gives the catch-up something to commit — its
+    // commit is the signal that the pass over that workspace is done.
+    await mkdir(lab(), { recursive: true });
+    await mkdir(notes(), { recursive: true });
+    for (const id of ["01", "02"]) {
+      const canary = join(workspaceOf(id), "AAAcanary");
+      await mkdir(canary, { recursive: true });
+      await writeFile(join(canary, "left-behind.txt"), "from an earlier run");
+    }
+    app = await buildApp({
+      config,
+      tokenSecret: randomSecret(),
+      // The real hub talks to the mocks with these control passwords.
+      passwords: { "01": mocks[0]?.password ?? "", "02": mocks[1]?.password ?? "" },
+      logLevel: "silent",
+    });
+    for (const [username, set] of [
+      ["alice", (token: string) => (aliceToken = token)],
+      ["bob", (token: string) => (bobToken = token)],
+    ] as const) {
+      const login = await app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { username, password: "correct horse" },
+      });
+      set(loginResponseSchema.parse(login.json()).token);
+    }
+    // The turn-end hook needs the session's directory, so the mock sessions
+    // are seeded into each user's project before any turn runs.
+    mocks[0]?.control.seed({ id: "ses_callsi01", directory: lab(), title: "Turn" });
+    mocks[1]?.control.seed({ id: "ses_callsi02", directory: notes(), title: "Quiet" });
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    for (const mock of mocks) await mock.close();
+    await rm(homeRoot, { recursive: true, force: true });
+  });
+
+  async function awaitReady(token: string): Promise<void> {
+    await eventually(async () => {
+      const me = await app.inject({ method: "GET", url: "/api/me", headers: bearer(token) });
+      expect(me.json()).toMatchObject({ opencode: { state: "ready" } });
+    }, 10_000);
+  }
+
+  async function send(token: string, project: string, chatId: string, messageId: string) {
+    return app.inject({
+      method: "POST",
+      url: `/api/projects/${encodeURIComponent(project)}/conversations/${chatId}/messages`,
+      headers: { ...bearer(token), "content-type": "application/json" },
+      payload: { text: `Start ${chatId}.`, clientMessageId: messageId },
+    });
+  }
+
+  it("one finished turn commits exactly once, in that user's project only", async () => {
+    // Both upstreams are open, so each turn's terminal event reaches the hub.
+    for (const mock of mocks) await eventually(() => expect(mock.control.openStreams()).toBe(1));
+    // The catch-up is done in both workspaces once both canaries are committed.
+    await eventually(
+      () => expect(commitCount(join(workspaceOf("01"), "AAAcanary"))).toBe(1),
+      10_000,
+    );
+    await eventually(
+      () => expect(commitCount(join(workspaceOf("02"), "AAAcanary"))).toBe(1),
+      10_000,
+    );
+    await awaitReady(aliceToken);
+    await awaitReady(bobToken);
+
+    // The work a turn produces: files in the project, written before the turn
+    // ends, so the turn-end snapshot has something to commit.
+    await writeFile(join(lab(), "result.txt"), "the agent wrote this");
+    await writeFile(join(notes(), "summary.txt"), "the agent wrote this");
+
+    const aliceSend = await send(aliceToken, "Lab", "ses_callsi01", "msg_callsi01");
+    expect(aliceSend.statusCode).toBe(202);
+    const bobSend = await send(bobToken, "Notes", "ses_callsi02", "msg_callsi02");
+    expect(bobSend.statusCode).toBe(202);
+
+    await eventually(
+      () => expect(commitSubjects(lab())).toContain("Desk snapshot: turn succeeded"),
+      10_000,
+    );
+    await eventually(
+      () => expect(commitSubjects(notes())).toContain("Desk snapshot: turn succeeded"),
+      10_000,
+    );
+    // Each project carries exactly its own user's turn commit, and nothing
+    // from the other user's turn.
+    expect(commitSubjects(lab())).toEqual(["Desk snapshot: turn succeeded"]);
+    expect(commitSubjects(notes())).toEqual(["Desk snapshot: turn succeeded"]);
+
+    // A second turn over the unchanged tree commits nothing: exactly once.
+    const again = await send(aliceToken, "Lab", "ses_callsi01", "msg_callsi03");
+    expect(again.statusCode).toBe(202);
+    await eventually(
+      () => expect(mocks[0]?.control.session("ses_callsi01")?.outcome).not.toBeNull(),
+      10_000,
+    );
+    expect(commitCount(lab())).toBe(1);
+    expect(commitCount(notes())).toBe(1);
+  });
+
+  it("a turn whose session sits at the workspace root commits nothing and initializes no repository", async () => {
+    const root = workspaceOf("01");
+    mocks[0]?.control.seed({ id: "ses_root0001", directory: root, title: "At the root" });
+    const client = new OpenCodeClient({
+      baseUrl: mocks[0]?.url ?? "",
+      password: mocks[0]?.password ?? "",
+    });
+    await client.prompt("ses_root0001", {
+      id: "msg_root0001",
+      text: "Start at the root.",
+      delivery: "steer",
+    });
+    // The turn really ended; the hook then resolved the root to no project.
+    await eventually(
+      () => expect(mocks[0]?.control.session("ses_root0001")?.outcome).not.toBeNull(),
+      10_000,
+    );
+    expect(existsSync(join(root, ".git"))).toBe(false);
+    // Neither project gained a commit from this turn.
+    expect(commitCount(lab())).toBe(1);
+    expect(commitCount(notes())).toBe(1);
   });
 });
