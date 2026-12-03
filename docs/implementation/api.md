@@ -85,6 +85,8 @@ type Subagent = { id: string; title: string; state: "running" | "idle"; createdA
 
 A `notice` with `source: "desk"` means Desk inferred `interrupted` after the OpenCode server was cut off mid-turn and recorded no outcome; the reply above it is `incomplete`.
 
+The list route answers from a cache that lives five seconds. A send, and every `conversation.updated` the backend emits for a conversation of that project (section 6), drop the entry first, so a list read after a turn starts or ends, or after a rename, is fresh. A search with `?q=` is never cached.
+
 A message's `error` is one reason from a closed vocabulary, or `null`:
 
 ```ts
@@ -150,7 +152,7 @@ Every `data:` line is one JSON object with a `type`:
 | `subagents.updated` | `conversationId, subagents` | A child session started or ended |
 | `files.changed` | `project, path` | A file under the project changed; `path` is `null` when unknown |
 
-`message.updated` always wins over accumulated `text.delta`s, and a transition to `idle` makes the browser reload the conversation so the stored record is the source of truth.
+`message.updated` always wins over accumulated `text.delta`s, and a transition to `idle` makes the browser reload the conversation so the stored record is the source of truth. A `conversation.updated` that brings a conversation the browser has not seen, or a change of its title or running state, also makes the browser refresh every project list it shows; the backend has dropped that project's cached list before it sent the event.
 
 ## 7. Decisions
 
@@ -159,3 +161,4 @@ Every `data:` line is one JSON object with a `type`:
 - **Client-generated ids for the first Send.** Rejected: server-generated ids, which cannot make a retry idempotent across a lost response.
 - **Notices as messages.** A turn outcome is part of the transcript the user reads, so it is a message with `role: "notice"` rather than a field on the conversation that the transcript would have to reconstruct.
 - **Fetch-based event stream.** `EventSource` cannot carry the bearer header; a cookie would widen the CSRF surface. Rejected: tokens in the query string, which leak into logs.
+- **A list cache with a five-second life, dropped by what makes it stale.** A send and every `conversation.updated` for a conversation of the project drop the entry, so the browser's refresh at a turn's start or end reads a fresh answer. Rejected: dropping it only at a send — a list read during a turn then outlived the turn, and the overview showed a finished conversation as `running`, or kept `New conversation` for a title the server had given, until a reload.
