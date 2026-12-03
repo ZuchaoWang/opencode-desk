@@ -1,5 +1,5 @@
 import { deskEnv } from "../fixtures";
-import { expect, login, openConversation, test } from "../helpers";
+import { expect, fileRow, login, openConversation, openFile, test } from "../helpers";
 
 // The mobile project's specs: the 390×844 viewport swaps the side panel for
 // the bottom navigation, and the header carries the back action.
@@ -45,15 +45,15 @@ test.describe("mobile", () => {
     const nav = page.getByRole("navigation", { name: "Conversation views" });
     await nav.getByRole("link", { name: "Files" }).click();
 
-    await page.getByText(env.files.text).click();
+    await openFile(page, env.files.text);
     await expect(page).toHaveURL(new RegExp(`files/${env.files.text}$`));
     await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
     // The tree is out of the way while the preview replaces the body.
-    await expect(page.getByText(env.files.csv)).toBeHidden();
+    await expect(fileRow(page, env.files.csv)).toBeHidden();
 
     await page.getByRole("button", { name: "Back to files" }).click();
     await expect(page).toHaveURL(new RegExp(`chats/${seed.id}/files$`));
-    await expect(page.getByText(env.files.csv)).toBeVisible();
+    await expect(fileRow(page, env.files.csv)).toBeVisible();
   });
 
   test("the header's back action returns Home", async ({ page }) => {

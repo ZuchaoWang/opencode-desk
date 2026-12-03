@@ -49,8 +49,12 @@ test.describe("an uncertain first send", () => {
     await composer(page).press("Enter");
     await expect(thread.getByText(draft)).toBeVisible({ timeout: 15_000 });
     await expect(composer(page)).toHaveValue("");
-    await expect(page.getByText("Mock reply from the scripted turn.")).toBeVisible({
-      timeout: 15_000,
-    });
+    // The seeded conversation already carries a reply with this text, so a
+    // page-wide match proves nothing and even strict-violates once the new
+    // reply finishes streaming. The retry's reply is the transcript's last
+    // agent block: one block added, and it carries the reply in full.
+    const agentBlocks = thread.locator('[class*="agentMessage"]');
+    await expect(agentBlocks).toHaveCount(2, { timeout: 15_000 });
+    await expect(agentBlocks.last()).toContainText("Mock reply from the scripted turn.");
   });
 });

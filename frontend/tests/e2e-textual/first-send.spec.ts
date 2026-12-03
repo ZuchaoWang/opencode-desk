@@ -34,9 +34,8 @@ test.describe("the first send from New Chat", () => {
     await expect(second).toContainText("Failed");
     // No raw arguments, no tool output, no reasoning text.
     for (const row of await rows.all()) {
-      const text = await row.innerText();
       for (const banned of ["input", "output", "content", "{}"]) {
-        expect(text).not.toContain(banned);
+        await expect(row).not.toContainText(banned, { ignoreCase: true });
       }
     }
   });

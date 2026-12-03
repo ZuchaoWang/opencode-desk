@@ -1,7 +1,30 @@
+import type { Page } from "@playwright/test";
 import { deskEnv } from "./fixtures";
-import { CONSOLE_RESOURCE, expect, login, openConversation, test } from "./helpers";
+import {
+  CONSOLE_RESOURCE,
+  expect,
+  fileRow,
+  fixtureBytes,
+  login,
+  openConversation,
+  openFile,
+  renameViaApi,
+  test,
+  uploadViaApi,
+} from "./helpers";
 
 test.describe("the file preview", () => {
+  // A mutation of the shared report.pdf registers its undo here. The
+  // afterEach runs it even when the test failed midway, so one spec's
+  // failure cannot cascade into the next through a mutated fixture.
+  let undo: ((page: Page) => Promise<void>) | null = null;
+
+  test.afterEach(async ({ page }) => {
+    const restore = undo;
+    undo = null;
+    if (restore !== null) await restore(page);
+  });
+
   test.beforeEach(async ({ page }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const env = await deskEnv();
@@ -11,7 +34,7 @@ test.describe("the file preview", () => {
 
   test("a text file renders as text", async ({ page }) => {
     const env = await deskEnv();
-    await page.getByText(env.files.text).click();
+    await openFile(page, env.files.text);
     await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
   });
 
@@ -30,7 +53,7 @@ test.describe("the file preview", () => {
       if (response.url().includes("example.invalid")) remoteResponses.push(response.url());
     });
     void CONSOLE_RESOURCE;
-    await page.getByText(env.files.markdown).click();
+    await openFile(page, env.files.markdown);
     const preview = page.locator('[class*="previewMarkdown"]');
     await expect(preview.getByRole("heading", { name: "Field notes" })).toBeVisible();
     await expect(preview.locator("strong", { hasText: "bold" })).toBeVisible();
@@ -50,7 +73,7 @@ test.describe("the file preview", () => {
 
   test("a csv renders as a table that scrolls inside its panel", async ({ page }) => {
     const env = await deskEnv();
-    await page.getByText(env.files.csv).click();
+    await openFile(page, env.files.csv);
     const table = page.locator("table");
     await expect(table.getByText("subj-01").first()).toBeVisible();
     const body = page.locator('[class*="previewBody"]');
@@ -70,8 +93,10 @@ test.describe("the file preview", () => {
 
   test("a multi-page pdf renders and its page navigation works", async ({ page }) => {
     const env = await deskEnv();
-    await page.getByText(env.files.pdf).click();
-    await expect(page.getByRole("img", { name: env.files.pdf })).toBeVisible({ timeout: 20_000 });
+    await openFile(page, env.files.pdf);
+    await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page.getByText("Page 1 of 3")).toBeVisible();
     await page.getByRole("button", { name: "Next page" }).click();
     await expect(page.getByText("Page 2 of 3")).toBeVisible();
@@ -84,9 +109,9 @@ test.describe("the file preview", () => {
 
   test("images render: an svg and a raster png", async ({ page }) => {
     const env = await deskEnv();
-    await page.getByText(env.files.svg).click();
+    await openFile(page, env.files.svg);
     await expect(page.locator('[class*="previewImage"]')).toBeVisible();
-    await page.getByText(env.files.image).click();
+    await openFile(page, env.files.image);
     const image = page.locator('[class*="previewImage"]');
     await expect(image).toHaveCount(1);
     await expect
@@ -104,7 +129,7 @@ test.describe("the file preview", () => {
 
   test("a download keeps its name and Copy path gives feedback", async ({ page }) => {
     const env = await deskEnv();
-    await page.getByText(env.files.pdf).click();
+    await openFile(page, env.files.pdf);
     await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy path" })).toBeVisible();
 
@@ -117,53 +142,67 @@ test.describe("the file preview", () => {
     expect(download.suggestedFilename()).toBe(env.files.pdf);
   });
 
-  test("renaming the file whose preview is open closes the preview", async ({ page }) => {
+  test("renaming the file whose preview is open follows the rename", async ({ page }) => {
     const env = await deskEnv();
-    await page.getByText(env.files.pdf).click();
-    await expect(page.getByRole("img", { name: env.files.pdf })).toBeVisible({ timeout: 20_000 });
+    await openFile(page, env.files.pdf);
+    await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page).toHaveURL(/files\/report\.pdf$/);
 
-    const row = page.locator('[class*="row"]', { hasText: env.files.pdf });
+    const row = fileRow(page, env.files.pdf);
     await row.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
     const dialog = page.getByRole("dialog");
+    // If anything below fails, the afterEach renames the fixture back.
+    undo = (page) =>
+      renameViaApi(env, page, env.projects.statistics, "final-report.pdf", env.files.pdf);
     await dialog.getByLabel("New name").fill("final-report.pdf");
     await dialog.getByRole("button", { name: "Rename" }).click();
 
-    // The preview follows the rename in the URL and re-renders: the old
-    // path's bytes never show, under the old name or the new one.
+    // The preview follows the rename in the URL; the old content clears at
+    // once (the loading state shows on a path change), the new render gets a
+    // generous deadline, and the old name must then be gone.
     await expect(page).toHaveURL(
       new RegExp(`chats/${env.conversations.survey.id}/files/final-report\\.pdf$`),
     );
-    await expect(page.getByRole("img", { name: env.files.pdf })).toHaveCount(0);
-    await expect(page.getByRole("img", { name: "final-report.pdf" })).toBeVisible({
+    await expect(page.getByRole("img", { name: "final-report.pdf", exact: true })).toBeVisible({
       timeout: 20_000,
     });
+    await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toHaveCount(0);
     // Other specs read this fixture file by name, so the rename is undone;
     // the preview follows it back.
-    const renamed = page.locator('[class*="row"]', { hasText: "final-report.pdf" });
+    const renamed = fileRow(page, "final-report.pdf");
     await renamed.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
     const restore = page.getByRole("dialog");
     await restore.getByLabel("New name").fill(env.files.pdf);
     await restore.getByRole("button", { name: "Rename" }).click();
     await expect(page).toHaveURL(/files\/report\.pdf$/);
-    await expect(page.getByRole("img", { name: env.files.pdf })).toBeVisible();
+    await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toBeVisible();
+    undo = null;
   });
+
   test("deleting the file whose preview is open closes the preview", async ({ page }) => {
     const env = await deskEnv();
-    await page.getByText(env.files.pdf).click();
-    await expect(page.getByRole("img", { name: env.files.pdf })).toBeVisible({ timeout: 20_000 });
+    // Saved before the deletion so the afterEach can restore the shared
+    // fixture even when this test fails midway.
+    const bytes = await fixtureBytes(env, env.projects.statistics, env.files.pdf);
+    undo = (page) => uploadViaApi(env, page, env.projects.statistics, env.files.pdf, bytes);
+    await openFile(page, env.files.pdf);
+    await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toBeVisible({
+      timeout: 20_000,
+    });
     await expect(page).toHaveURL(/files\/report\.pdf$/);
 
-    const row = page.locator('[class*="row"]', { hasText: env.files.pdf });
+    const row = fileRow(page, env.files.pdf);
     await row.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
 
     // Back on the plain files route, the preview is gone, and no stale bytes.
     await expect(page).toHaveURL(new RegExp(`chats/${env.conversations.survey.id}/files$`));
-    await expect(page.getByText(env.files.pdf)).toHaveCount(0);
-    await expect(page.getByRole("img", { name: env.files.pdf })).toHaveCount(0);
+    await expect(fileRow(page, env.files.pdf)).toHaveCount(0);
+    await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toHaveCount(0);
   });
 });

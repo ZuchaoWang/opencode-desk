@@ -2,10 +2,72 @@
 // mock control plane, and small page helpers. Nothing here reaches into the
 // page's implementation; every helper drives the interface the way a user
 // would.
-import { test as base, expect, type Page } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test as base, expect, type Locator, type Page } from "@playwright/test";
 import type { DeskEnv, DeskUser } from "./fixtures";
 
 export { expect };
+
+/**
+ * The file tree's row for exactly this entry: the row-name span must match
+ * the whole name, so `report.pdf` never also matches a `final-report.pdf`
+ * row. A substring locator is how one spec's failed rename cascaded into the
+ * next spec's strict-mode violation.
+ */
+export function fileRow(page: Page, name: string): Locator {
+  const pattern = new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  return page
+    .locator('[class*="row"]:not([class*="rowMain"])')
+    .filter({ has: page.locator('[class*="rowName"]', { hasText: pattern }) });
+}
+
+/** Opens a file's preview the way a user does: the row's main button. */
+export async function openFile(page: Page, name: string): Promise<void> {
+  await fileRow(page, name).locator('[class*="rowMain"]').click();
+}
+
+/** Rename through the API — the restore path when a spec mutated a fixture. */
+export async function renameViaApi(
+  env: DeskEnv,
+  page: Page,
+  project: string,
+  path: string,
+  name: string,
+): Promise<void> {
+  const response = await page.request.post(
+    `${env.baseUrl}api/projects/${encodeURIComponent(project)}/files/rename`,
+    {
+      headers: { authorization: `Bearer ${env.tokens.demo}` },
+      data: { path, name },
+    },
+  );
+  if (!response.ok())
+    throw new Error(`renaming ${path} back to ${name} failed: ${response.status()}`);
+}
+
+/** Upload bytes through the API — the restore path when a spec deleted a fixture. */
+export async function uploadViaApi(
+  env: DeskEnv,
+  page: Page,
+  project: string,
+  name: string,
+  bytes: Buffer,
+): Promise<void> {
+  const response = await page.request.post(
+    `${env.baseUrl}api/projects/${encodeURIComponent(project)}/files/upload?path=`,
+    {
+      headers: { authorization: `Bearer ${env.tokens.demo}` },
+      multipart: { files: { name, mimeType: "application/octet-stream", buffer: bytes } },
+    },
+  );
+  if (!response.ok()) throw new Error(`re-uploading ${name} failed: ${response.status()}`);
+}
+
+/** The seeded bytes of a fixture file, saved before a spec mutates it. */
+export async function fixtureBytes(env: DeskEnv, project: string, name: string): Promise<Buffer> {
+  return readFile(join(env.dirOf("demo", project), name));
+}
 
 // The two console-error sources the application itself can produce, each
 // allowed only by a spec that provokes it, only by its exact prefix:

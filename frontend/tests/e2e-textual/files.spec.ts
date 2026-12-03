@@ -1,7 +1,18 @@
+import type { Page } from "@playwright/test";
 import { deskEnv } from "./fixtures";
-import { expect, login, openConversation, test } from "./helpers";
+import { expect, fileRow, login, openConversation, renameViaApi, test } from "./helpers";
 
 test.describe("the file browser", () => {
+  // The rename test mutates readme.txt, which other specs read by name: its
+  // undo runs in the afterEach even when the test failed midway.
+  let undo: ((page: Page) => Promise<void>) | null = null;
+
+  test.afterEach(async ({ page }) => {
+    const restore = undo;
+    undo = null;
+    if (restore !== null) await restore(page);
+  });
+
   test.beforeEach(async ({ page }) => {
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   });
@@ -14,8 +25,8 @@ test.describe("the file browser", () => {
     await expect(
       page.locator('[class*="projectName"]', { hasText: "statistics" }).first(),
     ).toHaveText("statistics");
-    await expect(page.getByText(".git")).toHaveCount(0);
-    await expect(page.getByText("table.csv")).toBeVisible();
+    await expect(page.getByText(".git", { exact: true })).toHaveCount(0);
+    await expect(fileRow(page, "table.csv")).toBeVisible();
   });
 
   test("a real upload lands the file and the same file can be picked again", async ({ page }) => {
@@ -27,14 +38,13 @@ test.describe("the file browser", () => {
     await input.setInputFiles([
       { name: "uploaded.txt", mimeType: "text/plain", buffer: Buffer.from("first copy\n") },
     ]);
-    await expect(page.getByText("uploaded.txt")).toBeVisible();
+    await expect(fileRow(page, "uploaded.txt")).toBeVisible();
 
     // Picking the same file name again overwrites in place; no error, one row.
     await input.setInputFiles([
       { name: "uploaded.txt", mimeType: "text/plain", buffer: Buffer.from("second copy\n") },
     ]);
-    await expect(page.getByText("uploaded.txt")).toBeVisible();
-    await expect(page.locator("button", { hasText: "uploaded.txt" })).toHaveCount(1);
+    await expect(fileRow(page, "uploaded.txt")).toHaveCount(1);
   });
 
   test("a new folder is created and Escape closes the dialog", async ({ page }) => {
@@ -49,7 +59,7 @@ test.describe("the file browser", () => {
 
     await nameInput.fill("records");
     await dialog.getByRole("button", { name: "Create" }).click();
-    await expect(page.getByText("records")).toBeVisible();
+    await expect(page.getByText("records", { exact: true })).toBeVisible();
 
     // Escape closes the dialog without creating anything.
     await page.getByRole("button", { name: "New folder" }).click();
@@ -63,22 +73,25 @@ test.describe("the file browser", () => {
     await login(page, env);
     await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
 
-    const row = page.locator('[class*="row"]', { hasText: env.files.text });
+    const row = fileRow(page, env.files.text);
     await row.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
     const dialog = page.getByRole("dialog");
+    // If anything below fails, the afterEach renames the fixture back.
+    undo = (page) => renameViaApi(env, page, env.projects.statistics, "intro.txt", env.files.text);
     await dialog.getByLabel("New name").fill("intro.txt");
     await dialog.getByRole("button", { name: "Rename" }).click();
-    await expect(page.getByText("intro.txt")).toBeVisible();
-    await expect(page.getByText("readme.txt")).toHaveCount(0);
+    await expect(fileRow(page, "intro.txt")).toBeVisible();
+    await expect(fileRow(page, env.files.text)).toHaveCount(0);
     // Other specs read this fixture file by name, so the rename is undone.
-    const renamed = page.locator('[class*="row"]', { hasText: "intro.txt" });
+    const renamed = fileRow(page, "intro.txt");
     await renamed.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
     const restore = page.getByRole("dialog");
     await restore.getByLabel("New name").fill(env.files.text);
     await restore.getByRole("button", { name: "Rename" }).click();
-    await expect(page.getByText(env.files.text)).toBeVisible();
+    await expect(fileRow(page, env.files.text)).toBeVisible();
+    undo = null;
   });
 
   test("the row menu's Copy path gives feedback and fills the clipboard", async ({ page }) => {
@@ -86,7 +99,7 @@ test.describe("the file browser", () => {
     await login(page, env);
     await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
 
-    const row = page.locator('[class*="row"]', { hasText: env.files.csv });
+    const row = fileRow(page, env.files.csv);
     await row.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Copy relative path" }).click();
     await expect(page.getByText("Copied.")).toBeVisible();
@@ -98,13 +111,20 @@ test.describe("the file browser", () => {
     const env = await deskEnv();
     await login(page, env);
     await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    // The spec deletes a file of its own, so no shared fixture is touched and
+    // a failure here cannot cascade into the next spec.
+    const input = page.locator('input[type="file"]');
+    await input.setInputFiles([
+      { name: "deleteme.txt", mimeType: "text/plain", buffer: Buffer.from("delete me\n") },
+    ]);
+    await expect(fileRow(page, "deleteme.txt")).toBeVisible();
 
-    const row = page.locator('[class*="row"]', { hasText: "uploaded.txt" });
+    const row = fileRow(page, "deleteme.txt");
     await row.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     const dialog = page.getByRole("dialog");
-    await expect(dialog).toContainText("Delete uploaded.txt?");
+    await expect(dialog).toContainText("Delete deleteme.txt?");
     await dialog.getByRole("button", { name: "Delete" }).click();
-    await expect(page.getByText("uploaded.txt")).toHaveCount(0);
+    await expect(fileRow(page, "deleteme.txt")).toHaveCount(0);
   });
 });
