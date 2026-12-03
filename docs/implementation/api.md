@@ -12,9 +12,9 @@ The HTTP API between the browser and the OpenCode Desk backend. Every payload is
 |---|---|---|
 | 400 | `invalid_request` | The body or query failed validation |
 | 401 | `unauthorized` | Missing, expired, or invalid token, or wrong login |
-| 403 | `forbidden` | The path resolves outside the project or into Git metadata |
+| 403 | `forbidden` | The path resolves outside the project or into Git metadata, or the folder holding the entry cannot be changed by the Desk account |
 | 404 | `not_found` | Unknown or inaccessible project, conversation, file, or form |
-| 409 | `conflict` | A project or file with that name already exists, or the workspace is not a folder so no project can be created |
+| 409 | `conflict` | A project or file with that name already exists, an entry kept changing while it was being removed, or the workspace is not a folder so no project can be created |
 | 413 | `too_large` | A file exceeded `maxUploadBytes`, or a request exceeded its file count or total size |
 | 415 | `unsupported` | The file has no preview |
 | 422 | `conversion_failed` | Office to PDF conversion failed |
