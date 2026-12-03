@@ -14,7 +14,7 @@ The HTTP API between the browser and the OpenCode Desk backend. Every payload is
 | 401 | `unauthorized` | Missing, expired, or invalid token, or wrong login |
 | 403 | `forbidden` | The path resolves outside the project or into Git metadata |
 | 404 | `not_found` | Unknown or inaccessible project, conversation, file, or form |
-| 409 | `conflict` | A project or file with that name already exists |
+| 409 | `conflict` | A project or file with that name already exists, or the workspace is not a folder so no project can be created |
 | 413 | `too_large` | A file exceeded `maxUploadBytes`, or a request exceeded its file count or total size |
 | 415 | `unsupported` | The file has no preview |
 | 422 | `conversion_failed` | Office to PDF conversion failed |
@@ -37,12 +37,12 @@ The HTTP API between the browser and the OpenCode Desk backend. Every payload is
 
 ## 3. Projects
 
-A project is a directory directly under the user's workspace; its id and name are the directory name. `conversationCount` counts root conversations.
+A project is a directory directly under the user's workspace; its id and name are the directory name. `conversationCount` counts root conversations. The workspace and project entries must be directories: with a link or file at the workspace entry, the listing answers `200 { projects: [] }` and the creation answers `409`.
 
 | Method and path | Request | Response |
 |---|---|---|
 | `GET /api/projects` | — | `200 { projects: ProjectSummary[] }` |
-| `POST /api/projects` | `{ name }` | `201 { project, conversations: [] }`, `400`, `409` |
+| `POST /api/projects` | `{ name }` | `201 { project, conversations: [] }`, `400`, `409` (name exists, or the workspace is not a folder) |
 | `GET /api/projects/:projectId` | — | `200 { project, conversations: ConversationSummary[] }` or `404` |
 
 ```ts
