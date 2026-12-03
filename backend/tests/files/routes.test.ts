@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -655,6 +656,7 @@ describe("file routes", () => {
       if (kind === "directory") {
         mkdirSync(linkTarget, { recursive: true });
         writeFileSync(join(linkTarget, "inside.txt"), "inside\n");
+        writeFileSync(join(linkTarget, "inside.pdf"), "%PDF-1.4\n");
       }
       if (kind === "file") writeFileSync(linkTarget, "outside\n");
       await symlink(linkTarget, join(projectPath, "edge.pdf"));
@@ -695,14 +697,23 @@ describe("file routes", () => {
           expect(response.statusCode, cell).toBe(expected);
         }
         // A path that continues through the link: a to-directory link's
-        // entry is judged (403, or 404 when nothing exists there); a
-        // to-file link cannot complete the open (ENOTDIR keeps its answer).
+        // entry is judged (403 when it exists, 404 when it does not); a
+        // to-file link cannot complete the open, and its ENOTDIR keeps the
+        // structural answer (404 raw, 400 listing, 404 preview for a name
+        // preview would open, whose own type check answers 415 before any
+        // open otherwise).
         if (kind === "directory") {
           expect((await route("GET", "/raw?path=edge.pdf/inside.txt")).statusCode).toBe(403);
+          expect((await route("GET", "/preview?path=edge.pdf/inside.pdf")).statusCode).toBe(403);
+          // The same rule one level deeper: the entry below the outside
+          // folder that does not exist answers 404.
+          expect((await route("GET", "/raw?path=edge.pdf/absent.txt")).statusCode).toBe(404);
           expect((await route("GET", "?path=edge.pdf")).statusCode).toBe(403);
         }
         if (kind === "file") {
           expect((await route("GET", "/raw?path=edge.pdf/inside.txt")).statusCode).toBe(404);
+          expect((await route("GET", "/preview?path=edge.pdf/inside.pdf")).statusCode).toBe(404);
+          expect((await route("GET", "/preview?path=edge.pdf/inside.txt")).statusCode).toBe(415);
           expect((await route("GET", "?path=edge.pdf/inside.txt")).statusCode).toBe(400);
         }
 
@@ -759,6 +770,72 @@ describe("file routes", () => {
       rmSync(join(projectPath, "dangling"), { force: true });
       rmSync(join(projectPath, "existing"), { force: true });
       rmSync(join(homeRoot, "anchor-target.txt"), { force: true });
+    }
+  });
+
+  // The existence oracle's other half: a link whose target exists but the
+  // account cannot open. A listing answers the open's EACCES 403; the
+  // routes whose open cannot complete answer the same 404 a missing target
+  // gets. No route tells more than that.
+  it("a link to a target that exists but cannot be opened answers 403 on a listing and 404 elsewhere", async () => {
+    const outsideDir = join(homeRoot, "locked-oracle");
+    const outsideFile = join(homeRoot, "locked-oracle.txt");
+    mkdirSync(outsideDir, { recursive: true });
+    writeFileSync(join(outsideDir, "inside.txt"), "inside\n");
+    writeFileSync(outsideFile, "outside\n");
+    chmodSync(outsideDir, 0o000);
+    chmodSync(outsideFile, 0o000);
+    await symlink(outsideDir, join(projectPath, "locked-dir"));
+    await symlink(outsideFile, join(projectPath, "locked-file.pdf"));
+    try {
+      const listed = await route("GET", "?path=locked-dir");
+      expect(listed.statusCode).toBe(403);
+      expect(listed.json()).toMatchObject({ error: "forbidden" });
+
+      expect((await route("GET", "/raw?path=locked-file.pdf")).statusCode).toBe(404);
+      expect((await route("GET", "/preview?path=locked-file.pdf")).statusCode).toBe(404);
+      const made = await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/mkdir`,
+        headers: auth(aliceToken),
+        payload: { path: "locked-dir", name: "made" },
+      });
+      expect(made.statusCode).toBe(404);
+      const uploaded = await upload("locked-dir", [{ filename: "up.txt", content: "hi" }]);
+      expect(uploaded.statusCode).toBe(404);
+    } finally {
+      chmodSync(outsideDir, 0o755);
+      chmodSync(outsideFile, 0o644);
+      rmSync(join(projectPath, "locked-dir"), { force: true });
+      rmSync(join(projectPath, "locked-file.pdf"), { force: true });
+      rmSync(outsideDir, { recursive: true, force: true });
+      rmSync(outsideFile, { force: true });
+    }
+  });
+
+  // A folder the desk account cannot change answers the route's 403, never
+  // a 500; the mode is restored so the project stays clean.
+  it("mkdir in a folder the account cannot change answers 403", async () => {
+    const locked = join(projectPath, "locked");
+    mkdirSync(locked, { recursive: true });
+    writeFileSync(join(locked, "kept.txt"), "kept");
+    chmodSync(locked, 0o500);
+    try {
+      const made = await app.inject({
+        method: "POST",
+        url: `/api/projects/${PROJECT}/files/mkdir`,
+        headers: auth(aliceToken),
+        payload: { path: "locked", name: "made" },
+      });
+      expect(made.statusCode).toBe(403);
+      expect(made.json()).toMatchObject({
+        error: "forbidden",
+        message: "this folder cannot be changed",
+      });
+      expect(existsSync(join(locked, "made"))).toBe(false);
+    } finally {
+      chmodSync(locked, 0o755);
+      rmSync(locked, { recursive: true, force: true });
     }
   });
 

@@ -175,6 +175,38 @@ describe("a link at a project entry", () => {
     expect(projects.resolveDir(alice, "..")).toBeNull();
   });
 
+  it("a discovered project whose entry is not a directory leaves the listing", async () => {
+    // The listing keeps the permanent project and discovers the rest from
+    // the workspace's directories; a link at a discovered entry is not a
+    // directory, so that project leaves the listing until the entry is a
+    // directory again. Catch-up warns about the same entry by name at each
+    // start (workspace-anchor.test.ts pins the warning).
+    const elsewhere = join(homeRoot, "listing-elsewhere");
+    await mkdir(elsewhere, { recursive: true });
+    const sibling = join(alice.workspace, "sibling");
+    await mkdir(sibling, { recursive: true });
+    let listed = await projects.list(alice);
+    expect(listed.map((project) => project.id)).toContain("sibling");
+
+    await rename(sibling, `${sibling}.real`);
+    await symlink(elsewhere, sibling);
+    try {
+      listed = await projects.list(alice);
+      expect(listed.map((project) => project.id)).not.toContain("sibling");
+      // The permanent project stays listed regardless.
+      expect(listed.map((project) => project.id)).toContain("default");
+      // Nothing of the link's target was entered.
+      expect(existsSync(join(elsewhere, "note.txt"))).toBe(false);
+    } finally {
+      await rm(sibling, { force: true });
+      await rename(`${sibling}.real`, sibling);
+    }
+    listed = await projects.list(alice);
+    expect(listed.map((project) => project.id)).toContain("sibling");
+    await rm(sibling, { recursive: true, force: true });
+    await rm(elsewhere, { recursive: true, force: true });
+  });
+
   it("the permanent project stays listed while its entry is a link", async () => {
     // Old behaviour, kept: the permanent project is pushed unconditionally,
     // so the listing still shows it and every request on it answers 404

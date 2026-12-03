@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -7,6 +8,7 @@ import {
   readFile,
   rename,
   rm,
+  rmdir as rmDir,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -17,7 +19,7 @@ import { type AppConfig, appConfigSchema } from "@desk/contract";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type UserContext, userContext } from "../../src/common/config.js";
 import { DeskError } from "../../src/common/errors.js";
-import { createFileService } from "../../src/files/service.js";
+import { createFileService, MAX_REMOVAL_ATTEMPTS } from "../../src/files/service.js";
 import {
   closeProject,
   createProjectService,
@@ -487,5 +489,218 @@ describe("listing an outside target", () => {
     await rm(join(projectDir, "to-file"), { force: true });
     await rm(join(projectDir, "to-dir"), { force: true });
     await rm(outside, { recursive: true, force: true });
+  });
+});
+
+// A folder that gains an entry while its removal is emptying it: the final
+// `rmdir` answers ENOTEMPTY, and the walk runs once more so one late file
+// goes with the folder instead of the request ending in a raw error.
+describe("a folder that gains an entry during its removal", () => {
+  it("a file planted before the final rmdir goes with the folder", async () => {
+    let planted = false;
+    const service = createFileService({
+      rmdir: async (path) => {
+        // Once, exactly what an agent writing into the folder does: a file
+        // appears between the walk and the final rmdir, which then answers
+        // ENOTEMPTY for real.
+        if (!planted) {
+          planted = true;
+          await writeFile(join(String(path), "late.txt"), "late");
+        }
+        await rmDir(path);
+      },
+    });
+    await mkdir(join(projectDir, "d"), { recursive: true });
+    await withHandle(async (handle) => {
+      await service.remove(handle, "d");
+    });
+    // The request completes: the folder is gone, the planted file with it.
+    await expect(lstat(join(projectDir, "d"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("a folder that keeps gaining entries answers 409 and keeps the last one", async () => {
+    let calls = 0;
+    const service = createFileService({
+      rmdir: async (path) => {
+        calls += 1;
+        await writeFile(join(String(path), `late-${calls}.txt`), "late");
+        const failure = new Error("directory not empty") as NodeJS.ErrnoException;
+        failure.code = "ENOTEMPTY";
+        throw failure;
+      },
+    });
+    await mkdir(join(projectDir, "d"), { recursive: true });
+    await withHandle(async (handle) => {
+      await expect(service.remove(handle, "d")).rejects.toMatchObject({
+        status: 409,
+        code: "conflict",
+        message: "this entry changed while it was being removed",
+      });
+    });
+    // Bounded exactly at the walk's bound; each round's walk removed the
+    // file the call before it planted, so the last one is what stays.
+    expect(calls).toBe(MAX_REMOVAL_ATTEMPTS);
+    expect(await readdir(join(projectDir, "d"))).toEqual([`late-${MAX_REMOVAL_ATTEMPTS}.txt`]);
+    await rm(join(projectDir, "d"), { recursive: true, force: true });
+  });
+});
+
+// A folder the account the service acts for cannot change (mode 0500: the
+// opens and the listing still work, no write does). Every write operation
+// answers the same Desk 403, never a raw error; the mode is restored in
+// `finally`, and a removal that was refused midway has kept whatever it
+// already removed.
+describe("a folder the desk account cannot change", () => {
+  async function withLocked(run: (locked: string) => Promise<void>): Promise<void> {
+    const locked = join(projectDir, "locked");
+    await mkdir(locked, { recursive: true });
+    await writeFile(join(locked, "kept.txt"), "kept");
+    await chmod(locked, 0o500);
+    try {
+      await run(locked);
+    } finally {
+      await chmod(locked, 0o755);
+    }
+    await rm(locked, { recursive: true, force: true });
+  }
+
+  it("remove of a file inside answers 403", async () => {
+    const service = createFileService();
+    await withLocked(async (locked) => {
+      await withHandle(async (handle) => {
+        await expect(service.remove(handle, "locked/kept.txt")).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
+          message: "this folder cannot be changed",
+        });
+      });
+      expect(await readFile(join(locked, "kept.txt"), "utf8")).toBe("kept");
+    });
+  });
+
+  it("rename from inside answers 403", async () => {
+    const service = createFileService();
+    await withLocked(async () => {
+      await withHandle(async (handle) => {
+        await expect(service.rename(handle, "locked/kept.txt", "moved.txt")).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
+          message: "this folder cannot be changed",
+        });
+      });
+    });
+  });
+
+  it("upload into it answers 403 and leaves no part file", async () => {
+    const service = createFileService();
+    await withLocked(async (locked) => {
+      await withHandle(async (handle) => {
+        await expect(
+          service.stageUploaded(
+            handle,
+            "locked",
+            "up.txt",
+            Readable.from([Buffer.from("hi")]),
+            100,
+          ),
+        ).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
+          message: "this folder cannot be changed",
+        });
+      });
+      expect((await readdir(locked)).filter((name) => name.endsWith(".part"))).toEqual([]);
+    });
+  });
+
+  it("mkdir inside answers 403, not the 404 a missing parent gets", async () => {
+    const service = createFileService();
+    await withLocked(async () => {
+      await withHandle(async (handle) => {
+        await expect(service.mkdir(handle, "locked", "made")).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
+          message: "this folder cannot be changed",
+        });
+      });
+    });
+  });
+
+  it("emptying a read-only sub-folder answers 403 and keeps what the walk could not remove", async () => {
+    const service = createFileService();
+    const tree = join(projectDir, "tree");
+    const sub = join(tree, "sub");
+    await mkdir(sub, { recursive: true });
+    await writeFile(join(sub, "inner.txt"), "x");
+    await writeFile(join(tree, "loose.txt"), "x");
+    await chmod(sub, 0o500);
+    try {
+      await withHandle(async (handle) => {
+        await expect(service.remove(handle, "tree")).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
+          message: "this folder cannot be changed",
+        });
+      });
+      // The read-only sub-folder and its file survive; which other entries
+      // the walk had already removed depends on the listing order, so that
+      // is not asserted here.
+      expect(existsSync(join(sub, "inner.txt"))).toBe(true);
+      expect(existsSync(sub)).toBe(true);
+    } finally {
+      await chmod(sub, 0o755);
+    }
+    await rm(tree, { recursive: true, force: true });
+  });
+});
+
+// The pinned directory, by case, at the commit: a folder renamed inside the
+// project still receives the write (the judge is a prefix test on the
+// handle's real path), a folder moved out of the project is refused 403 with
+// no part file (pinned above), and a deleted folder answers the commit's
+// 404 with nothing landing and no part file left.
+describe("an upload whose folder changes before the commit", () => {
+  it("a folder renamed inside the project receives the commit", async () => {
+    const service = createFileService();
+    await mkdir(join(projectDir, "gone"), { recursive: true });
+    await withHandle(async (handle) => {
+      const staged = await service.stageUploaded(
+        handle,
+        "gone",
+        "report.txt",
+        Readable.from([Buffer.from("hi")]),
+        100,
+      );
+      await rename(join(projectDir, "gone"), join(projectDir, "gone2"));
+      await service.commitUploads(handle, [staged]);
+      // The write followed the folder, not its name.
+      expect(await readFile(join(projectDir, "gone2", "report.txt"), "utf8")).toBe("hi");
+    });
+    expect(existsSync(join(projectDir, "gone"))).toBe(false);
+    await rm(join(projectDir, "gone2"), { recursive: true, force: true });
+  });
+
+  it("a folder deleted before the commit answers 404 with nothing landing", async () => {
+    const service = createFileService();
+    await mkdir(join(projectDir, "gone"), { recursive: true });
+    await withHandle(async (handle) => {
+      const staged = await service.stageUploaded(
+        handle,
+        "gone",
+        "report.txt",
+        Readable.from([Buffer.from("hi")]),
+        100,
+      );
+      await rm(join(projectDir, "gone"), { recursive: true, force: true });
+      await expect(service.commitUploads(handle, [staged])).rejects.toMatchObject({
+        status: 404,
+        code: "not_found",
+        message: "this file does not exist",
+      });
+    });
+    // Nothing landed anywhere and no temporary file stays.
+    expect(existsSync(join(projectDir, "gone"))).toBe(false);
+    const names = await readdir(projectDir);
+    expect(names.filter((name) => name.endsWith(".part"))).toEqual([]);
   });
 });
