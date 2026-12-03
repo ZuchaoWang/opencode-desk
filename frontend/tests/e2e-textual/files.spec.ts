@@ -47,25 +47,35 @@ test.describe("the file browser", () => {
     await expect(fileRow(page, "uploaded.txt")).toHaveCount(1);
   });
 
-  test("a new folder is created and Escape closes the dialog", async ({ page }) => {
+  test("the new-folder dialog takes focus, Escape creates nothing, and Create gives focus back", async ({
+    page,
+  }) => {
     const env = await deskEnv();
     await login(page, env);
     await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
 
-    await page.getByRole("button", { name: "New folder" }).click();
+    const trigger = page.getByRole("button", { name: "New folder" });
     const dialog = page.getByRole("dialog");
-    const nameInput = dialog.getByLabel("Folder name");
+    await trigger.click();
     await expect(dialog).toBeVisible();
+    // The keyboard lands in the dialog: the name input takes focus on open.
+    await expect(dialog.getByLabel("Folder name")).toBeFocused();
 
-    await nameInput.fill("records");
-    await dialog.getByRole("button", { name: "Create" }).click();
-    await expect(page.getByText("records", { exact: true })).toBeVisible();
-
-    // Escape closes the dialog without creating anything.
-    await page.getByRole("button", { name: "New folder" }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
+    // Escape closes the dialog without creating anything, and focus comes
+    // back to the button that opened it.
+    await dialog.getByLabel("Folder name").fill("drafts");
     await page.keyboard.press("Escape");
-    await expect(page.getByRole("dialog")).toBeHidden();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("drafts", { exact: true })).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+
+    // A real creation closes the dialog and gives focus back the same way.
+    await trigger.click();
+    await dialog.getByLabel("Folder name").fill("records");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.getByText("records", { exact: true })).toBeVisible();
+    await expect(trigger).toBeFocused();
   });
 
   test("rename moves the row through its dialog", async ({ page }) => {
