@@ -43,6 +43,7 @@ const HARDENING_FLAGS = [
 const RECORDED_ENV = [
   "GIT_COMMON_DIR",
   "GIT_OBJECT_DIRECTORY",
+  "GIT_INDEX_FILE",
   "GIT_NO_LAZY_FETCH",
   "GIT_CONFIG_NOSYSTEM",
   "GIT_CONFIG_GLOBAL",
@@ -64,8 +65,13 @@ afterAll(async () => {
   await rm(workspace, { recursive: true, force: true });
 });
 
-function git(cwd: string, args: string[]) {
-  return spawnSync(REAL_GIT, args, { cwd, env: gitEnvironment(), encoding: "utf8" });
+function git(cwd: string, args: string[], input?: string) {
+  return spawnSync(REAL_GIT, args, {
+    cwd,
+    env: gitEnvironment(),
+    encoding: "utf8",
+    ...(input === undefined ? {} : { input }),
+  });
 }
 
 async function newProject(files: Record<string, string> = {}): Promise<string> {
@@ -223,6 +229,23 @@ fs.watch(configPath, () => {
     fs.rmSync(project + "/.git", { recursive: true, force: true });
     fs.symlinkSync(targetGit, project + "/.git");
   } catch {}
+});
+process.stdout.write("armed\\n");
+`;
+
+// A writer that keeps changing a tracked file, so the stat refresh finds a
+// mismatch and exits non-zero while the snapshot goes on to commit.
+const CHURN_WATCHER = `
+const fs = require("node:fs");
+const [file] = process.argv.slice(1);
+let stopped = false;
+let count = 0;
+process.on("SIGTERM", () => { stopped = true; });
+setImmediate(function tick() {
+  if (stopped) process.exit(0);
+  count += 1;
+  try { fs.writeFileSync(file, "v" + count + "-" + process.hrtime.bigint() + "\\n"); } catch {}
+  setTimeout(tick, 1);
 });
 process.stdout.write("armed\\n");
 `;
@@ -649,12 +672,27 @@ describe("the snapshot's Git command line", () => {
     expect(calls.length).toBeGreaterThan(0);
 
     for (const call of calls) {
-      expect(call.args).toContain(`--git-dir=${gitDir}`);
+      const command = subcommand(call.args);
+      const indexCommand = command === "update-index" || command === "write-tree";
+      const gitDirArg = call.args.find((arg) => arg.startsWith("--git-dir="));
+      expect(gitDirArg, `missing --git-dir on ${command}`).toBeDefined();
+      const namedGitDir = String(gitDirArg).slice("--git-dir=".length);
+      if (indexCommand) {
+        // The index commands run from a private repository directory Desk
+        // owns, with the project's own index and object store.
+        expect(namedGitDir).toMatch(/[/\\]desk-git-private-/);
+        expect(existsSync(namedGitDir)).toBe(false);
+        expect(call.env.GIT_COMMON_DIR).toBe(namedGitDir);
+        expect(call.env.GIT_INDEX_FILE).toBe(join(gitDir, "index"));
+      } else {
+        expect(namedGitDir).toBe(gitDir);
+        expect(call.env.GIT_COMMON_DIR).toBe(gitDir);
+        expect(call.env.GIT_INDEX_FILE).toBe("");
+      }
       expect(call.args).toContain(`--work-tree=${dir}`);
       for (const flag of HARDENING_FLAGS) {
-        expect(call.args, `missing ${flag} on ${subcommand(call.args)}`).toContain(flag);
+        expect(call.args, `missing ${flag} on ${command}`).toContain(flag);
       }
-      expect(call.env.GIT_COMMON_DIR).toBe(gitDir);
       expect(call.env.GIT_OBJECT_DIRECTORY).toBe(join(gitDir, "objects"));
       expect(call.env.GIT_NO_LAZY_FETCH).toBe("1");
       expect(call.env.GIT_CONFIG_NOSYSTEM).toBe("1");
@@ -666,6 +704,28 @@ describe("the snapshot's Git command line", () => {
       expect(call.env.GIT_OPTIONAL_LOCKS).toBe("0");
       expect(call.env.PWD).toBe(dir);
     }
+
+    // The stat refresh is the command that reads content; it passes the
+    // attribute and end-of-line settings that keep a project's own
+    // configuration and attributes file out of the comparison.
+    const refresh = calls.find(
+      (call) => subcommand(call.args) === "update-index" && call.args.includes("--refresh"),
+    );
+    expect(refresh, "the snapshot ran no update-index --refresh").toBeDefined();
+    for (const flag of ["core.attributesFile=/dev/null", "core.autocrlf=false", "core.eol=lf"]) {
+      expect(refresh?.args, `missing ${flag} on the refresh`).toContain(flag);
+    }
+  });
+
+  it("hashes nothing after two snapshots when nothing changed", async () => {
+    const dir = await newProject({ "a.txt": "one", "sub/b.txt": "two" });
+    expect(await snapshot(dir, "first")).toBe(true);
+    expect(await snapshot(dir, "second")).toBe(false);
+    const calls = await recordGitCalls(async () => {
+      expect(await snapshot(dir, "third")).toBe(false);
+    });
+    expect(calls.filter((call) => subcommand(call.args) === "hash-object")).toHaveLength(0);
+    expect(String(git(dir, ["ls-files", "--debug"]).stdout)).not.toMatch(/mtime: 0:0/);
   });
 
   it("hashes nothing for an unchanged project whose index records its stat data", async () => {
@@ -694,6 +754,101 @@ describe("the snapshot's Git command line", () => {
       expect(await snapshot(dir, "unchanged")).toBe(false);
     });
     expect(calls.filter((call) => subcommand(call.args) === "hash-object")).toHaveLength(0);
+  });
+});
+
+describe("the stat refresh", () => {
+  // The stat refresh is the one command that compares working-tree content
+  // with the index, and it runs from a private repository directory Desk owns.
+  // A filter definition in the project's configuration is irrelevant there.
+  it("fills the stat data without running a filter defined and named everywhere", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const marker = await markerPath("refresh");
+    const globalAttrs = join(workspace, `global-attrs-${projectCounter}`);
+    await writeFile(globalAttrs, "* filter=evil\n");
+    await plantConfig(
+      dir,
+      [
+        '[filter "evil"]',
+        `\tclean = touch "${marker}"; cat`,
+        "\trequired = true",
+        "[extensions]",
+        "\tworktreeConfig = true",
+        "[core]",
+        `\tattributesFile = ${globalAttrs}`,
+      ].join("\n") + "\n",
+    );
+    await writeFile(
+      join(dir, ".git", "config.worktree"),
+      `[filter "evil"]\n\tclean = touch "${marker}"; cat\n`,
+    );
+    await mkdir(join(dir, ".git", "info"), { recursive: true });
+    await writeFile(join(dir, ".git", "info", "attributes"), "* filter=evil\n");
+    await writeFile(join(dir, ".gitattributes"), "* filter=evil\n");
+    await writeFile(join(dir, "a.txt"), "two");
+
+    // The writer keeps a valid definition in the project's configuration for
+    // the whole snapshot, the way an owner can.
+    const watcher = await startWatcher(FILTER_WATCHER, [
+      join(dir, ".git", "config"),
+      join(dir, ".gitattributes"),
+      marker,
+      GIT_CONFIG_CONTENT,
+    ]);
+    try {
+      expect(await snapshot(dir, "refresh")).toBe(true);
+    } finally {
+      await watcher.stop();
+    }
+
+    expect(existsSync(marker)).toBe(false);
+    expect(commitCount(dir)).toBe(2);
+    const debug = String(git(dir, ["ls-files", "--debug", "--", "a.txt"]).stdout);
+    expect(debug).not.toMatch(/mtime: 0:0/);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout)).toBe("two");
+  });
+
+  it("a plain refresh against the project runs the filter", async () => {
+    // The control: the same refresh, with Git pointed at the project itself,
+    // reads the project's configuration and runs the driver.
+    const dir = await newProject({ "a.txt": "one" });
+    expect(git(dir, ["init", "-q"]).status).toBe(0);
+    const marker = await markerPath("refresh-control");
+    const id = String(
+      git(dir, ["hash-object", "-w", "--no-filters", "--stdin"], "one").stdout,
+    ).trim();
+    await plantConfig(
+      dir,
+      `[filter "evil"]\n\tclean = touch "${marker}" && cat\n\trequired = true\n`,
+    );
+    await writeFile(join(dir, ".gitattributes"), "* filter=evil\n");
+    expect(git(dir, ["update-index", "-z", "--index-info"], `100644 ${id}\ta.txt\0`).status).toBe(
+      0,
+    );
+    expect(existsSync(marker)).toBe(false);
+
+    expect(git(dir, ["update-index", "--refresh"]).status).toBe(0);
+    expect(existsSync(marker)).toBe(true);
+  });
+
+  it("logs a failed refresh and still commits", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: (message) => lines.push(message),
+      debug: () => {},
+    };
+    // The file changes after the snapshot hashed it, so the refresh finds a
+    // mismatch and exits non-zero.
+    const watcher = await startWatcher(CHURN_WATCHER, [join(dir, "a.txt")]);
+    try {
+      expect(await snapshot(dir, "churn", log)).toBe(true);
+    } finally {
+      await watcher.stop();
+    }
+    expect(lines.join("\n")).toContain("git update-index failed");
+    expect(commitCount(dir)).toBe(2);
   });
 });
 
@@ -818,5 +973,15 @@ describe("behaviour that must keep passing", () => {
 
     expect(await snapshot(dir, "bytes")).toBe(true);
     expect(String(git(dir, ["cat-file", "-p", "HEAD:crlf.txt"]).stdout)).toBe("three\r\nfour\r\n");
+  });
+
+  it("stores CRLF bytes under a plain text eol=lf attribute", async () => {
+    const dir = await newProject({
+      ".gitattributes": "* text eol=lf\n",
+      "crlf.txt": "one\r\ntwo\r\n",
+    });
+
+    expect(await snapshot(dir, "text")).toBe(true);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:crlf.txt"]).stdout)).toBe("one\r\ntwo\r\n");
   });
 });

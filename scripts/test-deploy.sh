@@ -334,6 +334,15 @@ case "$LAST_FILES" in
   *boundary.txt*) pass "the boundary commit carries the uploaded file" ;;
   *) fail "the boundary commit does not contain boundary.txt (it holds: ${LAST_FILES:-nothing})" ;;
 esac
+# The stat refresh ran on the image's Git 2.39.5: the uploaded file carries the
+# stat data the next snapshot needs, and the planted filter still did not run.
+BOUNDARY_DEBUG="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" ls-files --debug -- boundary.txt')" \
+  || fail "could not read the uploaded file's index entry"
+case "$BOUNDARY_DEBUG" in
+  *"mtime: 0:0"*) fail "the snapshot left no stat data on boundary.txt" ;;
+  *"mtime: "*) pass "the snapshot recorded stat data for the uploaded file" ;;
+  *) fail "no stat data in the uploaded file's index entry (got: ${BOUNDARY_DEBUG:-nothing})" ;;
+esac
 check_absent() { # check_absent <description> <path in the container>
   if sudo -n docker exec "$NAME" test -e "$2"; then fail "$1 (the marker exists)"; else pass "$1"; fi
 }
