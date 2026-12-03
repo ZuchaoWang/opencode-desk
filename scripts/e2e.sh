@@ -16,8 +16,12 @@ WORK="$(mktemp -d /tmp/opencode-desk-e2e.XXXXXX)"
 MOCK_PIDS=()
 BACKEND_PID=""
 RUNNER_PID=""
-cleanup() {
-  local status=$?
+RUN_STATUS=""
+cleanup() { # cleanup [exit-code]; the signal traps pass 130 (INT), 143 (TERM), 129 (HUP)
+  # On the EXIT trap $? is the script's own exit status; after a signal the
+  # caller names the code, so the exit status never depends on what command
+  # the signal happened to interrupt.
+  local status="${1:-$?}"
   set +e
   trap - EXIT INT TERM HUP
   local pids=("${MOCK_PIDS[@]:-}")
@@ -44,10 +48,18 @@ cleanup() {
   done
   [ -n "$RUNNER_PID" ] && kill -9 -- -"$RUNNER_PID" 2>/dev/null
   wait 2>/dev/null
+  # A failed run keeps its evidence: the full runner log, printed before the
+  # work directory is removed. The deadline path sets RUN_STATUS=1 too.
+  if [ "${RUN_STATUS:-}" = 1 ] && [ -f "$WORK/playwright.log" ]; then
+    cat "$WORK/playwright.log" >&2
+  fi
   rm -rf "$WORK"
   exit "$status"
 }
-trap cleanup EXIT INT TERM HUP
+trap 'cleanup 130' INT
+trap 'cleanup 143' TERM
+trap 'cleanup 129' HUP
+trap cleanup EXIT
 
 free_port() {
   node -e 'const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); });'
@@ -111,7 +123,6 @@ wait_for "http://127.0.0.1:$PORT/api/health" 30 || { tail -50 "$WORK/backend.log
 BASE_URL="http://127.0.0.1:$PORT" E2E_MOCK_URLS="[\"$MOCK_1\",\"$MOCK_2\"]" E2E_WORK_DIR="$WORK" \
   setsid node node_modules/@playwright/test/cli.js test --config frontend/playwright.config.ts "$@" > "$WORK/playwright.log" 2>&1 &
 RUNNER_PID=$!
-RUN_STATUS=""
 deadline=$(( $(date +%s) + 1800 ))
 while [ -z "$RUN_STATUS" ]; do
   if ! kill -0 "$RUNNER_PID" 2>/dev/null; then
@@ -140,5 +151,8 @@ while [ -z "$RUN_STATUS" ]; do
   fi
   [ -n "$RUN_STATUS" ] || sleep 0.5
 done
-tail -40 "$WORK/playwright.log"
+# On success the last 40 lines are the summary. On a failure cleanup prints
+# the full runner log before it removes the work directory, so the evidence
+# of every failed spec survives.
+if [ "$RUN_STATUS" = 0 ]; then tail -40 "$WORK/playwright.log"; fi
 exit "$RUN_STATUS"
