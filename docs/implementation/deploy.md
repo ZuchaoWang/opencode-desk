@@ -129,7 +129,7 @@ Configuration is server-side, through files. The application reads `/etc/opencod
 
 | Path in the container | Holds | Read by |
 |---|---|---|
-| `/etc/opencode-desk/config.json` | Application port, login names, internal IDs, password hashes, UIDs, workspace GIDs, OpenCode URLs | Entrypoint and backend |
+| `/etc/opencode-desk/config.json` | Application port, login names, internal IDs, password hashes, UIDs, workspace GIDs, OpenCode URLs, upload limits | Entrypoint and backend |
 | `~/.config/opencode/` | Permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills | That user's OpenCode server |
 | `~/.local/share/opencode/` | Native database and credential store | That user's OpenCode server |
 

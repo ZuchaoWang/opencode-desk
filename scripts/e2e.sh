@@ -88,6 +88,8 @@ mock_url() { # mock_url <name> → the URL the mock printed at startup
 # Two users with separate workspaces and separate OpenCode servers, so the
 # suite can check that one user never sees another's data. start_mock runs in
 # this shell (not a command substitution) so its pid lands in MOCK_PIDS here.
+# The per-file upload limit is small so the atomicity spec trips it with
+# kilobytes instead of the 100 MiB default.
 mkdir -p "$WORK/home/user-01/workspace/default" "$WORK/home/user-02/workspace/default"
 start_mock 1 e2e-mock-pw-1
 MOCK_1="$(mock_url 1)"
@@ -99,6 +101,7 @@ cat > "$WORK/config.json" <<EOF
   "port": $PORT,
   "homeRoot": "$WORK/home",
   "previewRoot": "$WORK/previews",
+  "maxUploadBytes": 16384,
   "users": [
     { "username": "demo", "id": "01", "passwordHash": "$(node backend/dist/cli/hash-password.js demo-pass)", "uid": 1001, "gid": 2001, "opencodeUrl": "$MOCK_1" },
     { "username": "other", "id": "02", "passwordHash": "$(node backend/dist/cli/hash-password.js other-pass)", "uid": 1002, "gid": 2002, "opencodeUrl": "$MOCK_2" }

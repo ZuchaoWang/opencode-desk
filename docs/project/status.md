@@ -67,6 +67,7 @@ Dated, project-level, with the reason. Update an entry rather than adding a cont
 - **2026-12-02 — Native session and message ids pass through unchanged and are never rewritten.** Desk does not mint substitute ids; a native id that fails the contract's shape fails the response loudly instead of being silently transformed.
 - **2026-12-02 — A child (subagent) session is never a conversation.** Every route that takes a `chatId` answers 404 for a session with a parent; subagents appear only in the Status panel of the conversation that owns them.
 - **2026-12-03 — A provider's error text is scrubbed before it reaches the browser.** One line at most (300 characters), links and token-like values removed. A best-effort mitigation for provider error bodies that could carry credentials; the interface shows a catalog sentence for the common codes.
+- **2026-12-03 — An upload request is atomic.** Every part is staged to a temporary file beside its target and the request commits only after the last part was staged; a failure answers the first error, removes the staged files, drains the remaining parts, and fires no change hook. A request may carry at most 20 files and 400 MiB in total, four files at the default per-file limit, because staging holds temporary files that no per-file limit bounds. See [api.md](../implementation/api.md#5-files).
 - **2026-12-03 — An expired token ends the event stream at the next heartbeat.** The stream closes, the browser's reconnect attempt answers 401, and the user is signed out; the interface never keeps a live stream on a dead session.
 
 ## 4. Open questions
@@ -77,7 +78,7 @@ The [compatibility checks](../implementation/architecture.md#7-compatibility-to-
 
 The task reviews and the whole-branch review found these and left them open on 2026-12-03 to keep the first release moving. Each is a candidate for the release work in §2.
 
-- A multi-file upload that fails on one file keeps the files before it and fires no change event, and the parts after it are not drained. The size limit is per file; the request as a whole has none.
+- The multipart parser's per-part limit follows Fastify's 1 MiB body limit rather than `maxUploadBytes`, so a single file between 1 MiB and the configured 100 MiB is refused, and the 400 MiB request-wide cap cannot be reached by files alone.
 - The login limiter keys on the client address with `trustProxy` off. Behind a reverse proxy every client shares one address, so ten failures against one username lock it for everybody.
 - `redactForBrowser` is a best-effort scrub. A double-quoted value after an unquoted name keeps its tail (`key="a b"` becomes `key=[redacted] b"`), and a key under 40 characters with no known prefix stays visible.
 - A startup error that is not a configuration error ends the process through an unhandled rejection, so the log carries a stack trace instead of the one-line form.

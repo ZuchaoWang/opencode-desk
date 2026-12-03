@@ -42,11 +42,21 @@ export const appConfigSchema = z.strictObject({
   // point this at a temporary directory; the deployment leaves the default.
   homeRoot: z.string().min(1).default("/home"),
   previewRoot: z.string().min(1).default("/tmp/opencode-desk/previews"),
+  // A per-file limit and the two request-level limits: an upload is staged to
+  // temporary files and committed only when every part was staged, so the
+  // request as a whole needs a bound of its own. Four files at the per-file
+  // limit fit in one request by default.
   maxUploadBytes: z
     .number()
     .int()
     .positive()
     .default(100 * 1024 * 1024),
+  maxUploadFiles: z.number().int().positive().default(20),
+  maxUploadTotalBytes: z
+    .number()
+    .int()
+    .positive()
+    .default(400 * 1024 * 1024),
   users: z.array(userConfigSchema).min(1),
 });
 export type AppConfig = z.infer<typeof appConfigSchema>;

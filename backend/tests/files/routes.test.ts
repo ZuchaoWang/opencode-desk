@@ -40,6 +40,10 @@ beforeAll(async () => {
       previewRoot,
       // Small enough that a three-byte upload proves the cap without a large body.
       maxUploadBytes: 2,
+      // The request caps are checked separately: four parts and five bytes in
+      // total, so a request can prove either one without a large body.
+      maxUploadFiles: 4,
+      maxUploadTotalBytes: 5,
       users: [
         {
           username: "alice",
@@ -203,6 +207,132 @@ describe("file routes", () => {
     const names = readdirSync(projectPath);
     expect(names.some((name) => name.endsWith(".part"))).toBe(false);
     expect(names).not.toContain("big.txt");
+  });
+
+  it("keeps a multi-file upload whole when a later file is too large", async () => {
+    hookCalls.length = 0;
+    const response = await upload("", [
+      { filename: "atomic-first.txt", content: "hi" },
+      { filename: "atomic-second.txt", content: "too big" },
+    ]);
+    expect(response.statusCode).toBe(413);
+    expect(response.json()).toMatchObject({ error: "too_large" });
+    const names = readdirSync(projectPath);
+    expect(names).not.toContain("atomic-first.txt");
+    expect(names).not.toContain("atomic-second.txt");
+    expect(names.some((name) => name.endsWith(".part"))).toBe(false);
+    expect(hookCalls).toHaveLength(0);
+  });
+
+  it("keeps nothing when a later file has an invalid name", async () => {
+    hookCalls.length = 0;
+    const response = await upload("", [
+      { filename: "invalid-first.txt", content: "hi" },
+      { filename: "", content: "hi" },
+    ]);
+    expect(response.statusCode).toBe(400);
+    expect(response.json()).toMatchObject({ error: "invalid_request" });
+    const names = readdirSync(projectPath);
+    expect(names).not.toContain("invalid-first.txt");
+    expect(names.some((name) => name.endsWith(".part"))).toBe(false);
+    expect(hookCalls).toHaveLength(0);
+  });
+
+  it("keeps nothing when a later file has a hidden name", async () => {
+    hookCalls.length = 0;
+    const response = await upload("", [
+      { filename: "hidden-first.txt", content: "hi" },
+      { filename: "opencode.json", content: "hi" },
+    ]);
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toMatchObject({ error: "forbidden" });
+    const names = readdirSync(projectPath);
+    expect(names).not.toContain("hidden-first.txt");
+    expect(names.some((name) => name.endsWith(".part"))).toBe(false);
+    expect(hookCalls).toHaveLength(0);
+  });
+
+  it("commits every file of a valid multi-file upload with one hook", async () => {
+    hookCalls.length = 0;
+    const response = await upload("", [
+      { filename: "three-a.txt", content: "a" },
+      { filename: "three-b.txt", content: "b" },
+      { filename: "three-c.txt", content: "c" },
+    ]);
+    expect(response.statusCode).toBe(201);
+    const body = response.json() as { entries: { name: string }[] };
+    expect(body.entries.map((entry) => entry.name)).toEqual([
+      "three-a.txt",
+      "three-b.txt",
+      "three-c.txt",
+    ]);
+    for (const name of ["three-a.txt", "three-b.txt", "three-c.txt"]) {
+      expect(statSync(join(projectPath, name)).isFile()).toBe(true);
+    }
+    expect(readdirSync(projectPath).some((name) => name.endsWith(".part"))).toBe(false);
+    expect(hookCalls).toHaveLength(1);
+  });
+
+  it("keeps one file with the last content when a name repeats", async () => {
+    hookCalls.length = 0;
+    const response = await upload("", [
+      { filename: "twice.txt", content: "hi" },
+      { filename: "twice.txt", content: "yo" },
+    ]);
+    expect(response.statusCode).toBe(201);
+    expect(await readFile(join(projectPath, "twice.txt"), "utf8")).toBe("yo");
+    const listed = readdirSync(projectPath).filter((name) => name === "twice.txt");
+    expect(listed).toEqual(["twice.txt"]);
+    expect(hookCalls).toHaveLength(1);
+  });
+
+  it("delivers the first error and stages nothing when a middle file fails", async () => {
+    hookCalls.length = 0;
+    const response = await upload("", [
+      { filename: "middle-a.txt", content: "hi" },
+      { filename: "middle-b.txt", content: "abc" },
+      { filename: "middle-c.txt", content: "x" },
+    ]);
+    expect(response.statusCode).toBe(413);
+    expect(response.json()).toMatchObject({ error: "too_large" });
+    const names = readdirSync(projectPath);
+    expect(names).not.toContain("middle-a.txt");
+    expect(names).not.toContain("middle-c.txt");
+    expect(names.some((name) => name.endsWith(".part"))).toBe(false);
+    expect(hookCalls).toHaveLength(0);
+  });
+
+  it("refuses a request with too many files and stages none of them", async () => {
+    hookCalls.length = 0;
+    const response = await upload(
+      "",
+      ["count-a.txt", "count-b.txt", "count-c.txt", "count-d.txt", "count-e.txt"].map((name) => ({
+        filename: name,
+        content: "a",
+      })),
+    );
+    expect(response.statusCode).toBe(413);
+    expect(response.json()).toMatchObject({ error: "too_large" });
+    const names = readdirSync(projectPath);
+    expect(names).not.toContain("count-a.txt");
+    expect(names.some((name) => name.endsWith(".part"))).toBe(false);
+    expect(hookCalls).toHaveLength(0);
+  });
+
+  it("refuses a request past the total size cap and stages none of it", async () => {
+    hookCalls.length = 0;
+    const response = await upload("", [
+      { filename: "total-a.txt", content: "hi" },
+      { filename: "total-b.txt", content: "hi" },
+      { filename: "total-c.txt", content: "hi" },
+    ]);
+    expect(response.statusCode).toBe(413);
+    expect(response.json()).toMatchObject({ error: "too_large" });
+    const names = readdirSync(projectPath);
+    expect(names).not.toContain("total-a.txt");
+    expect(names).not.toContain("total-c.txt");
+    expect(names.some((name) => name.endsWith(".part"))).toBe(false);
+    expect(hookCalls).toHaveLength(0);
   });
 
   it("refuses an empty upload filename", async () => {

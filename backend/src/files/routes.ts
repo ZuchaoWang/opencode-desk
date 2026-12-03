@@ -15,7 +15,7 @@ import { z } from "zod";
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
 import type { ProjectService } from "../projects/service.js";
-import type { FileService } from "./service.js";
+import type { FileService, StagedUpload } from "./service.js";
 
 // Called after every successful write, so Task 10 can take a Git snapshot.
 export type FileHooks = {
@@ -27,6 +27,8 @@ export interface FileRoutesOptions {
   projects: ProjectService;
   hooks: FileHooks;
   maxUploadBytes: number;
+  maxUploadFiles: number;
+  maxUploadTotalBytes: number;
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -109,26 +111,57 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
     }
 
     const entries: FileEntry[] = [];
-    for await (const part of request.parts()) {
-      if (part.type !== "file") continue;
-      if (part.fieldname !== "files") {
-        part.file.resume();
-        continue;
+    const staged: StagedUpload[] = [];
+    let totalBytes = 0;
+    let failure: unknown = null;
+    try {
+      for await (const part of request.parts()) {
+        if (part.type !== "file") continue;
+        // Every part is read to its end even after a failure, so the answer is
+        // always delivered instead of the connection being cut.
+        if (part.fieldname !== "files" || failure !== null) {
+          part.file.resume();
+          continue;
+        }
+        try {
+          if (staged.length >= opts.maxUploadFiles) {
+            throw new DeskError(413, errorCodes.tooLarge, "too many files in one upload");
+          }
+          const upload = await opts.files.stageUploaded(
+            request.user,
+            projectId,
+            dirRelative,
+            part.filename,
+            part.file,
+            opts.maxUploadBytes,
+          );
+          staged.push(upload);
+          totalBytes += upload.size;
+          if (totalBytes > opts.maxUploadTotalBytes) {
+            throw new DeskError(
+              413,
+              errorCodes.tooLarge,
+              "this upload is larger than the request limit",
+            );
+          }
+        } catch (error) {
+          if (failure === null) failure = error;
+          part.file.resume();
+        }
       }
-      entries.push(
-        await opts.files.writeUploaded(
-          request.user,
-          projectId,
-          dirRelative,
-          part.filename,
-          part.file,
-          opts.maxUploadBytes,
-        ),
-      );
+    } catch (error) {
+      // A broken multipart body: answer its first error like any other part's.
+      if (failure === null) failure = error;
     }
-    if (entries.length === 0) {
+    if (failure !== null) {
+      await opts.files.discardUploads(staged);
+      throw failure;
+    }
+    if (staged.length === 0) {
       throw new DeskError(400, errorCodes.invalidRequest, "no files were uploaded");
     }
+    // Nothing was visible until here: one rename pass, then one hook.
+    entries.push(...(await opts.files.commitUploads(staged)));
     notifyWrite(request, projectDir);
     reply.code(201);
     return filesUploadResponseSchema.parse({
