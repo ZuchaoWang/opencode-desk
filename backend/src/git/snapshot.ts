@@ -7,7 +7,8 @@ import {
   rmSync,
   type Stats,
 } from "node:fs";
-import { readdir, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "./env.js";
 
@@ -95,11 +96,19 @@ class StepFailure extends Error {
 
 // Runs one Git process with a scrubbed environment, the repository pinned on
 // the command line, and stdin for the commands that read a path list from it.
+interface SpawnOptions {
+  input?: string;
+  // Set by the stat refresh, which runs from its own repository directory
+  // while it reads the project's index and object store.
+  indexFile?: string;
+  objectsDir?: string;
+}
+
 function spawnGit(
   workTree: string,
   gitDir: string,
   args: string[],
-  input?: string,
+  options: SpawnOptions = {},
 ): Promise<GitResult> {
   return new Promise((resolvePromise) => {
     const child = spawn(
@@ -119,7 +128,12 @@ function spawnGit(
       ],
       {
         cwd: workTree,
-        env: gitEnvironment({ gitDir, workTree }),
+        env: gitEnvironment({
+          gitDir,
+          workTree,
+          ...(options.indexFile !== undefined ? { indexFile: options.indexFile } : {}),
+          ...(options.objectsDir !== undefined ? { objectsDir: options.objectsDir } : {}),
+        }),
         stdio: ["pipe", "pipe", "pipe"],
       },
     );
@@ -150,7 +164,7 @@ function spawnGit(
     // A command that does not read stdin ignores it; an early exit closes the
     // pipe, which is not an error.
     child.stdin.on("error", () => {});
-    child.stdin.end(input ?? "");
+    child.stdin.end(options.input ?? "");
   });
 }
 
@@ -178,7 +192,7 @@ function assertRepository(repo: Repo): void {
 
 async function runGit(repo: Repo, args: string[], input?: string): Promise<GitResult> {
   assertRepository(repo);
-  return spawnGit(repo.workTree, repo.gitDir, args, input);
+  return spawnGit(repo.workTree, repo.gitDir, args, input === undefined ? {} : { input });
 }
 
 async function runStep(
@@ -589,6 +603,88 @@ async function hashLink(repo: Repo, path: string): Promise<string> {
   return result.stdout.trim();
 }
 
+// A private repository directory Desk owns: the fixed configuration, a HEAD,
+// and an empty `refs/` (Git refuses a directory without it). Commands that can
+// read working-tree content run here, with the project's index, object store,
+// and work tree pinned to it, so neither the project's configuration nor a
+// writer that races it can define a filter, a hook, or any other program.
+async function createPrivateRepo(): Promise<string> {
+  const privateDir = await mkdtemp(join(tmpdir(), "desk-git-private-"));
+  await writeFile(join(privateDir, "config"), GIT_CONFIG_CONTENT, { mode: 0o644 });
+  await writeFile(join(privateDir, "HEAD"), "ref: refs/heads/desk-refresh\n", { mode: 0o644 });
+  await mkdir(join(privateDir, "refs"));
+  return privateDir;
+}
+
+// Runs an index-writing command from the private repository directory, with
+// the project's own index and object store. `update-index` refreshes the
+// entries it does not write, and a racy entry sends it back to the file, so it
+// is treated like the refresh: no project configuration is read.
+async function runIndexCommand(
+  repo: Repo,
+  privateDir: string,
+  step: string,
+  args: string[],
+  input?: string,
+): Promise<GitResult> {
+  assertRepository(repo);
+  const result = await spawnGit(
+    repo.workTree,
+    privateDir,
+    args,
+    input === undefined
+      ? { indexFile: join(repo.gitDir, "index"), objectsDir: join(repo.gitDir, "objects") }
+      : {
+          input,
+          indexFile: join(repo.gitDir, "index"),
+          objectsDir: join(repo.gitDir, "objects"),
+        },
+  );
+  if (result.code !== 0) throw new StepFailure(step, result.code);
+  return result;
+}
+
+// `update-index --refresh` compares the files with the index so it can fill in
+// their stat data, and that comparison can run a conversion. A filter needs a
+// definition from the configuration, and this command reads only the private
+// one, so no project-defined program can run. A project attribute can still
+// ask for the built-in end-of-line or encoding conversion; that is library
+// code, never a program. Without stat data the index is still correct, so a
+// failed refresh is a warning, not a failed snapshot.
+async function refreshStats(
+  repo: Repo,
+  privateDir: string,
+  name: string,
+  log: SnapshotLog,
+): Promise<void> {
+  try {
+    assertRepository(repo);
+    const result = await spawnGit(
+      repo.workTree,
+      privateDir,
+      [
+        "-c",
+        "core.attributesFile=/dev/null",
+        "-c",
+        "core.autocrlf=false",
+        "-c",
+        "core.eol=lf",
+        "update-index",
+        "--refresh",
+      ],
+      {
+        indexFile: join(repo.gitDir, "index"),
+        objectsDir: join(repo.gitDir, "objects"),
+      },
+    );
+    if (result.code !== 0) {
+      log.warn(`snapshot: git update-index failed for ${name} (exit ${result.code})`);
+    }
+  } catch (error) {
+    log.warn(`snapshot: the stat refresh failed for ${name} (${causeOf(error)})`);
+  }
+}
+
 async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog): Promise<boolean> {
   const name = label(projectDir);
   try {
@@ -657,24 +753,47 @@ async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog)
       writes.push({ path, mode: "120000", id: await hashLink(repo, path) });
     }
 
-    if (plan.removals.length > 0) {
-      const input = plan.removals.map((path) => `${path}\0`).join("");
-      await runStep(
-        repo,
-        "git update-index",
-        ["update-index", "-z", "--force-remove", "--stdin"],
-        input,
-      );
-    }
-    if (writes.length > 0) {
-      const input = writes.map((write) => `${write.mode} ${write.id}\t${write.path}\0`).join("");
-      await runStep(repo, "git update-index", ["update-index", "-z", "--index-info"], input);
+    // The index commands can read working-tree content: `update-index`
+    // refreshes the entries it does not write, the stat refresh compares the
+    // files with the index, and `write-tree` refreshes a racy index. All of
+    // them run from a private repository directory Desk owns (see
+    // `createPrivateRepo`), which is removed even when a step fails.
+    const needsRefresh =
+      writes.length > 0 || tracked.some((entry) => entry.mtime === null || entry.mtime === "0:0");
+    const privateDir = await createPrivateRepo();
+    let treeId: string;
+    try {
+      if (plan.removals.length > 0) {
+        const input = plan.removals.map((path) => `${path}\0`).join("");
+        await runIndexCommand(
+          repo,
+          privateDir,
+          "git update-index",
+          ["update-index", "-z", "--force-remove", "--stdin"],
+          input,
+        );
+      }
+      if (writes.length > 0) {
+        const input = writes.map((write) => `${write.mode} ${write.id}\t${write.path}\0`).join("");
+        await runIndexCommand(
+          repo,
+          privateDir,
+          "git update-index",
+          ["update-index", "-z", "--index-info"],
+          input,
+        );
+      }
+      // Fills the stat data the index writes leave at zero, so an unchanged
+      // file costs no hashing at the next snapshot.
+      if (needsRefresh) await refreshStats(repo, privateDir, name, log);
+      const tree = await runIndexCommand(repo, privateDir, "git write-tree", ["write-tree"]);
+      treeId = tree.stdout.trim();
+    } finally {
+      await rm(privateDir, { recursive: true, force: true });
     }
 
     // Whether anything changed is decided from the index alone: the tree it
     // produces against the tree of HEAD. Both are index and object reads.
-    const tree = await runStep(repo, "git write-tree", ["write-tree"]);
-    const treeId = tree.stdout.trim();
 
     // An unborn HEAD has no commit; a HEAD that names a missing object still
     // has a parent, and `commit-tree` then fails loudly instead of starting a

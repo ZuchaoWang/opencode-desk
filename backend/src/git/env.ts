@@ -19,6 +19,11 @@ export const GIT_CONFIG_CONTENT =
 export interface GitRepositoryPaths {
   gitDir: string;
   workTree: string;
+  // The index and the object store, when they belong to another repository
+  // than `gitDir`: the stat refresh runs from a private repository directory
+  // while it reads the project's own index and objects.
+  indexFile?: string;
+  objectsDir?: string;
 }
 
 // One private empty home for the whole process. Git never sees the real HOME,
@@ -53,10 +58,11 @@ export function gitEnvironment(paths?: GitRepositoryPaths): Record<string, strin
   };
   if (paths !== undefined) {
     // The repository's own directories, named here as well as on the command
-    // line: a `.git/commondir` file cannot move the common directory and the
-    // object store, and no missing object is fetched from a remote.
+    // line: a `.git/commondir` file cannot move the common directory, and no
+    // missing object is fetched from a remote.
     environment.GIT_COMMON_DIR = paths.gitDir;
-    environment.GIT_OBJECT_DIRECTORY = join(paths.gitDir, "objects");
+    environment.GIT_OBJECT_DIRECTORY = paths.objectsDir ?? join(paths.gitDir, "objects");
+    if (paths.indexFile !== undefined) environment.GIT_INDEX_FILE = paths.indexFile;
     environment.GIT_NO_LAZY_FETCH = "1";
   }
   return environment;
