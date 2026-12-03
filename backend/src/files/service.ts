@@ -31,6 +31,17 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 
 export type OpenedFile = { stream: Readable; size: number; mtime: Date };
 
+// One part of an upload, written to its temporary file but not yet visible in
+// the project. The route stages every part first and commits the whole request
+// once, so a failure on a later part leaves nothing behind.
+export type StagedUpload = {
+  relative: string;
+  filename: string;
+  target: string;
+  temp: string;
+  size: number;
+};
+
 export type FileService = {
   list(user: UserContext, projectId: string, dirRelative: string): Promise<FilesResponse>;
   mkdir(
@@ -47,14 +58,16 @@ export type FileService = {
   ): Promise<FileEntry>;
   remove(user: UserContext, projectId: string, relative: string): Promise<void>;
   open(user: UserContext, projectId: string, relative: string): Promise<OpenedFile>;
-  writeUploaded(
+  stageUploaded(
     user: UserContext,
     projectId: string,
     dirRelative: string,
     filename: string,
     stream: Readable,
     maxBytes: number,
-  ): Promise<FileEntry>;
+  ): Promise<StagedUpload>;
+  commitUploads(staged: readonly StagedUpload[]): Promise<FileEntry[]>;
+  discardUploads(staged: readonly StagedUpload[]): Promise<void>;
 };
 
 function notFound(message: string): DeskError {
@@ -140,6 +153,133 @@ export function createFileService(
     const dir = projects.resolveDir(user, projectId);
     if (dir === null) throw notFound("this project does not exist");
     return dir;
+  }
+
+  // Validates one part and writes it to a temporary file next to its target.
+  // Nothing becomes visible here: `commitUploads` renames the whole request
+  // into place, so a later part's failure can still discard this one.
+  async function stageUploaded(
+    user: UserContext,
+    projectId: string,
+    dirRelative: string,
+    filename: string,
+    stream: Readable,
+    maxBytes: number,
+  ): Promise<StagedUpload> {
+    const problem = validateEntryName(filename);
+    if (problem !== null) throw invalidName(problem);
+    const projectDir = requireProject(user, projectId);
+    const directory = resolveInside(projectDir, dirRelative);
+    refuseHiddenSegments([...directory.parts, filename]);
+    const directoryInfo = await statOrNull(directory.path);
+    if (directoryInfo === null || !directoryInfo.isDirectory()) {
+      throw notFound("this folder does not exist");
+    }
+    const relative = joinRelative(dirRelative, filename);
+    const target = resolveInside(projectDir, relative).path;
+    const existing = await lstatOrNull(target);
+    if (existing?.isDirectory()) {
+      throw conflict("an entry with this name already exists");
+    }
+
+    const suffix = randomBytes(6).toString("hex");
+    const preferred = `${filename}.${suffix}.part`;
+    const tempName = Buffer.byteLength(preferred, "utf8") <= 255 ? preferred : `${suffix}.part`;
+    const temp = join(directory.path, tempName);
+
+    const handle = await open(temp, "w", FILE_MODE);
+    let written = 0;
+    let tooLarge = false;
+    try {
+      for await (const chunk of stream) {
+        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+        if (tooLarge) continue; // drain the request, keep nothing
+        written += buffer.length;
+        if (written > maxBytes) {
+          tooLarge = true;
+          continue;
+        }
+        let offset = 0;
+        while (offset < buffer.length) {
+          const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset);
+          offset += bytesWritten;
+        }
+      }
+    } catch (error) {
+      await handle.close().catch(() => {});
+      await rm(temp, { force: true }).catch(() => {});
+      throw error;
+    }
+    if (tooLarge) {
+      await handle.truncate(0);
+      await handle.close();
+      await rm(temp, { force: true });
+      throw new DeskError(413, errorCodes.tooLarge, "this file is larger than the upload limit");
+    }
+    await handle.close();
+    try {
+      await chmod(temp, FILE_MODE);
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => {});
+      throw error;
+    }
+    return { relative, filename, target, temp, size: written };
+  }
+
+  async function discardUploads(staged: readonly StagedUpload[]): Promise<void> {
+    await Promise.all(staged.map((upload) => rm(upload.temp, { force: true }).catch(() => {})));
+  }
+
+  // All or none: the temporary files are already written, so this only renames.
+  // An entry that already exists is moved aside first and put back when a
+  // later rename fails. Two parts may name the same file; renaming in request
+  // order keeps exactly one file, the last part's content, as before.
+  async function commitUploads(staged: readonly StagedUpload[]): Promise<FileEntry[]> {
+    const targets: string[] = [];
+    for (const upload of staged) {
+      if (!targets.includes(upload.target)) targets.push(upload.target);
+    }
+    const backups = new Map<string, string | null>();
+    try {
+      for (const target of targets) {
+        const existing = await lstatOrNull(target);
+        if (existing?.isDirectory()) throw conflict("an entry with this name already exists");
+        if (existing === null) {
+          backups.set(target, null);
+          continue;
+        }
+        const backup = `${target}.${randomBytes(6).toString("hex")}.part`;
+        await renameFile(target, backup);
+        backups.set(target, backup);
+      }
+      for (const upload of staged) {
+        await renameFile(upload.temp, upload.target);
+      }
+    } catch (error) {
+      // Nothing may land: put the original entries back, delete what this
+      // request already renamed into place, and drop every temporary file.
+      for (const target of [...targets].reverse()) {
+        const backup = backups.get(target);
+        if (backup === null) {
+          await rm(target, { force: true }).catch(() => {});
+        } else if (backup !== undefined) {
+          await renameFile(backup, target).catch(() => {});
+        }
+      }
+      await discardUploads(staged);
+      const code = errorCode(error);
+      if (code === "ENOENT") throw notFound("this file does not exist");
+      if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR") {
+        throw conflict("an entry with this name already exists");
+      }
+      throw error;
+    }
+    for (const backup of backups.values()) {
+      if (backup !== null) await rm(backup, { force: true }).catch(() => {});
+    }
+    return await Promise.all(
+      staged.map((upload) => entryAt(upload.relative, upload.filename, upload.target)),
+    );
   }
 
   return {
@@ -258,74 +398,8 @@ export function createFileService(
       return { stream: createReadStream(resolved.path), size: info.size, mtime: info.mtime };
     },
 
-    async writeUploaded(user, projectId, dirRelative, filename, stream, maxBytes) {
-      const problem = validateEntryName(filename);
-      if (problem !== null) throw invalidName(problem);
-      const projectDir = requireProject(user, projectId);
-      const directory = resolveInside(projectDir, dirRelative);
-      refuseHiddenSegments([...directory.parts, filename]);
-      const directoryInfo = await statOrNull(directory.path);
-      if (directoryInfo === null || !directoryInfo.isDirectory()) {
-        throw notFound("this folder does not exist");
-      }
-      const relative = joinRelative(dirRelative, filename);
-      const target = resolveInside(projectDir, relative).path;
-      const existing = await lstatOrNull(target);
-      if (existing?.isDirectory()) {
-        throw conflict("an entry with this name already exists");
-      }
-
-      const suffix = randomBytes(6).toString("hex");
-      const preferred = `${filename}.${suffix}.part`;
-      const tempName = Buffer.byteLength(preferred, "utf8") <= 255 ? preferred : `${suffix}.part`;
-      const temp = join(directory.path, tempName);
-
-      const handle = await open(temp, "w", FILE_MODE);
-      let written = 0;
-      let tooLarge = false;
-      try {
-        for await (const chunk of stream) {
-          const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-          if (tooLarge) continue; // drain the request, keep nothing
-          written += buffer.length;
-          if (written > maxBytes) {
-            tooLarge = true;
-            continue;
-          }
-          let offset = 0;
-          while (offset < buffer.length) {
-            const { bytesWritten } = await handle.write(buffer, offset, buffer.length - offset);
-            offset += bytesWritten;
-          }
-        }
-      } catch (error) {
-        await handle.close().catch(() => {});
-        await rm(temp, { force: true }).catch(() => {});
-        throw error;
-      }
-      if (tooLarge) {
-        await handle.truncate(0);
-        await handle.close();
-        await rm(temp, { force: true });
-        throw new DeskError(413, errorCodes.tooLarge, "this file is larger than the upload limit");
-      }
-      await handle.close();
-
-      try {
-        await chmod(temp, FILE_MODE);
-        await renameFile(temp, target);
-      } catch (error) {
-        // A directory may have taken the name, or the write may have failed for
-        // another reason. Never leave the partial file behind for a snapshot.
-        await rm(temp, { force: true }).catch(() => {});
-        const code = errorCode(error);
-        if (code === "ENOENT") throw notFound("this file does not exist");
-        if (code === "EEXIST" || code === "ENOTEMPTY" || code === "EISDIR") {
-          throw conflict("an entry with this name already exists");
-        }
-        throw error;
-      }
-      return entryAt(relative, filename, target);
-    },
+    stageUploaded,
+    commitUploads,
+    discardUploads,
   };
 }

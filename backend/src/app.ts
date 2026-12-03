@@ -240,6 +240,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     files,
     projects,
     maxUploadBytes: options.config.maxUploadBytes,
+    maxUploadFiles: options.config.maxUploadFiles,
+    maxUploadTotalBytes: options.config.maxUploadTotalBytes,
     // The default hook commits the project after every browser write; tests
     // pass a spy instead.
     hooks: options.fileHooks ?? {
