@@ -66,10 +66,11 @@ describe("sanitize schema", () => {
     expect(html).toContain("Safe paragraph.");
   });
 
-  it("does not allow id, style, script, or iframe in the schema", () => {
+  it("allows class and style, never id, script, or iframe in the schema", () => {
     const wildcard = sanitizeSchema.attributes?.["*"] ?? [];
+    expect(wildcard).toContain("className");
+    expect(wildcard).toContain("style");
     expect(wildcard).not.toContain("id");
-    expect(wildcard).not.toContain("style");
     expect(sanitizeSchema.tagNames).not.toContain("script");
     expect(sanitizeSchema.tagNames).not.toContain("style");
     expect(sanitizeSchema.tagNames).not.toContain("iframe");
@@ -87,9 +88,12 @@ describe("sanitize schema", () => {
     expect(html).toContain("<td>1</td>");
   });
 
-  it("renders math with KaTeX classes and no inline styles", () => {
+  it("renders math with KaTeX classes and its layout styles intact", () => {
     const html = render("Inline $x^2$ math");
     expect(html).toContain('class="katex"');
-    expect(html).not.toContain(" style=");
+    // The sanitizer keeps KaTeX's inline styles: they carry the strut heights
+    // and offsets the fraction bar and matrices are laid out with. Stripping
+    // them leaves the math unreadable.
+    expect(html).toContain(" style=");
   });
 });
