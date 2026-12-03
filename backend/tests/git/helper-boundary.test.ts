@@ -27,7 +27,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { confineProgram } from "../../src/common/confinement.js";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
 import { publishRef, readHead } from "../../src/git/publish.js";
-import { ensureRepo, type SnapshotLog, snapshot } from "../../src/git/snapshot.js";
+import { type SnapshotLog, snapshot } from "../../src/git/snapshot.js";
 
 // For the command-line tests below, the confinement program is replaced by a
 // recorder that logs its own arguments — the rules and then the Git command
@@ -1055,7 +1055,8 @@ describe("the stat refresh", () => {
         "\tworktreeConfig = true",
         "[core]",
         `\tattributesFile = ${globalAttrs}`,
-      ].join("\n") + "\n",
+        "",
+      ].join("\n"),
     );
     await writeFile(
       join(dir, ".git", "config.worktree"),
