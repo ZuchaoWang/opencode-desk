@@ -240,7 +240,6 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(conversationRoutes, { conversations });
   await app.register(filesRoutes, {
     files,
-    projects,
     maxUploadBytes: options.config.maxUploadBytes,
     maxUploadFiles: options.config.maxUploadFiles,
     maxUploadTotalBytes: options.config.maxUploadTotalBytes,
@@ -252,7 +251,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
       },
     },
   });
-  await app.register(previewRoutes, { projects, files, config: options.config });
+  await app.register(previewRoutes, { files, config: options.config });
   await app.register(eventRoutes, {
     hub,
     tokenSecret: options.tokenSecret,

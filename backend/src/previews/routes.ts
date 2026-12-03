@@ -9,18 +9,17 @@ import { fdPath } from "../common/fds.js";
 import { checkPath, hasHiddenEntry } from "../files/paths.js";
 import { contentDisposition, requireProject } from "../files/routes.js";
 import type { FileService } from "../files/service.js";
-import type { ProjectService } from "../projects/service.js";
 import { closeProject } from "../projects/service.js";
 import { cachedConversion } from "./cache.js";
 import { convertToPdf, previewKind } from "./convert.js";
 
 export interface PreviewRoutesOptions {
-  projects: ProjectService;
   files: FileService;
   config: AppConfig;
 }
 
 const previewQuerySchema = z.object({ path: z.string().min(1) });
+const projectParams = z.object({ projectId: z.string() });
 
 async function statOrNull(path: string) {
   try {
@@ -47,8 +46,9 @@ function sendPdf(
 
 export const previewRoutes: FastifyPluginAsync<PreviewRoutesOptions> = async (app, opts) => {
   app.get("/api/projects/:projectId/files/preview", async (request, reply) => {
-    const handle = requireProject(request, opts.projects);
+    const handle = requireProject(request);
     try {
+      const { projectId } = projectParams.parse(request.params);
       const { path: relative } = previewQuerySchema.parse(request.query);
 
       // Hidden entries answer 404 before the type check reveals anything
@@ -78,7 +78,7 @@ export const previewRoutes: FastifyPluginAsync<PreviewRoutesOptions> = async (ap
         const cached = cachedConversion({
           previewRoot: opts.config.previewRoot,
           userId: request.user.config.id,
-          projectId: (request.params as { projectId: string }).projectId,
+          projectId,
           sourcePath: relative,
           sourceMtimeMs: source.mtimeMs,
           sourceSize: source.size,

@@ -25,10 +25,12 @@ export type ProjectHandle = {
 };
 
 // The only way a project directory is opened. A link at the workspace entry
-// or at the project entry is not a project — a link was never a listed
-// project — and any failure answers `null`. The workspace descriptor is
-// closed before the handle is returned; only the project's stays open, and
-// `closeProject` closes it.
+// or at the project entry is not a project — any failure answers `null`. The
+// listing keeps the permanent project visible while its entry is a link (the
+// permanent project is pushed unconditionally, so it stays in the list and
+// every request on it answers 404 until its entry is a directory again).
+// The workspace descriptor is closed before the handle is returned; only the
+// project's stays open, and `closeProject` closes it.
 export function openProject(user: UserContext, projectId: string): ProjectHandle | null {
   // Structural validation also refuses traversal ("..") and hidden names
   // before any path is built; `default` passes.
@@ -176,10 +178,13 @@ export function createProjectService(): ProjectService {
           throw error;
         }
         // Git owns local history: every project is a repository from the
-        // start. If the fresh entry was replaced before this ran, the refusal
-        // is right and the first snapshot creates the repository instead.
+        // start. The skeleton is created below the workspace descriptor that
+        // is open in this scope — not through the name, which the account
+        // could have swapped for a link between the mkdir and this call; if
+        // the fresh entry was replaced, the refusal is right and the first
+        // snapshot creates the repository instead.
         try {
-          await ensureRepo(user.projectDir(name));
+          await ensureRepo(fdPath(workspace, name));
         } catch {
           // The next snapshot creates the skeleton.
         }

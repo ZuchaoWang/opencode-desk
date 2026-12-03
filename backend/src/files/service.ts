@@ -30,7 +30,7 @@ import {
 import { DeskError } from "../common/errors.js";
 import { fdPath } from "../common/fds.js";
 import type { ProjectHandle } from "../projects/service.js";
-import { openBelow, openFileBelow, refusedOpen } from "./descriptors.js";
+import { judgeDescriptor, openBelow, openFileBelow, refusedOpen } from "./descriptors.js";
 import {
   checkPath,
   hasHiddenEntry,
@@ -62,9 +62,11 @@ export type OpenedFile = { stream: Readable; size: number; mtime: Date };
 
 // One part of an upload, written to its temporary file but not yet visible in
 // the project. The route stages every part first and commits the whole request
-// once, so a failure on a later part leaves nothing behind. The parent
-// directory is addressed by its segments: the commit re-opens and re-judges it
-// through the project handle it is called with.
+// once, so a failure on a later part leaves nothing behind. The record is
+// plain data; the service keeps the parent directory descriptor it staged
+// through in a private map, and that descriptor lives from the stage to the
+// commit or the discard, so a refusal at commit time can still remove the
+// temporary file.
 export type StagedUpload = {
   relative: string;
   filename: string;
@@ -94,7 +96,7 @@ export type FileService = {
     maxBytes: number,
   ): Promise<StagedUpload>;
   commitUploads(handle: ProjectHandle, staged: readonly StagedUpload[]): Promise<FileEntry[]>;
-  discardUploads(handle: ProjectHandle, staged: readonly StagedUpload[]): Promise<void>;
+  discardUploads(staged: readonly StagedUpload[]): Promise<void>;
 };
 
 function notFound(message: string): DeskError {
@@ -148,29 +150,43 @@ function errorCode(error: unknown): string | undefined {
   return (error as NodeJS.ErrnoException).code;
 }
 
-// Opens a directory below the project for a listing. The answers follow the
-// mapping the listing has always given: a missing folder is 404, a path that
-// is not a folder is 400, an inaccessible one is 403.
+// Opens a directory below the project for a listing. The open is in file
+// mode and the judgment decides containment first, so an outside target
+// answers 403 whatever its kind; the kind is decided afterwards, on the
+// descriptor. A missing or dangling path is 404, a path that is not a folder
+// (an intermediate component, a file, a FIFO, a socket) is 400, an
+// inaccessible one is 403 — the mapping the listing has always given.
 async function openListedDirectory(
   handle: ProjectHandle,
   dirRelative: string,
 ): Promise<FileHandle> {
   const parts = checkPath(dirRelative);
+  let directory: FileHandle;
   try {
-    return await openBelow(handle, parts, { hiddenAllowed: true });
+    directory = await openBelow(handle, parts, { hiddenAllowed: true });
   } catch (error) {
     if (error instanceof DeskError) throw error;
     if (!refusedOpen(error)) throw error;
-    if (errorCode(error) === "ENOTDIR") throw invalid("this path is not a folder");
+    if (errorCode(error) === "ENOTDIR" || errorCode(error) === "ENXIO") {
+      throw invalid("this path is not a folder");
+    }
     if (errorCode(error) === "EACCES") throw forbiddenError("this folder is not accessible");
     throw notFound("this folder does not exist");
   }
+  const info = fstatSync(directory.fd);
+  if (!info.isDirectory()) {
+    await directory.close();
+    throw invalid("this path is not a folder");
+  }
+  return directory;
 }
 
-// Opens the parent directory of an entry a write acts on. A parent that is
-// gone, not a folder, or inaccessible answers `missing`, the 404 the checks
-// have always given for that shape. `hiddenAllowed` keeps removal by alias
-// working: removing is allowed where serving and writing are not.
+// Opens the parent directory of an entry a write acts on. The judgment runs
+// before the kind is decided: a parent whose target is outside the project
+// answers the judge's 403 whatever the target is; a parent that is gone,
+// not a folder, a socket, or inaccessible answers `missing`, the 404 the
+// checks have always given for that shape. `hiddenAllowed` keeps removal by
+// alias working: removing is allowed where serving and writing are not.
 async function openParentDirectory(
   handle: ProjectHandle,
   dirRelative: string,
@@ -178,8 +194,9 @@ async function openParentDirectory(
   options: { hiddenAllowed?: boolean } = {},
 ): Promise<FileHandle> {
   const parts = checkPath(dirRelative);
+  let parent: FileHandle;
   try {
-    return await openBelow(handle, parts, {
+    parent = await openBelow(handle, parts, {
       onHidden: hiddenWriteAnswer,
       ...options,
     });
@@ -188,12 +205,19 @@ async function openParentDirectory(
     if (!refusedOpen(error)) throw error;
     throw missing;
   }
+  const info = fstatSync(parent.fd);
+  if (!info.isDirectory()) {
+    await parent.close();
+    throw missing;
+  }
+  return parent;
 }
 
-// Opens one project file, judged through its descriptor. A name that is gone,
-// stops mid-path, or cannot be opened answers 404 — what the checks have
-// always answered when `stat` failed — and a link that leaves the project
-// answers 403 when its target exists and can be opened.
+// Opens one project file, judged through its descriptor. A name that is
+// gone, stops mid-path, is too long, or cannot be opened answers 404 — what
+// the checks have always answered when `stat` failed — an entry that exists
+// but is not a file (a socket, like a FIFO) answers 400, and a link that
+// leaves the project answers 403 when its target exists and can be opened.
 function openVerifiedFileDescriptor(handle: ProjectHandle, relative: string): number {
   if (relative === "") throw invalid("the project root is not a file");
   const parts = checkPath(relative);
@@ -203,6 +227,7 @@ function openVerifiedFileDescriptor(handle: ProjectHandle, relative: string): nu
   } catch (error) {
     if (error instanceof DeskError) throw error;
     if (!refusedOpen(error)) throw error;
+    if (errorCode(error) === "ENXIO") throw invalid("this path is not a file");
     throw notFound("this file does not exist");
   }
 }
@@ -219,46 +244,6 @@ async function entryAt(parentFd: number, name: string, relative: string): Promis
   });
 }
 
-// Removes one directory through its own descriptor: the entries are read
-// through the descriptor, each child directory is opened with
-// `O_DIRECTORY | O_NOFOLLOW` — a link is unlinked, never entered — and the
-// directory itself is removed through its parent's descriptor, whose last
-// component the kernel never follows. Nothing outside the tree is ever listed
-// or removed, and an entry that disappears mid-walk is already gone.
-async function removeDirectory(parentFd: number, name: string): Promise<void> {
-  let directory: FileHandle | null = null;
-  let entryChanged = false;
-  try {
-    directory = await open(fdPath(parentFd, name), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
-  } catch (error) {
-    if (errorCode(error) === "EACCES") {
-      throw forbiddenError("this folder is not accessible");
-    }
-    if (!refusedOpen(error)) throw error;
-    // The entry stopped being a directory (or is gone): what sits at the
-    // name now is a link or a file, which the final unlink removes.
-    if (errorCode(error) !== "ENOENT") entryChanged = true;
-  }
-  if (directory !== null) {
-    try {
-      const entries: Dirent[] = await readdir(fdPath(directory.fd), { withFileTypes: true });
-      for (const entry of entries) {
-        if (entry.isDirectory()) {
-          await removeDirectory(directory.fd, entry.name);
-        } else {
-          // A symlink at a child name is the entry that disappears.
-          await unlinkIgnoringMissing(fdPath(directory.fd, entry.name));
-        }
-      }
-    } finally {
-      await directory.close();
-    }
-  }
-  if (directory !== null || entryChanged) {
-    await unlinkIgnoringMissing(fdPath(parentFd, name), { directory: directory !== null });
-  }
-}
-
 async function unlinkIgnoringMissing(
   path: string,
   options: { directory?: boolean } = {},
@@ -271,14 +256,105 @@ async function unlinkIgnoringMissing(
   }
 }
 
-// The smallest seam needed to drive a rename failure in tests; production uses
-// the real `fs/promises` function.
+// The smallest seams needed to drive failures in tests; production uses the
+// real `fs/promises` functions. The removal seam (`unlink`, `rmdir`) exists
+// so a test can change an entry's kind at the exact moment the walk reaches
+// the final removal.
 export interface FileServiceDependencies {
   rename?: (oldPath: PathLike, newPath: PathLike) => Promise<void>;
+  unlink?: (path: PathLike) => Promise<void>;
+  rmdir?: (path: PathLike) => Promise<void>;
 }
 
 export function createFileService(dependencies: FileServiceDependencies = {}): FileService {
   const renameFile = dependencies.rename ?? rename;
+  const unlinkEntry = dependencies.unlink ?? unlink;
+  const removeDirectoryEntry = dependencies.rmdir ?? rmdir;
+
+  // The parent directory each staged record holds from its stage to its
+  // commit or discard, keyed by the record inside the service so the exported
+  // `StagedUpload` shape stays plain. An entry is deleted exactly when its
+  // handle has been closed — the commit and the discard both do that — so a
+  // discard after a commit, or a second discard, is a no-op, and a commit
+  // refusal can still remove the temporary file through the held descriptor.
+  const heldParents = new WeakMap<StagedUpload, FileHandle>();
+
+  // The final removal of one entry through its parent's pinned descriptor,
+  // tolerant of the entry changing kind between the walk and this call:
+  // `rmdir` answering ENOTDIR means a link or a regular file sits at the
+  // name now, and that entry is what disappears (it is unlinked); `unlink`
+  // answering EISDIR means a directory sits there now, and the walk runs
+  // once more before removing it. The flip-flop is bounded; past the bound
+  // the answer is the Desk 409, never a raw error. ENOENT stays ignored.
+  const MAX_REMOVAL_ATTEMPTS = 4;
+
+  async function removeEntryFinal(
+    parentFd: number,
+    name: string,
+    expectDirectory: boolean,
+    attempt = 0,
+  ): Promise<void> {
+    if (attempt >= MAX_REMOVAL_ATTEMPTS) {
+      throw conflict("this entry changed while it was being removed");
+    }
+    try {
+      if (expectDirectory) await removeDirectoryEntry(fdPath(parentFd, name));
+      else await unlinkEntry(fdPath(parentFd, name));
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === "ENOENT") return;
+      if (expectDirectory && code === "ENOTDIR") {
+        return removeEntryFinal(parentFd, name, false, attempt + 1);
+      }
+      if (!expectDirectory && code === "EISDIR") {
+        await removeTree(parentFd, name, attempt + 1);
+        return;
+      }
+      throw error;
+    }
+  }
+
+  // Walks one directory and removes it through descriptors. The entries are
+  // read through the descriptor, each child directory is opened with
+  // `O_DIRECTORY | O_NOFOLLOW` — a link is unlinked, never entered — and the
+  // directory itself is removed through its parent's descriptor, whose last
+  // component the kernel never follows. Nothing outside the tree is ever
+  // listed or removed; an entry that disappears mid-walk is already gone,
+  // and one that changes kind under the walk ends in `removeEntryFinal`'s
+  // Desk answer, never a raw error.
+  async function removeTree(parentFd: number, name: string, attempt = 0): Promise<void> {
+    let directory: FileHandle | null = null;
+    let entryChanged = false;
+    try {
+      directory = await open(fdPath(parentFd, name), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
+    } catch (error) {
+      if (errorCode(error) === "EACCES") {
+        throw forbiddenError("this folder is not accessible");
+      }
+      if (!refusedOpen(error)) throw error;
+      // The entry stopped being a directory (or is gone): what sits at the
+      // name now is removed by the final call below.
+      if (errorCode(error) !== "ENOENT") entryChanged = true;
+    }
+    if (directory !== null) {
+      try {
+        const entries: Dirent[] = await readdir(fdPath(directory.fd), { withFileTypes: true });
+        for (const entry of entries) {
+          if (entry.isDirectory()) {
+            await removeTree(directory.fd, entry.name, attempt);
+          } else {
+            // A symlink at a child name is the entry that disappears.
+            await removeEntryFinal(directory.fd, entry.name, false, attempt);
+          }
+        }
+      } finally {
+        await directory.close();
+      }
+    }
+    if (directory !== null || entryChanged) {
+      await removeEntryFinal(parentFd, name, directory !== null, attempt);
+    }
+  }
 
   // The bytes of one part. A failure while reading them is the multipart
   // parser's (it destroys the part's stream when the body is incomplete or
@@ -301,7 +377,9 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
   // Validates one part and writes it to a temporary file next to its target,
   // through the pinned parent directory. Nothing becomes visible here:
   // `commitUploads` renames the whole request into place, so a later part's
-  // failure can still discard this one.
+  // failure can still discard this one. The parent descriptor stays open past
+  // the return, held for the commit or the discard; every failure path on the
+  // way closes it.
   async function stageUploaded(
     handle: ProjectHandle,
     dirRelative: string,
@@ -364,70 +442,92 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
         await unlinkIgnoringMissing(fdPath(parent.fd, temp)).catch(() => {});
         throw error;
       }
-      return {
+      const record: StagedUpload = {
         relative: joinRelative(dirRelative, filename),
         filename,
         directory: dirRelative,
         temp,
         size: written,
       };
-    } finally {
-      await parent.close();
+      heldParents.set(record, parent);
+      return record;
+    } catch (error) {
+      await parent.close().catch(() => {});
+      throw error;
     }
   }
 
-  async function discardUploads(
-    handle: ProjectHandle,
-    staged: readonly StagedUpload[],
-  ): Promise<void> {
-    await Promise.all(
-      staged.map(async (upload) => {
-        try {
-          const parent = await openParentDirectory(
-            handle,
-            upload.directory,
-            notFound("this folder does not exist"),
-            { hiddenAllowed: true },
-          );
-          try {
-            await unlinkIgnoringMissing(fdPath(parent.fd, upload.temp));
-          } finally {
-            await parent.close();
-          }
-        } catch {
-          // Best effort, as `rm force` was: an undiscardable part stays a
-          // `.part` file beside its target.
-        }
-      }),
-    );
+  // Removes the temporary files through the descriptors their records hold.
+  // A record whose handle is already consumed (a discard after a commit, or a
+  // second discard) is a no-op. Best effort, as `rm force` was: an
+  // undiscardable part stays a `.part` file beside its target.
+  async function discardUploads(staged: readonly StagedUpload[]): Promise<void> {
+    for (const upload of staged) {
+      const parent = heldParents.get(upload);
+      if (parent === undefined) continue;
+      heldParents.delete(upload);
+      try {
+        await unlinkIgnoringMissing(fdPath(parent.fd, upload.temp));
+      } catch {
+        // The part stays behind; the answer of the request is unaffected.
+      } finally {
+        await parent.close().catch(() => {});
+      }
+    }
   }
 
   // All or none: the temporary files are already written, so this only
-  // renames — through parent directories re-opened and re-judged at commit
-  // time, so nothing moves into a directory that was swapped for a link. An
-  // entry that already exists is moved aside first and put back when a later
-  // rename fails. Two parts may name the same file; renaming in request order
-  // keeps exactly one file, the last part's content, as before.
+  // renames — through the parent descriptors the stage held, judged once more
+  // at commit time. A parent whose real path no longer sits inside the
+  // project (the folder was renamed away, or a hidden entry was planted
+  // below it) refuses the whole request, and its temporary file is removed
+  // through the same descriptor before it closes: a failed upload lands
+  // nothing. An entry that already exists is moved aside first and put back
+  // when a later rename fails. Two parts may name the same file; renaming in
+  // request order keeps exactly one file, the last part's content, as before.
   async function commitUploads(
     handle: ProjectHandle,
     staged: readonly StagedUpload[],
   ): Promise<FileEntry[]> {
     const parents = new Map<string, FileHandle>();
+    const held: FileHandle[] = [];
+    const seen = new Set<number>();
+    for (const upload of staged) {
+      const parent = heldParents.get(upload);
+      if (parent === undefined) {
+        throw new Error("the staged upload has no held parent directory");
+      }
+      if (!seen.has(parent.fd)) {
+        seen.add(parent.fd);
+        held.push(parent);
+      }
+      if (!parents.has(upload.directory)) parents.set(upload.directory, parent);
+    }
     const targets: string[] = [];
+    for (const upload of staged) {
+      const key = joinRelative(upload.directory, upload.filename);
+      if (!targets.includes(key)) targets.push(key);
+    }
+    const releaseHeld = async (): Promise<void> => {
+      for (const upload of staged) heldParents.delete(upload);
+      for (const parent of held) await parent.close().catch(() => {});
+    };
     try {
-      for (const upload of staged) {
-        if (!parents.has(upload.directory)) {
-          parents.set(
-            upload.directory,
-            await openParentDirectory(
-              handle,
-              upload.directory,
-              notFound("this file does not exist"),
-            ),
-          );
+      // The judgment runs before anything moves. A refusal removes every
+      // temporary file through the descriptor it was staged through, so the
+      // user's folder keeps no `.part` file from a refused commit.
+      try {
+        for (const parent of held) {
+          judgeDescriptor(handle, parent.fd, { onHidden: hiddenWriteAnswer });
         }
-        const key = joinRelative(upload.directory, upload.filename);
-        if (!targets.includes(key)) targets.push(key);
+      } catch (error) {
+        for (const upload of staged) {
+          const heldParent = heldParents.get(upload);
+          if (heldParent !== undefined) {
+            await unlinkIgnoringMissing(fdPath(heldParent.fd, upload.temp)).catch(() => {});
+          }
+        }
+        throw error;
       }
       const backups = new Map<string, string | null>();
       try {
@@ -450,7 +550,8 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
         }
       } catch (error) {
         // Nothing may land: put the original entries back, delete what this
-        // request already renamed into place, and drop every temporary file.
+        // request already renamed into place, and drop every temporary file
+        // through the descriptor it was staged through.
         for (const target of [...targets].reverse()) {
           const [directory, filename] = splitTarget(target);
           const parent = parents.get(directory) as FileHandle;
@@ -464,8 +565,10 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
           }
         }
         for (const upload of staged) {
-          const parent = parents.get(upload.directory) as FileHandle;
-          await unlinkIgnoringMissing(fdPath(parent.fd, upload.temp)).catch(() => {});
+          const heldParent = heldParents.get(upload);
+          if (heldParent !== undefined) {
+            await unlinkIgnoringMissing(fdPath(heldParent.fd, upload.temp)).catch(() => {});
+          }
         }
         const code = errorCode(error);
         if (code === "ENOENT") throw notFound("this file does not exist");
@@ -488,7 +591,7 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
         }),
       );
     } finally {
-      for (const parent of parents.values()) await parent.close().catch(() => {});
+      await releaseHeld();
     }
   }
 
@@ -605,10 +708,10 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
         const info = await lstatOrNull(fdPath(parent.fd, name));
         if (info === null) throw missing;
         if (info.isDirectory()) {
-          await removeDirectory(parent.fd, name);
+          await removeTree(parent.fd, name);
         } else {
           // A link is what disappears, never its target.
-          await unlinkIgnoringMissing(fdPath(parent.fd, name));
+          await removeEntryFinal(parent.fd, name, false);
         }
       } finally {
         await parent.close();

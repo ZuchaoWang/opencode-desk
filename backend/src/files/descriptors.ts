@@ -13,12 +13,27 @@ import { isHiddenEntry, isInside } from "./paths.js";
 // stays inside the project is followed (the specification allows it); a link
 // that leaves it is closed and refused. Because the descriptor is what is
 // used, a name swapped while the request runs cannot redirect the work.
+//
+// Every component — the last one included — is opened as a file is opened
+// (`O_RDONLY | O_NONBLOCK`, no `O_DIRECTORY`), and the caller decides the
+// kind afterwards with `fstat`. An open cannot tell an outside directory
+// from an outside file before the judgment, and the judgment must be what
+// answers for both (403), so no route reveals the kind of an outside path.
 
 // The open below the project failed because the name stopped naming a usable
 // entry: gone (`ENOENT`), a component that is not a directory or a link loop
-// (`ENOTDIR`/`ELOOP`), or one `desk` cannot open (`EACCES`). None of these is
-// a server fault; the caller maps them to the answer its route gives today.
-const REFUSED_OPEN_CODES = new Set(["ENOENT", "ENOTDIR", "ELOOP", "EACCES"]);
+// (`ENOTDIR`/`ELOOP`), one `desk` cannot open (`EACCES`), an entry the open
+// in file mode cannot serve (`ENXIO`, a socket), or a name too long for the
+// filesystem (`ENAMETOOLONG`). None of these is a server fault; the caller
+// maps them to the answer its route gives today.
+const REFUSED_OPEN_CODES = new Set([
+  "ENOENT",
+  "ENOTDIR",
+  "ELOOP",
+  "EACCES",
+  "ENXIO",
+  "ENAMETOOLONG",
+]);
 
 export function refusedOpen(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException).code;
@@ -31,11 +46,12 @@ export function forbidden(): DeskError {
 
 // Judged containment for what an open below the project produced: inside the
 // project's real path, and free of hidden entries in the remainder unless the
-// caller allows them (a listing or a removal by alias).
-function judge(
+// caller allows them (a listing or a removal by alias). Exported for the
+// upload commit, which re-judges a parent descriptor it held from the stage.
+export function judgeDescriptor(
   project: ProjectHandle,
   fd: number,
-  options: { hiddenAllowed?: boolean; onHidden?: () => DeskError },
+  options: { hiddenAllowed?: boolean; onHidden?: () => DeskError } = {},
 ): void {
   const real = readlinkSync(fdPath(fd));
   if (!isInside(project.realPath, real)) throw forbidden();
@@ -47,9 +63,11 @@ function judge(
   }
 }
 
-// Opens `parts` below the project as a chain of directories, following links,
-// and judges the descriptor that was produced. Every intermediate descriptor
-// is closed; a failed judgment closes the produced one too.
+// Opens `parts` below the project as a chain, following links, and judges the
+// descriptor the chain produced. Every component is opened in file mode, so
+// the judgment — not the open — decides what an outside path is worth; the
+// caller then decides the kind with `fstat`. Every intermediate descriptor is
+// closed; a failed judgment closes the produced one too.
 export async function openBelow(
   project: ProjectHandle,
   parts: readonly string[],
@@ -59,17 +77,18 @@ export async function openBelow(
   const opened: FileHandle[] = [];
   try {
     if (parts.length === 0) {
-      // The project root itself: a fresh descriptor for the pinned directory.
+      // The project root itself: a fresh descriptor for the pinned directory,
+      // which is a directory by construction.
       const handle = await open(fdPath(project.fd), C.O_RDONLY | C.O_DIRECTORY);
       opened.push(handle);
       current = handle.fd;
     }
     for (const part of parts) {
-      const handle = await open(fdPath(current, part), C.O_RDONLY | C.O_DIRECTORY);
+      const handle = await open(fdPath(current, part), C.O_RDONLY | C.O_NONBLOCK);
       opened.push(handle);
       current = handle.fd;
     }
-    judge(project, current, options);
+    judgeDescriptor(project, current, options);
     const last = opened.pop();
     if (last === undefined) throw new Error("an empty path was opened below a project");
     for (const handle of opened) await handle.close().catch(() => {});
@@ -83,9 +102,10 @@ export async function openBelow(
 // The file twin of `openBelow`, synchronous and ending in a raw descriptor:
 // the descriptor travels to `createReadStream`, which owns it and closes it,
 // so it must not sit in a `FileHandle` whose garbage collection would close
-// it a second time. The final component is opened with `O_NONBLOCK`, so a
-// FIFO that replaced the file cannot block the request; the caller checks the
-// kind on the descriptor.
+// it a second time. Every component is opened with `O_RDONLY | O_NONBLOCK`,
+// so a FIFO or a socket that replaced a component cannot block the request
+// (a socket answers `ENXIO` here); the caller checks the kind on the
+// descriptor after the judgment.
 export function openFileBelow(
   project: ProjectHandle,
   parts: readonly string[],
@@ -94,14 +114,12 @@ export function openFileBelow(
   let current = project.fd;
   const opened: number[] = [];
   try {
-    for (const [index, part] of parts.entries()) {
-      const last = index === parts.length - 1;
-      const flags = last ? C.O_RDONLY | C.O_NONBLOCK : C.O_RDONLY | C.O_DIRECTORY;
-      const fd = openSync(fdPath(current, part), flags);
+    for (const part of parts) {
+      const fd = openSync(fdPath(current, part), C.O_RDONLY | C.O_NONBLOCK);
       opened.push(fd);
       current = fd;
     }
-    judge(project, current, { onHidden });
+    judgeDescriptor(project, current, { onHidden });
     const last = opened.pop();
     if (last === undefined) throw new Error("an empty path was opened below a project");
     for (const fd of opened) closeSync(fd);

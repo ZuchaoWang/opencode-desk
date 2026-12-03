@@ -13,12 +13,7 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
-import {
-  closeProject,
-  openProject,
-  type ProjectHandle,
-  type ProjectService,
-} from "../projects/service.js";
+import { closeProject, openProject, type ProjectHandle } from "../projects/service.js";
 import type { FileService, StagedUpload } from "./service.js";
 
 // Called after every successful write, so the Git snapshot of the project can
@@ -30,7 +25,6 @@ export type FileHooks = {
 
 export interface FileRoutesOptions {
   files: FileService;
-  projects: ProjectService;
   hooks: FileHooks;
   maxUploadBytes: number;
   maxUploadFiles: number;
@@ -83,7 +77,7 @@ const rawQuerySchema = z.object({ path: z.string().min(1), download: z.string().
 // through the opener — a link at the workspace or project entry is not a
 // project — and the route holds the handle until its work is done, closing it
 // in a `finally`.
-export function requireProject(request: FastifyRequest, projects: ProjectService): ProjectHandle {
+export function requireProject(request: FastifyRequest): ProjectHandle {
   const { projectId } = projectParamsSchema.parse(request.params);
   const handle = openProject(request.user, projectId);
   if (handle === null) {
@@ -110,7 +104,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
   }
 
   app.get("/api/projects/:projectId/files", async (request) => {
-    const handle = requireProject(request, opts.projects);
+    const handle = requireProject(request);
     try {
       const { path: dirRelative } = directoryQuerySchema.parse(request.query);
       const result = await opts.files.list(handle, dirRelative);
@@ -136,7 +130,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
 
   app.post("/api/projects/:projectId/files/upload", async (request, reply) => {
     const { projectId } = projectParamsSchema.parse(request.params);
-    const handle = requireProject(request, opts.projects);
+    const handle = requireProject(request);
     try {
       // The handle lives from before the first part until commit or discard
       // has run; the real path of what it pinned keys the queue.
@@ -214,7 +208,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
       request.raw.resume();
     }
     if (failure !== null) {
-      await opts.files.discardUploads(handle, staged);
+      await opts.files.discardUploads(staged);
       throw failure;
     }
     if (staged.length === 0) {
@@ -231,7 +225,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
 
   app.post("/api/projects/:projectId/files/mkdir", async (request, reply) => {
     const { projectId } = projectParamsSchema.parse(request.params);
-    const handle = requireProject(request, opts.projects);
+    const handle = requireProject(request);
     try {
       const { path: dirRelative, name } = mkdirRequestSchema.parse(request.body);
       const entry = await opts.files.mkdir(handle, dirRelative, name);
@@ -245,7 +239,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
 
   app.post("/api/projects/:projectId/files/rename", async (request) => {
     const { projectId } = projectParamsSchema.parse(request.params);
-    const handle = requireProject(request, opts.projects);
+    const handle = requireProject(request);
     try {
       const { path: relative, name } = renameRequestSchema.parse(request.body);
       const entry = await opts.files.rename(handle, relative, name);
@@ -258,7 +252,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
 
   app.delete("/api/projects/:projectId/files", async (request, reply) => {
     const { projectId } = projectParamsSchema.parse(request.params);
-    const handle = requireProject(request, opts.projects);
+    const handle = requireProject(request);
     try {
       const { path: relative } = directoryQuerySchema.parse(request.query);
       await opts.files.remove(handle, relative);
@@ -270,7 +264,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
   });
 
   app.get("/api/projects/:projectId/files/raw", async (request, reply) => {
-    const handle = requireProject(request, opts.projects);
+    const handle = requireProject(request);
     try {
       const { path: relative, download } = rawQuerySchema.parse(request.query);
       const opened = await opts.files.open(handle, relative);

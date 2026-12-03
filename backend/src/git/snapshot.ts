@@ -1024,8 +1024,13 @@ export async function catchUp(user: UserContext, log: SnapshotLog = consoleLog):
   let names: string[];
   try {
     const entries = await readdir(fdPath(workspace), { withFileTypes: true });
+    // Directories, and the names that claim to be ones: a symlink at a
+    // project entry reaches the open below, which refuses it with one
+    // warning instead of the listing quietly dropping it.
     names = entries
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+      .filter(
+        (entry) => !entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink()),
+      )
       .map((entry) => entry.name);
   } catch (error) {
     // The cause code only: the error's message embeds the absolute path.
@@ -1035,9 +1040,18 @@ export async function catchUp(user: UserContext, log: SnapshotLog = consoleLog):
   }
   try {
     for (const name of names) {
-      // The project entry is opened through the workspace descriptor: a link
-      // at a project entry is not a project and is skipped.
-      const project = openSync(fdPath(workspace, name), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
+      // The project entry is opened through the workspace descriptor. A link
+      // at a project entry (`ENOTDIR` here, `ELOOP` when it loops), a project
+      // deleted between the listing and this open (`ENOENT`), and one `desk`
+      // cannot open (`EACCES`) each skip that one project — the pass goes on,
+      // exactly as an unreadable project below does.
+      let project: number;
+      try {
+        project = openSync(fdPath(workspace, name), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
+      } catch (error) {
+        log.warn(`catch-up: cannot read ${name} (${causeOf(error)})`);
+        continue;
+      }
       let contents: string[];
       try {
         contents = await readdir(fdPath(project));
