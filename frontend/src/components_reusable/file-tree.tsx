@@ -6,7 +6,7 @@
 import type { FileEntry } from "@desk/contract";
 import { Button, Menu, Modal, Stack, TextInput } from "@mantine/core";
 import { IconChevronRight, IconDots, IconFile, IconFolder } from "@tabler/icons-react";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useRef, useState } from "react";
 import { useDeleteEntryMutation, useFilesQuery, useRenameEntryMutation } from "../api/deskApi";
 import { useCopy } from "../hooks/use-copy";
 import { useTranslation } from "../hooks/use-language";
@@ -56,6 +56,10 @@ export function errorLabel(error: unknown, fallback: string): string {
   return typeof message === "string" && message !== "" ? message : fallback;
 }
 
+// The row's menu trigger, kept by path so a closed dialog can hand the
+// keyboard back to the row it came from.
+type Triggers = Map<string, HTMLButtonElement>;
+
 function DirNode({
   projectId,
   path,
@@ -63,12 +67,14 @@ function DirNode({
   selectedPath,
   onOpen,
   onDialog,
+  triggers,
   copy,
   isRoot,
 }: Omit<TreeProps, "onPreviewPathChanged"> & {
   path: string;
   depth: number;
   onDialog: (dialog: Dialog) => void;
+  triggers: Triggers;
   copy: (text: string) => void;
   isRoot: boolean;
 }) {
@@ -137,7 +143,15 @@ function DirNode({
               </button>
               <Menu withinPortal position="bottom-end">
                 <Menu.Target>
-                  <button type="button" className={styles.rowMenuButton} aria-label={t("Actions")}>
+                  <button
+                    type="button"
+                    className={styles.rowMenuButton}
+                    aria-label={t("Actions")}
+                    ref={(button) => {
+                      if (button === null) triggers.delete(entry.path);
+                      else triggers.set(entry.path, button);
+                    }}
+                  >
                     <IconDots size={15} aria-hidden="true" />
                   </button>
                 </Menu.Target>
@@ -164,6 +178,7 @@ function DirNode({
                 selectedPath={selectedPath}
                 onOpen={onOpen}
                 onDialog={onDialog}
+                triggers={triggers}
                 copy={copy}
                 isRoot={false}
               />
@@ -179,6 +194,18 @@ export function FileTree({ projectId, selectedPath, onOpen, onPreviewPathChanged
   const { t } = useTranslation();
   const { copied, copy } = useCopy();
   const [dialog, setDialog] = useState<Dialog | null>(null);
+  const triggers = useRef<Triggers>(new Map());
+
+  // The dialog hands the keyboard back to the row's menu trigger once it is
+  // gone; after a successful rename or delete the row itself is gone, and the
+  // focus simply stays where the browser puts it.
+  const closeDialog = () => {
+    const path = dialog?.entry.path;
+    setDialog(null);
+    if (path !== undefined) {
+      requestAnimationFrame(() => triggers.current.get(path)?.focus());
+    }
+  };
 
   return (
     <div className={styles.tree}>
@@ -189,6 +216,7 @@ export function FileTree({ projectId, selectedPath, onOpen, onPreviewPathChanged
         selectedPath={selectedPath}
         onOpen={onOpen}
         onDialog={setDialog}
+        triggers={triggers.current}
         copy={copy}
         isRoot
       />
@@ -199,7 +227,7 @@ export function FileTree({ projectId, selectedPath, onOpen, onPreviewPathChanged
           dialog={dialog}
           openPath={selectedPath}
           onPreviewPathChanged={onPreviewPathChanged}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
         />
       ) : (
         <DeleteDialog
@@ -207,7 +235,7 @@ export function FileTree({ projectId, selectedPath, onOpen, onPreviewPathChanged
           dialog={dialog}
           openPath={selectedPath}
           onPreviewPathChanged={onPreviewPathChanged}
-          onClose={() => setDialog(null)}
+          onClose={closeDialog}
         />
       )}
     </div>
@@ -258,7 +286,9 @@ function RenameDialog({
           label={t("New name")}
           value={name}
           maxLength={255}
-          autoFocus
+          // Mantine's focus trap looks for this attribute on open; a plain
+          // autoFocus attribute is ignored and focus lands on the close button.
+          data-autofocus
           onChange={(event) => setName(event.currentTarget.value)}
         />
         {problem !== null ? <p className={styles.dialogError}>{problemLabel(problem, t)}</p> : null}
@@ -318,7 +348,8 @@ function DeleteDialog({
           </p>
         ) : null}
         <div className={styles.dialogActions}>
-          <Button variant="subtle" onClick={onClose}>
+          {/* Focus starts on the safe action: a stray Enter cannot delete. */}
+          <Button variant="subtle" onClick={onClose} data-autofocus>
             {t("Cancel")}
           </Button>
           <Button color="red" disabled={mutation.isLoading} onClick={() => void confirm()}>

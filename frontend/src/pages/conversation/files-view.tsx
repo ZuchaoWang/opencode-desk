@@ -170,7 +170,8 @@ function NewFolderButton({ projectId }: { projectId: string }) {
               label={t("Folder name")}
               value={name}
               maxLength={255}
-              autoFocus
+              // Mantine's focus trap looks for this attribute on open.
+              data-autofocus
               onChange={(event) => setName(event.currentTarget.value)}
             />
             {problem !== null ? (
