@@ -135,11 +135,16 @@ function NewFolderButton({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [problem, setProblem] = useState<EntryNameProblem | null>(null);
+  const trigger = useRef<HTMLButtonElement | null>(null);
 
+  // The dialog hands the keyboard back to its trigger once it is gone, as the
+  // rename and delete dialogs do. The modal is still mounted in this handler,
+  // so the focus moves in the next frame.
   const close = () => {
     setOpen(false);
     setName("");
     setProblem(null);
+    requestAnimationFrame(() => trigger.current?.focus());
   };
 
   const submit = async (event: FormEvent) => {
@@ -160,7 +165,12 @@ function NewFolderButton({ projectId }: { projectId: string }) {
 
   return (
     <>
-      <button type="button" className={files.treeButton} onClick={() => setOpen(true)}>
+      <button
+        ref={trigger}
+        type="button"
+        className={files.treeButton}
+        onClick={() => setOpen(true)}
+      >
         {t("New folder")}
       </button>
       {open ? (
