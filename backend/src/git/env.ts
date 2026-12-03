@@ -27,6 +27,10 @@ export function gitEnvironment(): Record<string, string> {
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_ATTR_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
+    // No project-controlled command may be launched for output: a pager only
+    // runs on a terminal, but neither variable is inherited from the backend.
+    GIT_PAGER: "cat",
+    GIT_EDITOR: ":",
     GIT_AUTHOR_NAME: "OpenCode Desk",
     GIT_AUTHOR_EMAIL: "desk@localhost",
     GIT_COMMITTER_NAME: "OpenCode Desk",

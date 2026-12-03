@@ -27,7 +27,10 @@ function label(projectDir: string): string {
 }
 
 // Every command runs with hooks disabled and without project-controlled
-// Git behaviour (signing, background maintenance, filesystem monitors).
+// Git behaviour (signing, background maintenance, filesystem monitors, an
+// editor or a pager), and never starts a project-defined filter. Filters are
+// also neutralized per repository in `filterOverrides`; the pager and editor
+// variables are set in `gitEnvironment`.
 const HARDENING_FLAGS = [
   "-c",
   "core.hooksPath=/dev/null",
@@ -36,10 +39,21 @@ const HARDENING_FLAGS = [
   "-c",
   "gc.auto=0",
   "-c",
+  "maintenance.auto=false",
+  "-c",
   "core.fsmonitor=false",
   "-c",
   "core.untrackedCache=false",
+  "-c",
+  "core.editor=:",
+  "-c",
+  "commit.verbose=false",
 ];
+
+// The configuration keys a project could use to make Git run a command while
+// it reads or writes working files.
+const FILTER_KEY = /^filter\..*\.(clean|smudge|process|required)$/;
+const FILTER_KEY_QUERY = "^filter\\..*\\.(clean|smudge|process|required)$";
 
 const GIT_TIMEOUT_MS = 60_000;
 const GIT_MAX_BUFFER = 16 * 1024 * 1024;
@@ -50,12 +64,15 @@ interface GitResult {
   stderr: string;
 }
 
-async function runGit(cwd: string, args: string[]): Promise<GitResult> {
+async function runGit(cwd: string, args: string[], extraFlags: string[] = []): Promise<GitResult> {
   try {
     const { stdout, stderr } = await execFileAsync(
       "git",
       [
+        // No pager and no editor, whatever the configuration says.
+        "--no-pager",
         ...HARDENING_FLAGS,
+        ...extraFlags,
         // The workspace belongs to the user account, the backend to the desk
         // account, and Git refuses a repository owned by someone else. This
         // process is the sandbox, so the project directory it runs in is
@@ -86,6 +103,38 @@ async function runGit(cwd: string, args: string[]): Promise<GitResult> {
       stderr: failure.stderr ?? failure.message ?? "",
     };
   }
+}
+
+// Every filter key the repository's effective configuration defines, turned
+// into `-c` arguments that disable it. The configuration is read before it is
+// replaced below, so this covers a filter a project planted, and it stays the
+// guard if the replacement ever fails or is raced: a clean filter runs during
+// `git add` and during the index refresh inside `git commit`. Reading the keys
+// runs no project command; a parse error simply leaves the list empty, and the
+// replacement of `.git/config` carries that case.
+async function filterOverrides(projectDir: string): Promise<string[]> {
+  const read = await runGit(projectDir, [
+    "config",
+    "--null",
+    "--no-type",
+    "--get-regexp",
+    FILTER_KEY_QUERY,
+  ]);
+  if (read.code !== 0) return [];
+  const keys = new Set<string>();
+  // Each record is `key\nvalue\0`; a subsection may contain a space, so the
+  // key ends at the first newline rather than at the first space.
+  for (const record of read.stdout.split("\0")) {
+    const end = record.indexOf("\n");
+    const key = end === -1 ? record : record.slice(0, end);
+    if (FILTER_KEY.test(key)) keys.add(key);
+  }
+  const flags: string[] = [];
+  // Sorted, so the command line for one repository is always the same.
+  for (const key of [...keys].sort()) {
+    flags.push("-c", key.endsWith(".required") ? `${key}=false` : `${key}=`);
+  }
+  return flags;
 }
 
 function lstatOrNull(path: string): Stats | null {
@@ -192,25 +241,51 @@ async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog)
       return false;
     }
 
+    // Read the filter keys a project planted before replacing the
+    // configuration, then keep them disabled for every command of this
+    // snapshot.
+    const filters = await filterOverrides(projectDir);
+
     // Rewrite the configuration before the first command so a planted
     // `.git/config` cannot affect this snapshot.
     await writeRepoConfig(gitDir);
 
-    const add = await runGit(projectDir, ["add", "-A"]);
+    const add = await runGit(projectDir, ["add", "-A"], filters);
     if (add.code !== 0) {
       // The stderr carries absolute paths; the step and the exit status are
       // the evidence a log line keeps.
       log.warn(`snapshot: git add failed for ${name} (exit ${add.code})`);
       return false;
     }
-    const status = await runGit(projectDir, ["status", "--porcelain"]);
-    if (status.code !== 0) {
-      log.warn(`snapshot: git status failed for ${name} (exit ${status.code})`);
+
+    // Whether anything changed is decided from the index alone: the tree the
+    // index produces against the tree of HEAD. Both are pure index reads.
+    // `git status` would refresh the index and could run a project-defined
+    // filter, so it is never used.
+    const tree = await runGit(projectDir, ["write-tree"], filters);
+    if (tree.code !== 0) {
+      log.warn(`snapshot: git write-tree failed for ${name} (exit ${tree.code})`);
       return false;
     }
-    if (status.stdout.trim() === "") return false;
+    const treeId = tree.stdout.trim();
+    const head = await runGit(projectDir, ["rev-parse", "--verify", "-q", "HEAD^{tree}"], filters);
+    if (head.code === 0) {
+      if (treeId === head.stdout.trim()) return false;
+    } else {
+      // No commit yet. An empty index is a project with nothing to record.
+      const index = await runGit(projectDir, ["ls-files", "--stage"], filters);
+      if (index.code !== 0) {
+        log.warn(`snapshot: git ls-files failed for ${name} (exit ${index.code})`);
+        return false;
+      }
+      if (index.stdout.trim() === "") return false;
+    }
 
-    const commit = await runGit(projectDir, ["commit", "-q", "-m", `Desk snapshot: ${reason}`]);
+    const commit = await runGit(
+      projectDir,
+      ["commit", "-q", "-m", `Desk snapshot: ${reason}`],
+      filters,
+    );
     if (commit.code !== 0) {
       log.warn(`snapshot: git commit failed for ${name} (exit ${commit.code})`);
       return false;
