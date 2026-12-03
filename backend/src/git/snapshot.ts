@@ -97,6 +97,10 @@ interface PrivateRepo {
   dir: string;
   workTree: string;
   realGitDir: string;
+  // The project directory's descriptor runSnapshot opened, under which the
+  // repository was inspected. Every Git command inherits it as its last
+  // descriptor, and the rules grant the project through it, never by name.
+  rootFd: number;
 }
 
 // A Git step that failed. The step name and the exit status (or the errno of
@@ -123,18 +127,24 @@ interface SpawnOptions {
 function spawnGit(
   gitDir: string,
   workTree: string,
+  rootFd: number,
   args: string[],
   environment: Record<string, string>,
   options: SpawnOptions = {},
 ): Promise<GitResult> {
   return new Promise((resolvePromise) => {
-    const extraFds = options.extraFds ?? [];
+    const inputFds = options.extraFds ?? [];
+    // The project descriptor comes after the command's input descriptors, so
+    // the numbers hash-object reads (`/proc/self/fd/${3 + index}`) do not
+    // move: the child sees it as fd 3 + inputFds.length, and the rules grant
+    // that descriptor, never the project's name.
+    const extraFds = [...inputFds, rootFd];
     // Git runs confined to this project and this snapshot's private
     // repository. The environment, the working directory, the descriptors,
     // and the command line below are unchanged.
     const command = [
       confineProgram(),
-      ...confineArguments(gitConfinementRules(workTree, gitDir)),
+      ...confineArguments(gitConfinementRules(3 + inputFds.length, gitDir)),
       "git",
       ...HARDENING_FLAGS,
       `--git-dir=${gitDir}`,
@@ -201,7 +211,7 @@ function runPrivate(
   args: string[],
   options: SpawnOptions = {},
 ): Promise<GitResult> {
-  return spawnGit(repo.dir, repo.workTree, args, privateEnvironment(repo), options);
+  return spawnGit(repo.dir, repo.workTree, repo.rootFd, args, privateEnvironment(repo), options);
 }
 
 async function runPrivateStep(
@@ -818,7 +828,7 @@ async function snapshotInRepository(
   const name = label(workTree);
   const privateDir = await createPrivateRepo(gitFd);
   try {
-    const repo: PrivateRepo = { dir: privateDir, workTree, realGitDir: gitDir };
+    const repo: PrivateRepo = { dir: privateDir, workTree, realGitDir: gitDir, rootFd };
 
     // The index's own modification time decides the racy entries.
     const indexTime = await lstatOrNullChain(gitFd, [INDEX]);

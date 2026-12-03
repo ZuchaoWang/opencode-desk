@@ -21,10 +21,12 @@ const PROGRAM = join(
 // when it exists, so the same rules serve hosts that differ here.
 const SYSTEM_DIRECTORIES = ["/usr", "/lib", "/lib64", "/bin", "/sbin"];
 
-export type ConfineFlag = "--rx" | "--ro" | "--rw" | "--sock";
+export type ConfineFlag = "--rx" | "--ro" | "--ro-fd" | "--rw" | "--sock";
 
 export interface ConfineRule {
   flag: ConfineFlag;
+  // For `--ro-fd`, the descriptor number as the confined child sees it; for
+  // the path flags, the granted path.
   path: string;
 }
 
@@ -48,11 +50,15 @@ function existingRules(flag: ConfineFlag, paths: string[]): ConfineRule[] {
 
 // A snapshot's Git commands read the project and its own private repository,
 // write only that repository, and need /dev/null and (for the timezone) the
-// local timezone file.
-export function gitConfinementRules(projectDir: string, privateDir: string): ConfineRule[] {
+// local timezone file. The project is granted through the descriptor the
+// caller holds on its directory, as the child sees it after the command's own
+// input descriptors, and never through its name: the rule is added on the
+// directory's inode, so a rename with a symbolic link planted at the old name
+// grants nothing.
+export function gitConfinementRules(projectFd: number, privateDir: string): ConfineRule[] {
   return [
     ...systemRules(),
-    { flag: "--ro", path: projectDir },
+    { flag: "--ro-fd", path: String(projectFd) },
     { flag: "--rw", path: privateDir },
     { flag: "--rw", path: "/dev/null" },
     ...existingRules("--ro", ["/dev/urandom", "/etc/localtime"]),

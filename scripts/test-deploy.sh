@@ -540,6 +540,32 @@ for _ in $(seq 1 30); do
   sleep 1
 done
 check "the control project's upload committed" test "${CONTROL_COUNT:-0}" = "1"
+
+# --- 5c. the project grant is a descriptor, never a path ---------------------------------
+# The rules grant the project through the descriptor Desk holds on its
+# directory, so the check runs the real confinement program as desk with the
+# same kind of grant: a directory is opened, renamed, and a symbolic link to
+# another directory is left at its old name.
+log "checking that the descriptor grant stays on its directory"
+FD_SWAP='T=/tmp/desk-fd-grant
+rm -rf "$T" && mkdir -p "$T/A" "$T/B" || exit 1
+printf "plain\n" > "$T/A/file.txt" && printf "secret\n" > "$T/B/secret.txt" || exit 1
+exec 3< "$T/A" || exit 1
+mv "$T/A" "$T/A2" && ln -s "$T/B" "$T/A" || exit 1
+P=/opt/opencode-desk/backend/dist/native/desk-confine
+if "$P" --rx /usr --ro-fd 3 -- cat "$T/A/secret.txt" >/dev/null 2>&1; then echo "the secret was read through the old name"; exit 1; fi
+if "$P" --rx /usr --ro-fd 3 -- ls "$T/A" >/dev/null 2>&1; then echo "the old name was listed"; exit 1; fi
+[ "$("$P" --rx /usr --ro-fd 3 -- cat "$T/A2/file.txt" 2>/dev/null)" = plain ] || { echo "the renamed directory was not readable"; exit 1; }'
+check "the descriptor grant stays on the directory after its name is replaced" exec_as desk "$FD_SWAP"
+FD_FILE='T=/tmp/desk-fd-grant-file
+rm -rf "$T" && mkdir -p "$T" || exit 1
+printf "plain\n" > "$T/file.txt" || exit 1
+exec 3< "$T/file.txt" || exit 1
+P=/opt/opencode-desk/backend/dist/native/desk-confine
+STATUS="$("$P" --rx /usr --ro-fd 3 -- touch "$T/started" >/dev/null 2>&1; echo $?)"
+[ "$STATUS" = 125 ] || { echo "the grant on a file answered exit $STATUS"; exit 1; }
+[ ! -e "$T/started" ] || { echo "the program was started on a file grant"; exit 1; }'
+check "a descriptor grant on a file is refused" exec_as desk "$FD_FILE"
 sudo -n docker rm -f "$NAME" >/dev/null
 CONTAINER_STARTED=0
 
