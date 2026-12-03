@@ -25,13 +25,15 @@ describe("initProject", () => {
     expect(await readFile(join(projectDir, ".git", "config"), "utf8")).toBe(GIT_CONFIG_CONTENT);
   });
 
-  it("rewrites a planted config and keeps existing files", async () => {
+  it("leaves an existing repository and its files alone", async () => {
     const projectDir = join(await workspace(), "default");
     await mkdir(join(projectDir, ".git"), { recursive: true });
-    await writeFile(join(projectDir, ".git", "config"), "[core]\n\thooksPath = .git/hooks\n");
+    const planted = "[core]\n\thooksPath = .git/hooks\n";
+    await writeFile(join(projectDir, ".git", "config"), planted);
     await writeFile(join(projectDir, "notes.txt"), "keep me");
     await initProject(projectDir);
-    expect(await readFile(join(projectDir, ".git", "config"), "utf8")).toBe(GIT_CONFIG_CONTENT);
+    // The backend never reads or rewrites the project's own configuration.
+    expect(await readFile(join(projectDir, ".git", "config"), "utf8")).toBe(planted);
     expect(await readFile(join(projectDir, "notes.txt"), "utf8")).toBe("keep me");
   });
 

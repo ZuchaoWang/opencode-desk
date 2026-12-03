@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -132,41 +132,39 @@ describe("snapshot", () => {
       expect(line).not.toContain(dir);
       expect(line).not.toContain("locked.txt");
     }
-    // The step and the exit status are the evidence; git's stderr, which
-    // names the file and its path, is not.
+    // The step and the cause are the evidence; git's stderr, which names the
+    // file and its path, is not. The file is opened by Desk before Git runs,
+    // so the failure is the descriptor's errno, not Git's exit status.
     expect(lines.join("\n")).toContain("git hash-object failed");
-    expect(lines.join("\n")).toMatch(/exit 128/);
+    expect(lines.join("\n")).toMatch(/EACCES/);
     warn.mockRestore();
     await chmod(join(dir, "locked.txt"), 0o644);
   });
 
-  it("rewrites a planted .git/config to the fixed content", async () => {
+  it("leaves the project's own .git/config alone", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
-    writeFileSync(
-      join(dir, ".git", "config"),
-      "[core]\n\thooksPath = .git/hooks\n[alias]\n\tjunk = !touch planted\n",
-    );
+    const planted = "[core]\n\thooksPath = .git/hooks\n[alias]\n\tjunk = !touch planted\n";
+    writeFileSync(join(dir, ".git", "config"), planted);
     await writeFile(join(dir, "a.txt"), "two");
 
     expect(await snapshot(dir, "rewritten")).toBe(true);
-    const config = readFileSync(join(dir, ".git", "config"), "utf8");
-    expect(config).toBe(GIT_CONFIG_CONTENT);
-    expect(config).not.toContain("hooksPath = .git");
+    expect(readFileSync(join(dir, ".git", "config"), "utf8")).toBe(planted);
+    expect(String(git(dir, ["log", "-1", "--format=%s"]).stdout).trim()).toBe(
+      "Desk snapshot: rewritten",
+    );
   });
 
-  it("refuses a .git/config symlink instead of writing through it", async () => {
+  it("does not touch a .git/config symlink", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
     const outside = join(workspace, "config-target.txt");
     writeFileSync(outside, "keep");
     await rm(join(dir, ".git", "config"));
     await symlink(outside, join(dir, ".git", "config"));
     await writeFile(join(dir, "a.txt"), "two");
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
-    expect(await snapshot(dir, "symlinked-config")).toBe(false);
+    expect(await snapshot(dir, "symlinked-config")).toBe(true);
     expect(readFileSync(outside, "utf8")).toBe("keep");
-    expect(warn).toHaveBeenCalled();
-    warn.mockRestore();
+    expect(lstatSync(join(dir, ".git", "config")).isSymbolicLink()).toBe(true);
   });
 
   it("refuses a .git file that points elsewhere", async () => {

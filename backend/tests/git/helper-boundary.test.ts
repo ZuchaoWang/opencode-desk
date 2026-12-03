@@ -1,10 +1,19 @@
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  constants as C,
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { chmod, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
+import { publishRef, readHead } from "../../src/git/publish.js";
 import { ensureRepo, type SnapshotLog, snapshot } from "../../src/git/snapshot.js";
 
 // These tests plant one project-defined command at a time and look for the
@@ -18,14 +27,12 @@ const REAL_GIT = String(
 
 // The exact commands a snapshot may run. Anything else fails the test.
 const ALLOWED_COMMANDS = new Set([
-  "init",
   "ls-files",
   "hash-object",
   "update-index",
   "write-tree",
   "rev-parse",
   "commit-tree",
-  "update-ref",
 ]);
 
 // The hardening flags every command must carry.
@@ -41,7 +48,9 @@ const HARDENING_FLAGS = [
 ];
 
 const RECORDED_ENV = [
+  "GIT_DIR",
   "GIT_COMMON_DIR",
+  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
   "GIT_OBJECT_DIRECTORY",
   "GIT_INDEX_FILE",
   "GIT_NO_LAZY_FETCH",
@@ -92,6 +101,57 @@ async function markerPath(name: string): Promise<string> {
   return join(dir, "ran");
 }
 
+// Bytes in, bytes out: several of these tests record names that are not valid
+// UTF-8, which a string would lose.
+function gitBuffer(cwd: string, args: string[]) {
+  return spawnSync(REAL_GIT, args, { cwd, env: gitEnvironment() });
+}
+
+function trackedNames(cwd: string): Buffer[] {
+  const output = gitBuffer(cwd, ["ls-files", "-z"]).stdout as Buffer;
+  return output
+    .toString("latin1")
+    .split("\0")
+    .filter((name) => name !== "")
+    .map((name) => Buffer.from(name, "latin1"));
+}
+
+function statusClean(cwd: string): boolean {
+  return (gitBuffer(cwd, ["status", "--porcelain", "-z"]).stdout as Buffer).length === 0;
+}
+
+function treeEntryId(cwd: string, name: Buffer): string | null {
+  const output = gitBuffer(cwd, ["ls-tree", "-z", "HEAD"]).stdout as Buffer;
+  for (const record of output.toString("latin1").split("\0")) {
+    if (record === "") continue;
+    const tab = record.indexOf("\t");
+    if (tab < 0) continue;
+    if (Buffer.from(record.slice(tab + 1), "latin1").equals(name)) {
+      return record.slice(0, tab).split(" ")[2] ?? null;
+    }
+  }
+  return null;
+}
+
+function blobIdOfContent(content: string): string {
+  return String(git(workspace, ["hash-object", "--no-filters", "--stdin"], content).stdout).trim();
+}
+
+function blobIdOfFile(path: string): string {
+  return String(git(workspace, ["hash-object", "--no-filters", "--", path]).stdout).trim();
+}
+
+function looseObjectIds(cwd: string): string[] {
+  const ids: string[] = [];
+  for (const fanout of readdirSync(join(cwd, ".git", "objects"), { withFileTypes: true })) {
+    if (!fanout.isDirectory() || !/^[0-9a-f]{2}$/.test(fanout.name)) continue;
+    for (const file of readdirSync(join(cwd, ".git", "objects", fanout.name))) {
+      if (/^[0-9a-f]{38,62}$/.test(file)) ids.push(fanout.name + file);
+    }
+  }
+  return ids;
+}
+
 function commitCount(cwd: string): number {
   const result = git(cwd, ["rev-list", "--count", "HEAD"]);
   return result.status === 0 ? Number(String(result.stdout).trim()) : 0;
@@ -99,6 +159,21 @@ function commitCount(cwd: string): number {
 
 function head(cwd: string): string {
   return String(git(cwd, ["rev-parse", "HEAD"]).stdout).trim();
+}
+
+// A project's own Git follows `.git/commondir` (the `GIT_COMMON_DIR` variable
+// does not pin the reference store), so the test reads the ref file directly
+// and names the commit object to Git with the project's own object store.
+function gitObject(cwd: string, args: string[]) {
+  return spawnSync(REAL_GIT, args, {
+    cwd,
+    env: { ...gitEnvironment(), GIT_OBJECT_DIRECTORY: join(cwd, ".git", "objects") },
+    encoding: "utf8",
+  });
+}
+
+function lstatSymlink(path: string): boolean {
+  return lstatSync(path).isSymbolicLink();
 }
 
 function objectCount(cwd: string): number {
@@ -156,13 +231,16 @@ async function startWatcher(
   await new Promise<void>((ready, failed) => {
     child.stdout?.once("data", () => ready());
     child.once("error", failed);
+    child.once("exit", () => failed(new Error("the watcher exited before it was armed")));
   });
   return {
-    stop: () =>
-      new Promise<void>((done) => {
+    stop: () => {
+      if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+      return new Promise<void>((done) => {
         child.once("exit", () => done());
         child.kill("SIGTERM");
-      }),
+      });
+    },
   };
 }
 
@@ -250,6 +328,52 @@ setImmediate(function tick() {
 process.stdout.write("armed\\n");
 `;
 
+// A writer that keeps replacing a tracked file with a symlink to an outside
+// file and back, so a snapshot's check and its read are separated by the swap.
+const SWAP_FILE_WATCHER = `
+const fs = require("node:fs");
+const [file, target] = process.argv.slice(1);
+let stopped = false;
+let count = 0;
+process.on("SIGTERM", () => { stopped = true; });
+setImmediate(function tick() {
+  if (stopped) process.exit(0);
+  count += 1;
+  try {
+    fs.rmSync(file, { force: true });
+    if (count % 2 === 1) fs.writeFileSync(file, "local " + count + "\\n");
+    else fs.symlinkSync(target, file);
+  } catch {}
+  setTimeout(tick, 0);
+});
+process.stdout.write("armed\\n");
+`;
+
+// The same swap one level up: the tracked file's parent directory becomes a
+// symlink to a directory outside the project.
+const SWAP_DIR_WATCHER = `
+const fs = require("node:fs");
+const [dir, target] = process.argv.slice(1);
+let stopped = false;
+let count = 0;
+process.on("SIGTERM", () => { stopped = true; });
+setImmediate(function tick() {
+  if (stopped) process.exit(0);
+  count += 1;
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });
+    if (count % 2 === 1) {
+      fs.mkdirSync(dir);
+      fs.writeFileSync(dir + "/f.txt", "local " + count + "\\n");
+    } else {
+      fs.symlinkSync(target, dir);
+    }
+  } catch {}
+  setTimeout(tick, 0);
+});
+process.stdout.write("armed\\n");
+`;
+
 describe("the planted vectors are live", () => {
   // Each test runs the same command a snapshot would run, with the guard under
   // test removed. It proves the marker is real: without the guard the project's
@@ -321,7 +445,7 @@ describe("the planted vectors are live", () => {
       "-m",
       "moved",
     ]);
-    expect(commit.status).toBe(0);
+    expect(commit.status, String(commit.stderr)).toBe(0);
     expect(head(second)).not.toBe(secondHead);
   });
 
@@ -571,8 +695,12 @@ describe("a repository pinned to its own directories", () => {
     expect(await snapshot(first, "after commondir")).toBe(true);
     expect(head(second)).toBe(secondHead);
     expect(objectCount(second)).toBe(secondObjects);
-    expect(commitCount(first)).toBe(2);
-    const tree = String(git(first, ["ls-tree", "-r", "--name-only", "HEAD"]).stdout);
+    const ref = readFileSync(join(first, ".git", "refs", "heads", "master"), "utf8").trim();
+    expect(ref).toMatch(/^[0-9a-f]{40,64}$/);
+    expect(String(gitObject(first, ["log", "--format=%s", ref]).stdout)).toContain(
+      "after commondir",
+    );
+    const tree = String(gitObject(first, ["ls-tree", "-r", "--name-only", ref]).stdout);
     expect(tree).toContain("second.txt");
   });
 });
@@ -647,7 +775,6 @@ describe("the snapshot's Git command line", () => {
   it("runs only the allowed set of commands", async () => {
     const dir = await newProject({ "a.txt": "one" });
     const calls = await recordGitCalls(async () => {
-      await ensureRepo(dir);
       expect(await snapshot(dir, "first")).toBe(true);
       await writeFile(join(dir, "a.txt"), "two");
       expect(await snapshot(dir, "second")).toBe(true);
@@ -662,38 +789,33 @@ describe("the snapshot's Git command line", () => {
     }
   });
 
-  it("pins the repository and passes the hardening and the environment", async () => {
+  it("pins every command to the private repository and passes the hardening", async () => {
     const dir = await newProject({ "a.txt": "one" });
     const calls = await recordGitCalls(async () => {
-      await ensureRepo(dir);
       expect(await snapshot(dir, "first")).toBe(true);
     });
     const gitDir = resolve(dir, ".git");
     expect(calls.length).toBeGreaterThan(0);
+    const privateDirs = new Set<string>();
 
     for (const call of calls) {
       const command = subcommand(call.args);
-      const indexCommand = command === "update-index" || command === "write-tree";
       const gitDirArg = call.args.find((arg) => arg.startsWith("--git-dir="));
       expect(gitDirArg, `missing --git-dir on ${command}`).toBeDefined();
       const namedGitDir = String(gitDirArg).slice("--git-dir=".length);
-      if (indexCommand) {
-        // The index commands run from a private repository directory Desk
-        // owns, with the project's own index and object store.
-        expect(namedGitDir).toMatch(/[/\\]desk-git-private-/);
-        expect(existsSync(namedGitDir)).toBe(false);
-        expect(call.env.GIT_COMMON_DIR).toBe(namedGitDir);
-        expect(call.env.GIT_INDEX_FILE).toBe(join(gitDir, "index"));
-      } else {
-        expect(namedGitDir).toBe(gitDir);
-        expect(call.env.GIT_COMMON_DIR).toBe(gitDir);
-        expect(call.env.GIT_INDEX_FILE).toBe("");
-      }
+      // Every command runs in the private repository, which is gone by now.
+      expect(namedGitDir).toMatch(/[/\\]desk-git-private-/);
+      expect(existsSync(namedGitDir)).toBe(false);
+      privateDirs.add(namedGitDir);
       expect(call.args).toContain(`--work-tree=${dir}`);
       for (const flag of HARDENING_FLAGS) {
         expect(call.args, `missing ${flag} on ${command}`).toContain(flag);
       }
-      expect(call.env.GIT_OBJECT_DIRECTORY).toBe(join(gitDir, "objects"));
+      expect(call.env.GIT_DIR).toBe(namedGitDir);
+      expect(call.env.GIT_COMMON_DIR).toBe(namedGitDir);
+      expect(call.env.GIT_INDEX_FILE).toBe(join(namedGitDir, "index"));
+      expect(call.env.GIT_OBJECT_DIRECTORY).toBe(join(namedGitDir, "objects"));
+      expect(call.env.GIT_ALTERNATE_OBJECT_DIRECTORIES).toBe(join(gitDir, "objects"));
       expect(call.env.GIT_NO_LAZY_FETCH).toBe("1");
       expect(call.env.GIT_CONFIG_NOSYSTEM).toBe("1");
       expect(call.env.GIT_CONFIG_GLOBAL).toBe("/dev/null");
@@ -704,6 +826,7 @@ describe("the snapshot's Git command line", () => {
       expect(call.env.GIT_OPTIONAL_LOCKS).toBe("0");
       expect(call.env.PWD).toBe(dir);
     }
+    expect(privateDirs.size).toBeGreaterThan(0);
 
     // The stat refresh is the command that reads content; it passes the
     // attribute and end-of-line settings that keep a project's own
@@ -983,5 +1106,296 @@ describe("behaviour that must keep passing", () => {
 
     expect(await snapshot(dir, "text")).toBe(true);
     expect(String(git(dir, ["cat-file", "-p", "HEAD:crlf.txt"]).stdout)).toBe("one\r\ntwo\r\n");
+  });
+});
+
+// A path with bytes that are not valid UTF-8: `writeFile` and the snapshot
+// treat it as bytes all the way through.
+function pathWithBytes(dir: string, name: Buffer): Buffer {
+  return Buffer.concat([Buffer.from(`${dir}/`), name]);
+}
+
+function directoryFd(dir: string) {
+  return open(dir, C.O_RDONLY | C.O_DIRECTORY);
+}
+
+describe("a symlinked directory inside .git is refused", () => {
+  it("does not append a reflog line through a .git/logs/HEAD symlink", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const other = await projectWithSnapshot({ "b.txt": "two" });
+    const sentinel = join(other, "sentinel.txt");
+    await writeFile(sentinel, "keep\n");
+    await rm(join(dir, ".git", "logs", "HEAD"), { force: true });
+    await symlink(sentinel, join(dir, ".git", "logs", "HEAD"));
+    await writeFile(join(dir, "a.txt"), "two");
+
+    expect(await snapshot(dir, "reflog")).toBe(true);
+    expect(readFileSync(sentinel, "utf8")).toBe("keep\n");
+    expect(statSync(sentinel).size).toBe("keep\n".length);
+    expect(lstatSymlink(join(dir, ".git", "logs", "HEAD"))).toBe(true);
+  });
+
+  it("does not write a blob through a .git/objects fan-out symlink", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const other = await projectWithSnapshot({ "b.txt": "two" });
+    const otherHead = head(other);
+    const otherObjects = objectCount(other);
+    const content = "payload for a symlinked fan-out\n";
+    const id = blobIdOfContent(content);
+    const fanout = id.slice(0, 2);
+    await rm(join(dir, ".git", "objects", fanout), { recursive: true, force: true });
+    await symlink(join(other, ".git", "objects"), join(dir, ".git", "objects", fanout));
+    await writeFile(join(dir, "new.txt"), content);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await snapshot(dir, "fanout");
+    warn.mockRestore();
+
+    expect(result).toBe(false);
+    expect(objectCount(other)).toBe(otherObjects);
+    expect(head(other)).toBe(otherHead);
+    expect(looseObjectIds(other)).not.toContain(id);
+  });
+
+  it("does not move a branch through a .git/refs/heads symlink", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const other = await projectWithSnapshot({ "b.txt": "two" });
+    const otherHead = head(other);
+    const otherObjects = objectCount(other);
+    await rm(join(dir, ".git", "refs", "heads"), { recursive: true, force: true });
+    await symlink(join(other, ".git", "refs", "heads"), join(dir, ".git", "refs", "heads"));
+    await writeFile(join(dir, "a.txt"), "two");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await snapshot(dir, "refs");
+    warn.mockRestore();
+
+    expect(result).toBe(false);
+    expect(head(other)).toBe(otherHead);
+    expect(objectCount(other)).toBe(otherObjects);
+  });
+
+  it("does not move a branch through .git/refs/heads with an alternates file", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const other = await projectWithSnapshot({ "b.txt": "two" });
+    const otherHead = head(other);
+    const otherObjects = objectCount(other);
+    await mkdir(join(dir, ".git", "objects", "info"), { recursive: true });
+    await writeFile(
+      join(dir, ".git", "objects", "info", "alternates"),
+      `${join(other, ".git", "objects")}\n`,
+    );
+    await rm(join(dir, ".git", "refs", "heads"), { recursive: true, force: true });
+    await symlink(join(other, ".git", "refs", "heads"), join(dir, ".git", "refs", "heads"));
+    await writeFile(join(dir, "a.txt"), "alternates payload\n");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await snapshot(dir, "refs-alternates");
+    warn.mockRestore();
+
+    expect(result).toBe(false);
+    expect(head(other)).toBe(otherHead);
+    expect(objectCount(other)).toBe(otherObjects);
+    expect(looseObjectIds(other)).not.toContain(blobIdOfContent("alternates payload\n"));
+  });
+});
+
+describe("a raced file is read through a descriptor, never by name", () => {
+  it("never records an outside file when a tracked file becomes a symlink", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one\n" });
+    const outside = join(workspace, `outside-file-${projectCounter}.txt`);
+    await writeFile(outside, `OUTSIDE FILE ${projectCounter}\n`);
+    const outsideId = blobIdOfFile(outside);
+
+    const watcher = await startWatcher(SWAP_FILE_WATCHER, [join(dir, "a.txt"), outside]);
+    try {
+      for (let attempt = 1; attempt <= 25; attempt += 1) {
+        await snapshot(dir, `swap ${attempt}`);
+        expect(looseObjectIds(dir), `attempt ${attempt}`).not.toContain(outsideId);
+      }
+    } finally {
+      await watcher.stop();
+      await rm(join(dir, "a.txt"), { force: true });
+      await writeFile(join(dir, "a.txt"), "settled\n");
+    }
+    expect(await snapshot(dir, "settled")).toBe(true);
+    expect(looseObjectIds(dir)).not.toContain(outsideId);
+  });
+
+  it("never records an outside file when a tracked parent becomes a symlink", async () => {
+    const dir = await projectWithSnapshot({ "sub/f.txt": "one\n" });
+    const outside = join(workspace, `outside-dir-${projectCounter}`);
+    await mkdir(outside);
+    await writeFile(join(outside, "f.txt"), `OUTSIDE DIRECTORY ${projectCounter}\n`);
+    const outsideId = blobIdOfFile(join(outside, "f.txt"));
+
+    const watcher = await startWatcher(SWAP_DIR_WATCHER, [join(dir, "sub"), outside]);
+    try {
+      for (let attempt = 1; attempt <= 25; attempt += 1) {
+        await snapshot(dir, `swap-dir ${attempt}`);
+        expect(looseObjectIds(dir), `attempt ${attempt}`).not.toContain(outsideId);
+      }
+    } finally {
+      await watcher.stop();
+      await rm(join(dir, "sub"), { recursive: true, force: true });
+      await mkdir(join(dir, "sub"));
+      await writeFile(join(dir, "sub", "f.txt"), "settled\n");
+    }
+    expect(await snapshot(dir, "settled-dir")).toBe(true);
+    expect(looseObjectIds(dir)).not.toContain(outsideId);
+  });
+});
+
+describe("the content path matches Git's", () => {
+  it("records a content change whose modification time was restored", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "first\n" });
+    const before = statSync(join(dir, "a.txt"), { bigint: true });
+    const stamp = `${before.mtimeNs / 1_000_000_000n}.${(before.mtimeNs % 1_000_000_000n)
+      .toString()
+      .padStart(9, "0")}`;
+    await writeFile(join(dir, "a.txt"), "other\n");
+    // The exact stored timestamp, to the nanosecond: only the ctime changes.
+    expect(spawnSync("touch", ["-d", `@${stamp}`, join(dir, "a.txt")]).status).toBe(0);
+
+    expect(await snapshot(dir, "ctime")).toBe(true);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout)).toBe("other\n");
+  });
+
+  it("keeps a skip-worktree entry whose file is absent", async () => {
+    const dir = await projectWithSnapshot({ "keep/k.txt": "keep\n", "drop/d.txt": "drop\n" });
+    expect(git(dir, ["update-index", "--skip-worktree", "drop/d.txt"]).status).toBe(0);
+    await rm(join(dir, "drop", "d.txt"), { force: true });
+    await rm(join(dir, "drop"), { recursive: true, force: true });
+    await writeFile(join(dir, "keep", "k.txt"), "changed\n");
+
+    expect(await snapshot(dir, "sparse")).toBe(true);
+    const tree = String(git(dir, ["ls-tree", "-r", "--name-only", "HEAD"]).stdout);
+    expect(tree).toContain("drop/d.txt");
+    expect(tree).toContain("keep/k.txt");
+  });
+
+  it("records a name that is not valid UTF-8 when it is added, modified, and deleted", async () => {
+    const dir = await newProject();
+    const name = Buffer.from([0x62, 0x61, 0x64, 0xff, 0x2e, 0x74, 0x78, 0x74]);
+    const path = pathWithBytes(dir, name);
+
+    await writeFile(path, "one\n");
+    expect(await snapshot(dir, "bad-add")).toBe(true);
+    expect(trackedNames(dir).some((tracked) => tracked.equals(name))).toBe(true);
+    expect(statusClean(dir)).toBe(true);
+
+    await writeFile(path, "two\n");
+    expect(await snapshot(dir, "bad-modify")).toBe(true);
+    const id = treeEntryId(dir, name);
+    expect(id).not.toBeNull();
+    expect(String(git(dir, ["cat-file", "-p", String(id)]).stdout)).toBe("two\n");
+    expect(statusClean(dir)).toBe(true);
+
+    await rm(path);
+    expect(await snapshot(dir, "bad-delete")).toBe(true);
+    expect(trackedNames(dir).some((tracked) => tracked.equals(name))).toBe(false);
+    expect(statusClean(dir)).toBe(true);
+  });
+});
+
+describe("the publish through descriptors", () => {
+  it("writes objects with mode 0444", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const ids = looseObjectIds(dir);
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) {
+      const mode = statSync(join(dir, ".git", "objects", id.slice(0, 2), id.slice(2))).mode;
+      expect(mode & 0o777).toBe(0o444);
+    }
+  });
+
+  it("fails when the user's Git holds the index lock", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    await writeFile(join(dir, ".git", "index.lock"), "");
+    await writeFile(join(dir, "a.txt"), "two");
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: (message) => lines.push(message),
+      debug: () => {},
+    };
+
+    expect(await snapshot(dir, "locked", log)).toBe(false);
+    expect(lines.join("\n")).toContain("index is locked");
+    expect(commitCount(dir)).toBe(1);
+    await rm(join(dir, ".git", "index.lock"), { force: true });
+  });
+
+  it("fails when the branch moved between the read and the publish", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const handle = await directoryFd(join(dir, ".git"));
+    try {
+      const headState = await readHead(handle.fd);
+      expect(headState.ref).not.toBeNull();
+      expect(
+        git(dir, [
+          "-c",
+          "user.name=Test",
+          "-c",
+          "user.email=test@localhost",
+          "commit",
+          "--allow-empty",
+          "-q",
+          "-m",
+          "moved",
+        ]).status,
+      ).toBe(0);
+      const moved = head(dir);
+      expect(moved).not.toBe(headState.id);
+      await expect(publishRef(handle.fd, headState, moved, headState.id)).rejects.toThrow(
+        /moved during the snapshot/,
+      );
+      expect(head(dir)).toBe(moved);
+      expect(existsSync(join(dir, ".git", "refs", "heads", "master.lock"))).toBe(false);
+    } finally {
+      await handle.close();
+    }
+  });
+
+  it("updates a packed branch with a loose ref", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const base = head(dir);
+    expect(git(dir, ["pack-refs", "--all"]).status).toBe(0);
+    expect(existsSync(join(dir, ".git", "refs", "heads", "master"))).toBe(false);
+    await writeFile(join(dir, "a.txt"), "two");
+
+    expect(await snapshot(dir, "packed")).toBe(true);
+    expect(existsSync(join(dir, ".git", "refs", "heads", "master"))).toBe(true);
+    expect(String(git(dir, ["rev-parse", "refs/heads/master"]).stdout).trim()).toBe(head(dir));
+    expect(head(dir)).not.toBe(base);
+  });
+
+  it("publishes a detached HEAD in place", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const base = head(dir);
+    expect(git(dir, ["checkout", "-q", "--detach"]).status).toBe(0);
+    await writeFile(join(dir, "a.txt"), "two");
+
+    expect(await snapshot(dir, "detached")).toBe(true);
+    const detached = readFileSync(join(dir, ".git", "HEAD"), "utf8").trim();
+    expect(detached).toMatch(/^[0-9a-f]{40,64}$/);
+    expect(detached).not.toBe(base);
+    expect(String(git(dir, ["rev-parse", "refs/heads/master"]).stdout).trim()).toBe(base);
+  });
+
+  it("writes a reflog line Git reads back", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    await writeFile(join(dir, "a.txt"), "two");
+    expect(await snapshot(dir, "reflog-line")).toBe(true);
+
+    const reflog = String(git(dir, ["reflog", "show", "--format=%gs", "HEAD"]).stdout);
+    expect(reflog).toContain("commit: Desk snapshot: reflog-line");
+    const lines = readFileSync(join(dir, ".git", "logs", "HEAD"), "utf8")
+      .trim()
+      .split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatch(
+      /^[0-9a-f]{40} [0-9a-f]{40} OpenCode Desk <desk@localhost> \d+ [+-]\d{4}\tcommit: /,
+    );
   });
 });
