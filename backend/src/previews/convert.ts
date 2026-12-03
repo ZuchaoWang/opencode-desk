@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmod, copyFile, mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, extname, join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -52,6 +52,18 @@ export function previewKind(name: string): PreviewKind {
   return "none";
 }
 
+// A fresh profile starts with LibreOffice's own defaults, whose macro
+// security is "High": a document's unsigned macros do not run. This file goes
+// further before the first start: macro execution is disabled and the level is
+// the highest one. It is the fresh profile's only configuration, removed with
+// the temporary directory after the conversion.
+export const MACRO_SECURITY_XCU = `<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item>
+ <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="MacroSecurityLevel" oor:op="fuse"><value>3</value></prop></item>
+</oor:items>
+`;
+
 function conversionFailed(): DeskError {
   return new DeskError(422, errorCodes.conversionFailed, "this document could not be converted");
 }
@@ -79,8 +91,8 @@ async function fileInfo(path: string) {
 
 // Converts one Office document to PDF in `outputDir` and returns the produced
 // path. LibreOffice works on a copy inside a private temporary directory, with
-// a fresh profile directory and a scrubbed environment, and is killed after
-// the timeout.
+// a fresh profile directory that disables macros, a scrubbed environment, and
+// is killed after the timeout.
 export async function convertToPdf(
   sourcePath: string,
   outputDir: string,
@@ -97,6 +109,11 @@ export async function convertToPdf(
     const profileDir = join(tempDir, "profile");
     await mkdir(profileDir, { mode: 0o700 });
     await chmod(profileDir, 0o700);
+    const profileUserDir = join(profileDir, "user");
+    await mkdir(profileUserDir, { mode: 0o700 });
+    await writeFile(join(profileUserDir, "registrymodifications.xcu"), MACRO_SECURITY_XCU, {
+      mode: 0o600,
+    });
 
     // A unique copy name keeps two concurrent conversions in one output
     // directory from writing the same intermediate PDF.
