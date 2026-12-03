@@ -27,7 +27,6 @@ export interface EventsHooks {
   // A hook may return its promise so a caller (the wiring test) can await the
   // work; the hub itself never awaits it: a turn is never held open by a hook.
   onTurnEnd?: (user: UserContext, projectDir: string, outcome: TurnOutcome) => void | Promise<void>;
-  onFileChanged?: (user: UserContext, projectDir: string | null, path: string | null) => void;
 }
 
 export interface EventsHubDeps {
@@ -519,8 +518,14 @@ export class EventsHub {
     // neither a frame nor a hook call may happen.
     if (this.closed) return;
     if (!inside(stream.user.workspace, session.location.directory)) return;
+    // The hook snapshots a project, never the whole workspace: the session's
+    // directory maps to its project exactly like a file change does. The
+    // workspace root itself maps to nothing, so it is never snapshotted and
+    // never initialized as a repository.
+    const projectID = this.deps.projectForDirectory(stream.user, session.location.directory);
+    if (projectID === null) return;
     const user = this.deps.userFor(stream.user.config.id) ?? stream.user;
-    this.hooks.onTurnEnd?.(user, session.location.directory, outcome);
+    this.hooks.onTurnEnd?.(user, user.projectDir(projectID), outcome);
   }
 
   private handleFileChanged(stream: UserStream, event: NativeEvent): void {
@@ -532,7 +537,6 @@ export class EventsHub {
     const projectID =
       typeof directory === "string" ? this.deps.projectForDirectory(user, directory) : null;
     const projectDir = projectID === null ? null : user.projectDir(projectID);
-    this.hooks.onFileChanged?.(user, projectDir, nativePath);
     if (projectID === null) return;
     this.emit(stream, {
       type: "files.changed",
