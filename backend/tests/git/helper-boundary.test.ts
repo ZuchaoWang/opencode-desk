@@ -9,7 +9,18 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { chmod, mkdir, mkdtemp, open, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  rm,
+  symlink,
+  truncate,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -245,6 +256,16 @@ async function startWatcher(
   };
 }
 
+// Waits for a watcher's ready marker, so the test knows the watcher holds the
+// state it asked for.
+async function waitForFile(path: string): Promise<void> {
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    if (existsSync(path)) return;
+    await new Promise((done) => setTimeout(done, 5));
+  }
+  throw new Error("the watcher did not become ready");
+}
+
 // Probe 1 as a test: the moment Desk's clean configuration appears, write a
 // filter driver with a name never seen before plus the attribute that selects
 // it. The override list, if there were one, was read before this write.
@@ -308,9 +329,12 @@ process.stdout.write("armed\\n");
 
 // A writer that keeps replacing a tracked file with a symlink to an outside
 // file and back, so a snapshot's check and its read are separated by the swap.
+// It holds its first regular state and signals `ready` until the test creates
+// `go`, so the test can take one snapshot that certainly hashes the regular
+// file before the swapping starts.
 const SWAP_FILE_WATCHER = `
 const fs = require("node:fs");
-const [file, target] = process.argv.slice(1);
+const [file, target, ready, go] = process.argv.slice(1);
 let stopped = false;
 let count = 0;
 process.on("SIGTERM", () => { stopped = true; });
@@ -319,10 +343,18 @@ setImmediate(function tick() {
   count += 1;
   try {
     fs.rmSync(file, { force: true });
-    if (count % 2 === 1) fs.writeFileSync(file, "local " + count + "\\n");
-    else fs.symlinkSync(target, file);
+    if (count % 2 === 1) {
+      fs.writeFileSync(file, "local " + count + "\\n");
+      if (count === 1) {
+        fs.writeFileSync(ready, "");
+        const deadline = Date.now() + 10000;
+        while (!stopped && !fs.existsSync(go) && Date.now() < deadline) {}
+      }
+    } else {
+      fs.symlinkSync(target, file);
+    }
   } catch {}
-  setTimeout(tick, 0);
+  setTimeout(tick, 10);
 });
 process.stdout.write("armed\\n");
 `;
@@ -331,7 +363,7 @@ process.stdout.write("armed\\n");
 // symlink to a directory outside the project.
 const SWAP_DIR_WATCHER = `
 const fs = require("node:fs");
-const [dir, target] = process.argv.slice(1);
+const [dir, target, ready, go] = process.argv.slice(1);
 let stopped = false;
 let count = 0;
 process.on("SIGTERM", () => { stopped = true; });
@@ -343,11 +375,16 @@ setImmediate(function tick() {
     if (count % 2 === 1) {
       fs.mkdirSync(dir);
       fs.writeFileSync(dir + "/f.txt", "local " + count + "\\n");
+      if (count === 1) {
+        fs.writeFileSync(ready, "");
+        const deadline = Date.now() + 10000;
+        while (!stopped && !fs.existsSync(go) && Date.now() < deadline) {}
+      }
     } else {
       fs.symlinkSync(target, dir);
     }
   } catch {}
-  setTimeout(tick, 0);
+  setTimeout(tick, 10);
 });
 process.stdout.write("armed\\n");
 `;
@@ -410,6 +447,11 @@ describe("the planted vectors are live", () => {
     const second = await projectWithSnapshot({ "mine.txt": "from b" });
     const secondHead = head(second);
     writeFileSync(join(first, ".git", "commondir"), `${join(second, ".git")}\n`);
+    // The published index carries `mine.txt`'s stat data, so a plain add may
+    // trust it and never write the blob into the common store; whether it does
+    // depends on the racy-timestamp rule. Rewriting the file makes add hash it
+    // in every run, so the control does not depend on timing.
+    await writeFile(join(first, "mine.txt"), "from a, rewritten\n");
     await writeFile(join(first, "second.txt"), "a's second file\n");
     const add = git(first, ["add", "-A"]);
     expect(add.status).toBe(0);
@@ -931,6 +973,21 @@ describe("the stat refresh", () => {
     expect(existsSync(marker)).toBe(true);
   });
 
+  it("a published index that is not racy makes a plain add trust its stat data", async () => {
+    // The other side of the flaky control above, made deterministic: with the
+    // index's timestamp newer than the file's, Git does not re-hash the
+    // unchanged entry, so nothing lands in the common store. Without the
+    // published stat data, add would hash it and the count would grow.
+    const first = await projectWithSnapshot({ "mine.txt": "from a" });
+    const second = await projectWithSnapshot({ "mine.txt": "from b" });
+    writeFileSync(join(first, ".git", "commondir"), `${join(second, ".git")}\n`);
+    const fileMtime = statSync(join(first, "mine.txt")).mtimeMs / 1000;
+    await utimes(join(first, ".git", "index"), new Date(), new Date((fileMtime + 5) * 1000));
+    const before = objectCount(second);
+    expect(git(first, ["add", "-A"]).status).toBe(0);
+    expect(objectCount(second)).toBe(before);
+  });
+
   it("logs a failed refresh and still commits", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
     const lines: string[] = [];
@@ -1238,6 +1295,71 @@ describe("a crafted HEAD cannot redirect a publish", () => {
       expect(lines[0]).not.toContain(dir);
     });
   }
+
+  it("accepts exactly the branch names git check-ref-format accepts", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    // Two or more names per rule, plus the valid shapes Git allows, including
+    // non-ASCII and a long name. `git check-ref-format` is the oracle.
+    const names = [
+      "release/1.2",
+      "a...b",
+      "-lead",
+      "_x",
+      "br\u00e4nch",
+      "a".repeat(200),
+      "feature/x",
+      "fix-1",
+      "UPPER/case",
+      "x/y/z",
+      "a_b",
+      "a.b",
+      "topic/1.0",
+      ".lead",
+      "a/.b",
+      "a.lock",
+      "x/y.lock",
+      "a..b",
+      "a\tb",
+      "a\x01b",
+      "a b",
+      "b c",
+      "a~b",
+      "~a",
+      "a^b",
+      "b^c",
+      "a:b",
+      "b:c",
+      "a?b",
+      "b?c",
+      "a*b",
+      "b*c",
+      "a[b",
+      "b[c",
+      "a\\b",
+      "b\\c",
+      "a//b",
+      "/a",
+      "a.",
+      "a/b.",
+      "a@{b",
+      "b@{c",
+      "@",
+      "a/",
+      "b/",
+    ];
+    for (const name of names) {
+      await writeFile(join(dir, ".git", "HEAD"), `ref: refs/heads/${name}\n`);
+      const oracle = spawnSync(REAL_GIT, ["check-ref-format", `refs/heads/${name}`]).status === 0;
+      const lines: string[] = [];
+      const log: SnapshotLog = {
+        info: () => {},
+        warn: (message) => lines.push(message),
+        debug: () => {},
+      };
+      const result = await snapshot(dir, "refname", log);
+      expect(result, `${JSON.stringify(name)}: ${lines.join(" | ")}`).toBe(oracle);
+    }
+  });
 });
 
 describe("a raced file is read through a descriptor, never by name", () => {
@@ -1247,17 +1369,38 @@ describe("a raced file is read through a descriptor, never by name", () => {
     await writeFile(outside, `OUTSIDE FILE ${projectCounter}\n`);
     const outsideId = blobIdOfFile(outside);
 
-    const watcher = await startWatcher(SWAP_FILE_WATCHER, [join(dir, "a.txt"), outside]);
+    const ready = join(workspace, `ready-file-${projectCounter}`);
+    const go = join(workspace, `go-file-${projectCounter}`);
+    const watcher = await startWatcher(SWAP_FILE_WATCHER, [join(dir, "a.txt"), outside, ready, go]);
+    // Counts the attempts that hashed the path as a regular file: without at
+    // least one, the test only proved that symlinks were skipped, not that the
+    // read path was exercised.
+    let regularHashes = 0;
     try {
+      await waitForFile(ready);
+      // One snapshot before the swapping starts, while the watcher holds the
+      // regular file: this is the attempt that certainly exercises the read.
+      const warm = await snapshot(dir, "swap warmup");
+      expect(looseObjectIds(dir)).not.toContain(outsideId);
+      if (warm) {
+        const shown = String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout);
+        if (shown.startsWith("local ")) regularHashes += 1;
+      }
+      await writeFile(go, "");
       for (let attempt = 1; attempt <= 25; attempt += 1) {
-        await snapshot(dir, `swap ${attempt}`);
+        const result = await snapshot(dir, `swap ${attempt}`);
         expect(looseObjectIds(dir), `attempt ${attempt}`).not.toContain(outsideId);
+        if (result) {
+          const shown = String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout);
+          if (shown.startsWith("local ")) regularHashes += 1;
+        }
       }
     } finally {
       await watcher.stop();
       await rm(join(dir, "a.txt"), { force: true });
       await writeFile(join(dir, "a.txt"), "settled\n");
     }
+    expect(regularHashes, "a regular-file read during the race").toBeGreaterThan(0);
     expect(await snapshot(dir, "settled")).toBe(true);
     expect(looseObjectIds(dir)).not.toContain(outsideId);
   });
@@ -1269,11 +1412,26 @@ describe("a raced file is read through a descriptor, never by name", () => {
     await writeFile(join(outside, "f.txt"), `OUTSIDE DIRECTORY ${projectCounter}\n`);
     const outsideId = blobIdOfFile(join(outside, "f.txt"));
 
-    const watcher = await startWatcher(SWAP_DIR_WATCHER, [join(dir, "sub"), outside]);
+    const ready = join(workspace, `ready-dir-${projectCounter}`);
+    const go = join(workspace, `go-dir-${projectCounter}`);
+    const watcher = await startWatcher(SWAP_DIR_WATCHER, [join(dir, "sub"), outside, ready, go]);
+    let regularHashes = 0;
     try {
+      await waitForFile(ready);
+      const warm = await snapshot(dir, "swap-dir warmup");
+      expect(looseObjectIds(dir)).not.toContain(outsideId);
+      if (warm) {
+        const shown = String(git(dir, ["cat-file", "-p", "HEAD:sub/f.txt"]).stdout);
+        if (shown.startsWith("local ")) regularHashes += 1;
+      }
+      await writeFile(go, "");
       for (let attempt = 1; attempt <= 25; attempt += 1) {
-        await snapshot(dir, `swap-dir ${attempt}`);
+        const result = await snapshot(dir, `swap-dir ${attempt}`);
         expect(looseObjectIds(dir), `attempt ${attempt}`).not.toContain(outsideId);
+        if (result) {
+          const shown = String(git(dir, ["cat-file", "-p", "HEAD:sub/f.txt"]).stdout);
+          if (shown.startsWith("local ")) regularHashes += 1;
+        }
       }
     } finally {
       await watcher.stop();
@@ -1281,6 +1439,7 @@ describe("a raced file is read through a descriptor, never by name", () => {
       await mkdir(join(dir, "sub"));
       await writeFile(join(dir, "sub", "f.txt"), "settled\n");
     }
+    expect(regularHashes, "a regular-file read during the race").toBeGreaterThan(0);
     expect(await snapshot(dir, "settled-dir")).toBe(true);
     expect(looseObjectIds(dir)).not.toContain(outsideId);
   });
@@ -1423,6 +1582,52 @@ describe("the publish through descriptors", () => {
     expect(String(git(dir, ["rev-parse", "refs/heads/master"]).stdout).trim()).toBe(base);
   });
 
+  it("removes the index lock when writing the index fails", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    await writeFile(join(dir, "a.txt"), "two");
+    const indexPath = join(dir, ".git", "index");
+    const indexBefore = readFileSync(indexPath);
+    const probe = await open(join(dir, "a.txt"), "r");
+    const handleProto = Object.getPrototypeOf(probe) as {
+      writeFile(this: { fd: number }, ...args: unknown[]): Promise<void>;
+    };
+    const original = handleProto.writeFile;
+    const spy = vi.spyOn(handleProto, "writeFile").mockImplementation(function (
+      this: { fd: number },
+      ...args: unknown[]
+    ): Promise<void> {
+      let target = "";
+      try {
+        target = readlinkSync(`/proc/self/fd/${this.fd}`);
+      } catch {
+        target = "";
+      }
+      if (target.endsWith("/index.lock")) {
+        return Promise.reject(Object.assign(new Error("simulated write failure"), { code: "EIO" }));
+      }
+      return original.apply(this, args);
+    });
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: (message) => lines.push(message),
+      debug: () => {},
+    };
+    let result = true;
+    try {
+      result = await snapshot(dir, "index-write", log);
+    } finally {
+      spy.mockRestore();
+      await probe.close();
+    }
+
+    expect(result).toBe(false);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("snapshot: failed");
+    expect(existsSync(join(dir, ".git", "index.lock"))).toBe(false);
+    expect(readFileSync(indexPath)).toEqual(indexBefore);
+  });
+
   it("writes a reflog line Git reads back", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
     await writeFile(join(dir, "a.txt"), "two");
@@ -1437,5 +1642,55 @@ describe("the publish through descriptors", () => {
     expect(lines[1]).toMatch(
       /^[0-9a-f]{40} [0-9a-f]{40} OpenCode Desk <desk@localhost> \d+ [+-]\d{4}\tcommit: /,
     );
+  });
+});
+
+describe("the limits of a snapshot", () => {
+  it("fails loudly on a split index and writes nothing", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    expect(git(dir, ["update-index", "--split-index"]).status).toBe(0);
+    expect(existsSync(join(dir, ".git", "index"))).toBe(true);
+    const shared = readdirSync(join(dir, ".git")).filter((name) => name.startsWith("sharedindex."));
+    expect(shared.length).toBeGreaterThan(0);
+    await writeFile(join(dir, "a.txt"), "two");
+    const headBefore = head(dir);
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: (message) => lines.push(message),
+      debug: () => {},
+    };
+
+    expect(await snapshot(dir, "split-index", log)).toBe(false);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("git ls-files failed");
+    expect(lines[0]).not.toContain(dir);
+    expect(head(dir)).toBe(headBefore);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout)).toBe("one");
+  });
+
+  it("refuses a repository index above its cap and writes nothing", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const indexPath = join(dir, ".git", "index");
+    await writeFile(indexPath, "");
+    await truncate(indexPath, 64 * 1024 * 1024 + 1);
+    const headBefore = readFileSync(join(dir, ".git", "HEAD"));
+    const topBefore = readdirSync(dir).sort();
+    await writeFile(join(dir, "a.txt"), "two");
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: (message) => lines.push(message),
+      debug: () => {},
+    };
+
+    expect(await snapshot(dir, "big-index", log)).toBe(false);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain("the repository index is larger than");
+    expect(lines[0]).not.toContain(dir);
+    expect(readFileSync(join(dir, ".git", "HEAD"))).toEqual(headBefore);
+    expect(readdirSync(dir).sort()).toEqual(topBefore);
+    expect(statSync(indexPath).size).toBe(64 * 1024 * 1024 + 1);
+    expect(existsSync(join(dir, ".git", "index.lock"))).toBe(false);
   });
 });

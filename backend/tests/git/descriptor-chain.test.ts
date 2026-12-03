@@ -6,17 +6,19 @@ import {
   rename,
   rm,
   symlink,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   lstatChain,
   openDirectory,
   openDirectoryChain,
   openFileChain,
   PathChangedError,
+  readFileChain,
   readLinkChain,
   splitPath,
   writeNewFileChain,
@@ -172,6 +174,35 @@ describe("the descriptor chain", () => {
       await expect(
         openDirectoryChain(fd.fd, [Buffer.from("a"), Buffer.from("..")]),
       ).rejects.toThrow(/path component/);
+    } finally {
+      await fd.close();
+    }
+  });
+
+  it("refuses a file above its cap before reading it", async () => {
+    const { root, fd } = await scratch();
+    try {
+      await writeFile(join(root, "small"), "");
+      await truncate(join(root, "small"), 4096);
+      expect((await readFileChain(fd.fd, Buffer.from("small"), 4096, "capture")).length).toBe(4096);
+
+      await writeFile(join(root, "big"), "");
+      await truncate(join(root, "big"), 4097);
+      const probe = await openFileChain(fd.fd, Buffer.from("big"));
+      const handleProto = Object.getPrototypeOf(probe) as {
+        readFile(): Promise<Buffer>;
+      };
+      const spy = vi.spyOn(handleProto, "readFile");
+      try {
+        await expect(readFileChain(fd.fd, Buffer.from("big"), 4096, "capture")).rejects.toThrow(
+          /the capture is larger than 4096 bytes/,
+        );
+        // The refusal happens on the stat, before any byte is read.
+        expect(spy).not.toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+        await probe.close();
+      }
     } finally {
       await fd.close();
     }

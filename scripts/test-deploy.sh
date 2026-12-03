@@ -372,7 +372,9 @@ check "the reflog path is still the planted symlink" sudo -n docker exec "$NAME"
 
 # The race: the owner's loop rewrites the configuration with a filter driver
 # and the attribute that selects it, and records each pass in a counter file so
-# the check can prove the loop was writing during the snapshot.
+# the check can prove the loop wrote in the interval spanning the upload. That
+# is all the counter proves; the guard against a raced filter is the absent
+# marker, not the counter.
 RACE_MARKER="/home/user-01/workspace/.raced-filter-ran"
 RACE_COUNTER="/home/user-01/workspace/.race-count"
 RACE_STOP="/tmp/desk-race.stop"
@@ -411,8 +413,8 @@ for _ in $(seq 1 50); do
   if [ "${RACE_COUNT_AFTER:-0}" -gt "${RACE_COUNT_BEFORE:-0}" ]; then break; fi
   sleep 0.2
 done
-log "the race loop's counter during the snapshot: $RACE_COUNT_BEFORE -> $RACE_COUNT_AFTER"
-check "the race loop advanced during the snapshot" test "${RACE_COUNT_AFTER:-0}" -gt "${RACE_COUNT_BEFORE:-0}"
+log "the race loop's counter while the upload ran: $RACE_COUNT_BEFORE -> $RACE_COUNT_AFTER"
+check "the race loop wrote while the upload ran" test "${RACE_COUNT_AFTER:-0}" -gt "${RACE_COUNT_BEFORE:-0}"
 COUNT_RACED=""
 for _ in $(seq 1 30); do
   COUNT_RACED="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD' || true)"
@@ -455,8 +457,9 @@ check_fails "bob cannot see alice's project" bash -c "api GET /api/projects -H '
 check_fails "bob cannot read alice's file with his own token" curl -fsS "http://127.0.0.1:$PORT/api/projects/Deploy%20test/files/raw?path=upload.txt" -H "authorization: Bearer $TOKEN_02"
 
 # --- 5. recreate with the same homes ---------------------------------------------------------
-# Five uploads reached this project: the first file, the docx, the boundary
-# file, the raced file, and the settling one after the race loop stopped.
+# Six uploads reached this project: the first file, the docx, the boundary
+# file, the reflog-plant file, the raced file, and the settling one after the
+# race loop stopped.
 # Capture the count and require it unchanged across the recreate; that is the
 # survival claim worth checking.
 COMMIT_COUNT="$(exec_as_out desk 'git -C "/home/user-01/workspace/Deploy test" rev-list --count HEAD')" \
