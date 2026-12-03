@@ -213,11 +213,23 @@ Still to check on the pinned release:
 - Whether the session event log replays stored events, which the probe did not observe.
 - Whether queued inbox messages survive a killed server. Stop preserves them; the crash case was not tested.
 
-### 7.2 Packaged deployment
+### 7.2 Packaged deployment, as verified
 
-- **Process and storage isolation:** Start two servers in one container under separate accounts. Check independent provider credentials, databases, and loopback ports. Confirm that each rejects the other's control password. Verify that service restarts reuse the correct passwords without exposing them in logs or in another service's environment. Measure startup time and idle memory per server; the probe measured roughly 300 MB resident per idle server.
-- **Provisioning and file access:** Recreate the container with existing homes. Confirm stable IDs and ownership, failed startup on conflicting mappings, both workspace writers' access, cross-user denials, and `desk`'s inability to read private home directories. Check that project uploads, previews, and commits work, that file requests reject path escapes, and that Git and the converter cannot access another project or private home data.
-- **End-to-end recovery:** Verify that work and Git snapshots continue with no browser connected. Verify browser reconnect, backend restart with catch-up snapshots, and recovery after an OpenCode restart during a turn. Check that an uncertain first Send does not produce a duplicate session or prompt, and that a Send during the catalog warm-up is refused instead of failing or choosing the wrong model.
+`scripts/test-deploy.sh` builds the image, starts the container the way `compose.yaml` does against a throwaway `config/` and `data/` tree, and runs its checks in the groups below, stopping at the first failure. It last ran green on this host on 2026-12-03 — 54 of 54 checks; the run log is cited in the Task 10 report.
+
+- **First start.** The container starts on the fresh tree and the backend answers `/api/health`.
+- **Accounts, groups, and permissions.** `desk` (1000) and `user-01`/`user-02` (1001/1002) exist as configured, `workspace-<id>` groups carry the right members, accounts have no login shell, homes and private directories carry the specified modes, the workspace carries `2770` plus the access and default ACLs for `desk` and the group, the permanent project's repository exists, and both the user and `desk` can write in the workspace.
+- **OpenCode servers: ports and control passwords.** Each server answers only its own loopback port with its own password, rejects a wrong password and the other user's password, and runs under its own account; the backend runs as `desk`. A scan of every process's `/proc/<pid>/environ` and `cmdline` inside the container finds no password outside the supervisor's environment and each server's own.
+- **The backend API end to end.** Readiness per user through the backend (`/api/me`, polled until ready), `GET /` serving the built application, login for both users, project creation, an upload landing in the project directory, the upload's Git commit, the docx fixture converting to `application/pdf`, and the second user's isolation from the first's project and files.
+- **Recreate with the same homes.** The container is removed and started again on the same mounts: ownership, the repository, the uploaded files, and the exact Git commit count survive, and the first user's project is still listed.
+- **A conflicting uid stops startup.** A `config.json` uid that collides with an existing account stops the container, and the log explains the conflict.
+
+### 7.3 Facts the image run established
+
+- **The first Office conversion is slow once per container.** A fresh container has no LibreOffice profile; the first conversion builds it and took about 60 seconds on this host. The deploy check polls for the PDF for exactly this reason. Not recorded elsewhere.
+- **Git may need a `safe.directory` exception scoped to the project**, because a repository can be owned by `desk` or by the user depending on who recreated it. Already recorded where the operator keeps the Git rules: [deploy §2.2](deploy.md#22-filesystem-permissions). One place, not two.
+- **The packaged OpenCode binary is selected for the build host's platform and CPU features.** Already recorded in [deploy's portability note](deploy.md). One place, not two.
+- **One idle OpenCode server holds roughly 300 MB resident on this host**, measured during the packaged probe — the per-user cost of the one-server-per-user decision in §8.
 
 ## 8. Decisions
 

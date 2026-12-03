@@ -12,7 +12,7 @@ cd opencode-desk
 docker compose up -d --build
 ```
 
-Before the first start, prepare the host side: copy [`templates/config.json`](templates/README.md) into `config/`, set the users and password hashes, create each user's `data/` home with the right owners, and add one bind mount per user to `compose.yaml`. The exact commands are in [templates/README.md](templates/README.md) and the [deployment guide](docs/implementation/deploy.md). Build the image on the target host (or a host with the same CPU features); the OpenCode binary is selected at build time. See [status](docs/project/status.md) for what is verified and what is still open.
+Before the first start, prepare the host side: copy [`templates/config.json`](templates/config.json) into `config/`, which lives beside the checkout (`compose.yaml` mounts `../config`), set the users and password hashes, create each user's `data/` home with the right owners, and add one bind mount per user to `compose.yaml`. The exact commands are in [templates/README.md](templates/README.md) and the [deployment guide](docs/implementation/deploy.md). Build the image on the target host (or a host with the same CPU features); the OpenCode binary is selected at build time. See [status](docs/project/status.md) for what is verified and what is still open.
 
 ## Why
 

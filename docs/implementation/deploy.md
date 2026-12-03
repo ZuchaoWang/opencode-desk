@@ -36,7 +36,7 @@ flowchart TD
 
 The deployment requires no external database, execution service, Open WebUI, or Open Terminal installation.
 
-### 1.1 What the image will contain
+### 1.1 What the image contains
 
 - The frontend build and the application backend.
 - A compatible, pinned OpenCode V2 release.
@@ -48,7 +48,7 @@ The deployment requires no external database, execution service, Open WebUI, or 
 
 ### 1.2 Starting and stopping
 
-Once the image exists, run these from the repository root, where `compose.yaml` will sit:
+Run these from the repository root, where `compose.yaml` sits:
 
 ```bash
 docker compose up -d --build
@@ -207,7 +207,7 @@ Third-party skills, MCP servers, plugins, and LLM services are not bundled or ma
 
 ## 6. Deliverables
 
-The repository will provide:
+The repository provides:
 
 1. **Application source** — frontend, backend, and the native OpenCode integration.
 2. **Dockerfile** — a reproducible definition of the application and its runtime environment, including the supervisor and account tools.
