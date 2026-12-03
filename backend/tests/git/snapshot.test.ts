@@ -3,7 +3,9 @@ import { existsSync, lstatSync, readFileSync, statSync, writeFileSync } from "no
 import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { type AppConfig, appConfigSchema } from "@desk/contract";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { userContext } from "../../src/common/config.js";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "../../src/git/env.js";
 import { catchUp, ensureRepo, snapshot } from "../../src/git/snapshot.js";
 
@@ -284,25 +286,41 @@ describe("catchUp", () => {
   it("snapshots only the projects with changes, once", async () => {
     const catchUpWorkspace = await mkdtemp(join(tmpdir(), "desk-git-catchup-"));
     try {
-      const dirty = join(catchUpWorkspace, "dirty");
+      const config: AppConfig = appConfigSchema.parse({
+        homeRoot: catchUpWorkspace,
+        users: [
+          {
+            username: "alice",
+            id: "01",
+            passwordHash: "scrypt$32768$8$1$c2FsdA==$aGFzaA==",
+            uid: 1001,
+            gid: 2001,
+            opencodeUrl: "http://127.0.0.1:4096",
+          },
+        ],
+      });
+      const alice = userContext(config, config.users[0] as (typeof config.users)[number]);
+      await mkdir(alice.workspace, { recursive: true });
+      const dirty = join(alice.workspace, "dirty");
       await mkdir(dirty);
       await writeFile(join(dirty, "a.txt"), "one");
       await snapshot(dirty, "base");
       await writeFile(join(dirty, "b.txt"), "new");
 
-      const clean = join(catchUpWorkspace, "clean");
+      const clean = join(alice.workspace, "clean");
       await mkdir(clean);
       await writeFile(join(clean, "a.txt"), "one");
       await snapshot(clean, "base");
 
-      const fresh = join(catchUpWorkspace, "fresh");
+      const fresh = join(alice.workspace, "fresh");
       await mkdir(fresh);
       await writeFile(join(fresh, "a.txt"), "one");
 
-      const empty = join(catchUpWorkspace, "empty");
+      const empty = join(alice.workspace, "empty");
       await mkdir(empty);
 
-      await catchUp(catchUpWorkspace);
+      // The catch-up runs on a workspace descriptor Desk opened itself.
+      await catchUp(alice);
 
       expect(commitCount(dirty)).toBe(2);
       expect(commitCount(clean)).toBe(1);

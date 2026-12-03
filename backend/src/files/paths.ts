@@ -1,5 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
-import { join, sep } from "node:path";
+import { sep } from "node:path";
 import { errorCodes } from "@desk/contract";
 import { DeskError } from "../common/errors.js";
 
@@ -18,27 +17,9 @@ export function isHiddenEntry(name: string): boolean {
 }
 
 // True when any path segment is a hidden entry. Callers pass segments that
-// already passed `resolveInside`, which refuses `.git` on its own.
+// already passed `checkPath`, which refuses `.git` on its own.
 export function hasHiddenEntry(parts: readonly string[]): boolean {
   return parts.some((part) => isHiddenEntry(part));
-}
-
-// A project-internal symlink can point at a hidden entry while the requested
-// segments look ordinary. `resolveInside` has already confined the path; this
-// canonical check makes "never served" hold for aliases too. A missing target
-// is not reported here: the caller's `stat` answers 404 for it.
-export function hasHiddenRealPath(projectDir: string, absolute: string): boolean {
-  let base: string;
-  let target: string;
-  try {
-    base = realpathSync(projectDir);
-    target = realpathSync(absolute);
-  } catch {
-    return false;
-  }
-  if (target === base || !isInside(base, target)) return false;
-  const relative = target.slice(base.endsWith(sep) ? base.length : base.length + 1);
-  return relative.split(sep).some((part) => isHiddenEntry(part));
 }
 
 function invalid(message: string): DeskError {
@@ -51,9 +32,11 @@ function forbidden(message: string): DeskError {
 
 // The structural rules every project-relative path follows: relative to the
 // project, no backslashes or control characters, and each segment a plain
-// name. Shared by `resolveInside` and `resolveEntryInside` so both refuse
-// the same paths, and the segment rules are written once.
-function checkPath(relative: string): string[] {
+// name. Every file operation runs these checks before anything is opened, so
+// a malformed path answers 400 `invalid_request` and Git metadata answers
+// 403 `forbidden` exactly as before. The segments are what the descriptor
+// machinery opens below the project's pinned directory.
+export function checkPath(relative: string): string[] {
   if (relative === "") return [];
   if (relative.startsWith("/")) throw invalid("the path must be relative to the project");
   if (relative.includes("\\")) throw invalid("the path may not contain backslashes");
@@ -76,59 +59,10 @@ function hasControlCharacters(value: string): boolean {
   return false;
 }
 
-function isInside(base: string, candidate: string): boolean {
+// True when `candidate` is `base` or a path below it. Shared by the
+// descriptor judgment, which compares real paths.
+export function isInside(base: string, candidate: string): boolean {
   return candidate === base || candidate.startsWith(base.endsWith(sep) ? base : base + sep);
-}
-
-// Resolves a project-relative path to an absolute path that stays inside the
-// project. Structural problems are 400 `invalid_request`; Git metadata and
-// symlink escapes are 403 `forbidden`. The deepest existing ancestor is
-// canonicalized, so a symlinked directory cannot carry the path outside.
-export function resolveInside(
-  projectDir: string,
-  relative: string,
-): { path: string; parts: string[] } {
-  let base: string;
-  try {
-    base = realpathSync(projectDir);
-  } catch {
-    throw new DeskError(404, errorCodes.notFound, "this project does not exist");
-  }
-  if (relative === "") return { path: base, parts: [] };
-  const parts = checkPath(relative);
-
-  // Walk down until the first component that does not exist, then canonicalize
-  // that ancestor. Everything below it is a name that cannot be a symlink yet.
-  let existing = base;
-  let index = 0;
-  while (index < parts.length) {
-    const next = join(existing, parts[index] as string);
-    if (!existsSync(next)) break;
-    existing = next;
-    index += 1;
-  }
-  const realExisting = realpathSync(existing);
-  if (!isInside(base, realExisting)) throw forbidden("the path leaves the project");
-  const path = index < parts.length ? join(realExisting, ...parts.slice(index)) : realExisting;
-  return { path, parts };
-}
-
-// Resolves a project-relative path whose final segment names an entry that
-// rename and remove act on: the parent directory is canonicalized exactly
-// like `resolveInside`, and the entry's own name is joined without following
-// it. A symlink is therefore the entry that moves or disappears — never its
-// target — while the structural rules and the parent's containment rules are
-// the same as every other path's.
-export function resolveEntryInside(
-  projectDir: string,
-  relative: string,
-): { path: string; parts: string[] } {
-  if (relative === "") return resolveInside(projectDir, "");
-  const parts = checkPath(relative);
-  const name = parts.at(-1) as string;
-  const parentRelative = parts.slice(0, -1).join("/");
-  const parent = resolveInside(projectDir, parentRelative);
-  return { path: join(parent.path, name), parts };
 }
 
 // Validates one new entry name. Returns a stable problem code, or null when the

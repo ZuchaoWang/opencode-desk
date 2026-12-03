@@ -40,7 +40,7 @@ afterEach(async () => {
 });
 
 type Recorded = { user: UserContext; connected: boolean };
-type TurnEnd = { user: UserContext; projectDir: string; outcome: TurnOutcome };
+type TurnEnd = { user: UserContext; projectId: string; outcome: TurnOutcome };
 
 type Fixture = {
   config: AppConfig;
@@ -186,7 +186,7 @@ async function setup(
     upstream: { reconnectDelayMs: () => 25 },
   });
   openedHubs.push(hub);
-  hub.hooks.onTurnEnd = (user, projectDir, outcome) => turnEnds.push({ user, projectDir, outcome });
+  hub.hooks.onTurnEnd = (user, projectId, outcome) => turnEnds.push({ user, projectId, outcome });
 
   if (options.failFirstEventStream === true) {
     // The next GET /api/event is dropped before it connects; the hub must
@@ -413,7 +413,7 @@ describe("events hub", () => {
     // The terminal execution event owns the turn end; the idle summary can
     // reach the collector before it, so wait for the hook itself.
     await eventually(() => expect(f.turnEnds).toHaveLength(1));
-    expect(f.turnEnds).toEqual([{ user: f.alice, projectDir: lab, outcome: "succeeded" }]);
+    expect(f.turnEnds).toEqual([{ user: f.alice, projectId: "Lab", outcome: "succeeded" }]);
     for (const event of collector.events) {
       expect(deskEventSchema.safeParse(event).success).toBe(true);
     }

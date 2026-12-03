@@ -1,26 +1,25 @@
-import { createReadStream } from "node:fs";
+import { closeSync, createReadStream } from "node:fs";
 import { mkdir, rename, stat } from "node:fs/promises";
 import { basename, dirname, extname } from "node:path";
 import { type AppConfig, errorCodes } from "@desk/contract";
 import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
-import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
-import { hasHiddenEntry, hasHiddenRealPath, resolveInside } from "../files/paths.js";
-import { contentDisposition } from "../files/routes.js";
+import { fdPath } from "../common/fds.js";
+import { checkPath, hasHiddenEntry } from "../files/paths.js";
+import { contentDisposition, requireProject } from "../files/routes.js";
 import type { FileService } from "../files/service.js";
-import type { ProjectService } from "../projects/service.js";
+import { closeProject } from "../projects/service.js";
 import { cachedConversion } from "./cache.js";
 import { convertToPdf, previewKind } from "./convert.js";
 
 export interface PreviewRoutesOptions {
-  projects: ProjectService;
   files: FileService;
   config: AppConfig;
 }
 
-const projectParamsSchema = z.object({ projectId: z.string() });
 const previewQuerySchema = z.object({ path: z.string().min(1) });
+const projectParams = z.object({ projectId: z.string() });
 
 async function statOrNull(path: string) {
   try {
@@ -46,64 +45,72 @@ function sendPdf(
 }
 
 export const previewRoutes: FastifyPluginAsync<PreviewRoutesOptions> = async (app, opts) => {
-  function requireProject(user: UserContext, projectId: string): string {
-    const dir = opts.projects.resolveDir(user, projectId);
-    if (dir === null) throw new DeskError(404, errorCodes.notFound, "this project does not exist");
-    return dir;
-  }
-
   app.get("/api/projects/:projectId/files/preview", async (request, reply) => {
-    const { projectId } = projectParamsSchema.parse(request.params);
-    const projectDir = requireProject(request.user, projectId);
-    const { path: relative } = previewQuerySchema.parse(request.query);
-    const user = request.user;
+    const handle = requireProject(request);
+    try {
+      const { projectId } = projectParams.parse(request.params);
+      const { path: relative } = previewQuerySchema.parse(request.query);
 
-    // Hidden entries answer 404 before the type check reveals anything about
-    // them: `opencode.json` is JSON, but it must look absent, not unsupported.
-    const resolved = resolveInside(projectDir, relative);
-    if (hasHiddenEntry(resolved.parts) || hasHiddenRealPath(projectDir, resolved.path)) {
-      throw new DeskError(404, errorCodes.notFound, "this file does not exist");
-    }
+      // Hidden entries answer 404 before the type check reveals anything
+      // about them: `opencode.json` is JSON, but it must look absent, not
+      // unsupported. The structural rules run first, as on every file route.
+      checkPath(relative);
+      if (hasHiddenEntry(relative.split("/"))) {
+        throw new DeskError(404, errorCodes.notFound, "this file does not exist");
+      }
 
-    const kind = previewKind(relative);
-    if (kind === "pdf") {
-      const opened = await opts.files.open(user, projectId, relative);
-      return sendPdf(reply, opened.stream, opened.size, contentDisposition(relative, false));
-    }
-    if (kind !== "office") {
-      throw new DeskError(415, errorCodes.unsupported, "this file type cannot be previewed");
-    }
+      const kind = previewKind(relative);
+      if (kind === "pdf") {
+        // The PDF branch reads through files.open as every raw byte does: the
+        // stream carries its own verified descriptor.
+        const opened = await opts.files.open(handle, relative);
+        return sendPdf(reply, opened.stream, opened.size, contentDisposition(relative, false));
+      }
+      if (kind !== "office") {
+        throw new DeskError(415, errorCodes.unsupported, "this file type cannot be previewed");
+      }
 
-    const info = await statOrNull(resolved.path);
-    if (info === null) throw new DeskError(404, errorCodes.notFound, "this file does not exist");
-    if (!info.isFile()) {
-      throw new DeskError(400, errorCodes.invalidRequest, "this path is not a file");
+      // The office branch opens and judges the source through the handle: the
+      // conversion copies from the verified descriptor's path while the
+      // descriptor is open, so a name swapped mid-request cannot redirect it.
+      const source = await opts.files.openSource(handle, relative);
+      try {
+        const cached = cachedConversion({
+          previewRoot: opts.config.previewRoot,
+          userId: request.user.config.id,
+          projectId,
+          sourcePath: relative,
+          sourceMtimeMs: source.mtimeMs,
+          sourceSize: source.size,
+        });
+        if (!cached.exists) {
+          const outputDir = dirname(cached.pdfPath);
+          await mkdir(outputDir, { recursive: true, mode: 0o700 });
+          const produced = await convertToPdf(fdPath(source.fd), outputDir, {
+            extension: extname(relative),
+          });
+          await rename(produced, cached.pdfPath);
+        }
+        const pdfInfo = await statOrNull(cached.pdfPath);
+        if (pdfInfo === null || !pdfInfo.isFile()) {
+          throw new DeskError(
+            422,
+            errorCodes.conversionFailed,
+            "this document could not be converted",
+          );
+        }
+        const name = `${basename(relative, extname(relative))}.pdf`;
+        return sendPdf(
+          reply,
+          createReadStream(cached.pdfPath),
+          pdfInfo.size,
+          contentDisposition(name, false),
+        );
+      } finally {
+        closeSync(source.fd);
+      }
+    } finally {
+      closeProject(handle);
     }
-
-    const cached = cachedConversion({
-      previewRoot: opts.config.previewRoot,
-      userId: user.config.id,
-      projectId,
-      sourcePath: relative,
-      sourceMtimeMs: info.mtimeMs,
-      sourceSize: info.size,
-    });
-    if (!cached.exists) {
-      const outputDir = dirname(cached.pdfPath);
-      await mkdir(outputDir, { recursive: true, mode: 0o700 });
-      const produced = await convertToPdf(resolved.path, outputDir);
-      await rename(produced, cached.pdfPath);
-    }
-    const pdfInfo = await statOrNull(cached.pdfPath);
-    if (pdfInfo === null || !pdfInfo.isFile()) {
-      throw new DeskError(422, errorCodes.conversionFailed, "this document could not be converted");
-    }
-    const name = `${basename(relative, extname(relative))}.pdf`;
-    return sendPdf(
-      reply,
-      createReadStream(cached.pdfPath),
-      pdfInfo.size,
-      contentDisposition(name, false),
-    );
   });
 };

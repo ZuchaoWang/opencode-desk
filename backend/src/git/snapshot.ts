@@ -1,14 +1,17 @@
 import { type StdioOptions, spawn } from "node:child_process";
-import { type BigIntStats, realpathSync } from "node:fs";
+import { type BigIntStats, constants as C, closeSync, openSync, realpathSync } from "node:fs";
 import { type FileHandle, mkdir, mkdtemp, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, sep } from "node:path";
+import { basename, join } from "node:path";
+import type { UserContext } from "../common/config.js";
 import { confineArguments, confineProgram, gitConfinementRules } from "../common/confinement.js";
+import { fdPath, openDirectoryNoFollow, realPathOfFd } from "../common/fds.js";
+import { isInside } from "../files/paths.js";
+import { openProject } from "../projects/service.js";
 import {
   descriptorPath,
   isPathChanged,
   lstatChain,
-  openDirectory,
   openDirectoryChain,
   openFileChain,
   readFileChain,
@@ -225,10 +228,6 @@ async function runPrivateStep(
   return result;
 }
 
-function isInside(base: string, candidate: string): boolean {
-  return candidate === base || candidate.startsWith(base.endsWith(sep) ? base : base + sep);
-}
-
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -278,46 +277,94 @@ async function createRepositorySkeleton(rootFd: number): Promise<void> {
 }
 
 // Creates the repository when it is missing. An existing repository is left
-// alone: Desk never reads or rewrites the project's own configuration. A
-// `.git` file or symlink is left untouched, and the snapshot skips it.
+// alone: Desk never reads or rewrites the project's own configuration. The
+// project directory is opened without following a link — a link at the name
+// is refused and the snapshot skips it — and the skeleton is created through
+// the pinned descriptor.
 export async function ensureRepo(projectDir: string): Promise<void> {
-  const workTree = realpathSync(projectDir);
-  const root = await openDirectory(workTree);
+  const fd = openDirectoryNoFollow(projectDir);
+  if (fd === null) {
+    throw new Error("the project directory is not a usable directory");
+  }
   try {
-    const existing = await lstatOrNullChain(root.fd, [GIT]);
-    if (existing === null) await createRepositorySkeleton(root.fd);
+    const existing = await lstatOrNullChain(fd, [GIT]);
+    if (existing === null) await createRepositorySkeleton(fd);
   } finally {
-    await root.close();
+    closeSync(fd);
   }
 }
 
-// One promise chain per canonical project path: a snapshot never runs
-// concurrently with another snapshot of the same project.
+// One promise chain per pinned project directory (its real path): a snapshot
+// never runs concurrently with another snapshot of the same project.
 const chains = new Map<string, Promise<boolean>>();
 
+function enqueue(key: string, run: () => Promise<boolean>): Promise<boolean> {
+  const previous = chains.get(key) ?? Promise.resolve(false);
+  const chained = previous.then(run, run);
+  chains.set(key, chained);
+  const clear = (): void => {
+    if (chains.get(key) === chained) chains.delete(key);
+  };
+  chained.then(clear, clear);
+  return chained;
+}
+
+// One snapshot on a descriptor Desk opened itself: the project's directory as
+// `openProject`, `snapshot`, or the catch-up pass pinned it. The descriptor
+// belongs to this function and is closed when the snapshot has ended.
+function snapshotOnFd(fd: number, reason: string, log: SnapshotLog): Promise<boolean> {
+  let key: string;
+  try {
+    key = realPathOfFd(fd);
+  } catch (error) {
+    closeSync(fd);
+    log.warn(`snapshot: the project is not a directory; skipping (${causeOf(error)})`);
+    return Promise.resolve(false);
+  }
+  return enqueue(key, async () => {
+    try {
+      return await runSnapshot(fd, label(key), reason, log);
+    } finally {
+      closeSync(fd);
+    }
+  });
+}
+
+// The privileged entry point: every turn end and every browser write
+// snapshots a project opened through the one opener, never a path by name.
+// A project whose entries are links answers `false` with one warning, and
+// nothing runs in the link's target. (The import of `openProject` closes a
+// cycle with the project service, which imports `ensureRepo`; both bindings
+// are used only at call time.)
+export function snapshotProject(
+  user: UserContext,
+  projectId: string,
+  reason: string,
+  log: SnapshotLog = consoleLog,
+): Promise<boolean> {
+  const handle = openProject(user, projectId);
+  if (handle === null) {
+    log.warn("snapshot: the project is not a directory; skipping");
+    return Promise.resolve(false);
+  }
+  return snapshotOnFd(handle.fd, reason, log);
+}
+
+// The by-name entry point, for the tests and the command line. The last
+// component is opened with `O_DIRECTORY | O_NOFOLLOW`, so a link at the
+// project entry answers `false` with one warning and nothing is created in
+// the target; the work tree's real path comes from the descriptor.
 export function snapshot(
   projectDir: string,
   reason: string,
   log: SnapshotLog = consoleLog,
 ): Promise<boolean> {
-  let key: string;
-  try {
-    key = realpathSync(projectDir);
-  } catch (error) {
-    log.warn(`snapshot: cannot resolve the project directory (${causeOf(error)})`);
+  const fd = openDirectoryNoFollow(projectDir);
+  if (fd === null) {
+    log.warn("snapshot: the project is not a directory; skipping");
     return Promise.resolve(false);
   }
-  const previous = chains.get(key) ?? Promise.resolve(false);
-  const run = previous.then(
-    () => runSnapshot(key, reason, log),
-    () => runSnapshot(key, reason, log),
-  );
-  chains.set(key, run);
-  const clear = (): void => {
-    if (chains.get(key) === run) chains.delete(key);
-  };
-  run.then(clear, clear);
-  return run;
+  return snapshotOnFd(fd, reason, log);
 }
 
 // The stat data Git recorded for one index entry, or null when the index has
@@ -903,16 +950,23 @@ async function snapshotInRepository(
   }
 }
 
-async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog): Promise<boolean> {
-  const name = label(projectDir);
-  let root: FileHandle | null = null;
+// One snapshot on a pinned project directory: the descriptor is the root of
+// every lookup, so no `realpathSync` of a name decides what the project is.
+// The work tree named to Git comes from the descriptor (the kernel's answer
+// for what it pins), so the name the project travels under never enters the
+// commands.
+async function runSnapshot(
+  rootFd: number,
+  name: string,
+  reason: string,
+  log: SnapshotLog,
+): Promise<boolean> {
   try {
-    const workTree = realpathSync(projectDir);
-    root = await openDirectory(workTree);
-    let entry = await lstatOrNullChain(root.fd, [GIT]);
+    const workTree = realPathOfFd(rootFd);
+    let entry = await lstatOrNullChain(rootFd, [GIT]);
     if (entry === null) {
-      await createRepositorySkeleton(root.fd);
-      entry = await lstatOrNullChain(root.fd, [GIT]);
+      await createRepositorySkeleton(rootFd);
+      entry = await lstatOrNullChain(rootFd, [GIT]);
     }
     if (entry === null || !entry.isDirectory()) {
       log.warn(`snapshot: the repository of ${name} is not a directory; skipping this project`);
@@ -925,7 +979,7 @@ async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog)
     // is the directory that was just inspected.
     let gitHandle: FileHandle;
     try {
-      gitHandle = await openDirectoryChain(root.fd, [GIT]);
+      gitHandle = await openDirectoryChain(rootFd, [GIT]);
     } catch (error) {
       if (isPathChanged(error)) {
         log.warn(`snapshot: the repository of ${name} is not a directory; skipping this project`);
@@ -944,7 +998,7 @@ async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog)
         log.warn(`snapshot: the repository of ${name} points outside the project; skipping`);
         return false;
       }
-      return await snapshotInRepository(root.fd, gitHandle.fd, workTree, gitDir, reason, log);
+      return await snapshotInRepository(rootFd, gitHandle.fd, workTree, gitDir, reason, log);
     } finally {
       await gitHandle.close();
     }
@@ -955,35 +1009,79 @@ async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog)
       log.warn(`snapshot: failed for ${name} (${causeOf(error)})`);
     }
     return false;
-  } finally {
-    if (root !== null) await root.close();
   }
 }
 
-// Takes one snapshot of every project that may have changes. `snapshot` itself
-// skips a clean project, so a catch-up needs no separate Git query.
-export async function catchUp(workspace: string, log: SnapshotLog = consoleLog): Promise<void> {
-  let names: string[];
-  try {
-    const entries = await readdir(workspace, { withFileTypes: true });
-    names = entries
-      .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
-      .map((entry) => entry.name);
-  } catch (error) {
-    log.warn(`catch-up: cannot read the workspace (${causeOf(error)})`);
+// Takes one snapshot of every project that may have changes, all through the
+// workspace descriptor Desk opened itself. `snapshot` itself skips a clean
+// project, so a catch-up needs no separate Git query.
+export async function catchUp(user: UserContext, log: SnapshotLog = consoleLog): Promise<void> {
+  const workspace = openDirectoryNoFollow(user.workspace);
+  if (workspace === null) {
+    log.warn("catch-up: the workspace is not a directory; skipping");
     return;
   }
-  for (const name of names) {
-    const dir = join(workspace, name);
-    let contents: string[];
-    try {
-      contents = await readdir(dir);
-    } catch (error) {
-      // The cause code only: the error's message embeds the absolute path.
-      log.warn(`catch-up: cannot read ${name} (${causeOf(error)})`);
-      continue;
-    }
-    if (contents.length === 0) continue;
-    await snapshot(dir, "catch-up", log);
+  let names: string[];
+  try {
+    const entries = await readdir(fdPath(workspace), { withFileTypes: true });
+    // Directories, and the names that claim to be ones: a symlink at a
+    // project entry reaches the open below, which refuses it with one
+    // warning instead of the listing quietly dropping it.
+    names = entries
+      .filter(
+        (entry) => !entry.name.startsWith(".") && (entry.isDirectory() || entry.isSymbolicLink()),
+      )
+      .map((entry) => entry.name);
+  } catch (error) {
+    // The cause code only: the error's message embeds the absolute path.
+    log.warn(`catch-up: cannot read the workspace (${causeOf(error)})`);
+    closeSync(workspace);
+    return;
   }
+  try {
+    for (const name of names) {
+      // The project entry is opened through the workspace descriptor. A link
+      // at a project entry (`ENOTDIR` here, `ELOOP` when it loops), a project
+      // deleted between the listing and this open (`ENOENT`), and one `desk`
+      // cannot open (`EACCES`) each skip that one project — the pass goes on,
+      // exactly as an unreadable project below does.
+      let project: number;
+      try {
+        project = openSync(fdPath(workspace, name), C.O_RDONLY | C.O_DIRECTORY | C.O_NOFOLLOW);
+      } catch (error) {
+        log.warn(`catch-up: cannot read ${name} (${causeOf(error)})`);
+        continue;
+      }
+      let contents: string[];
+      try {
+        contents = await readdir(fdPath(project));
+      } catch (error) {
+        log.warn(`catch-up: cannot read ${name} (${causeOf(error)})`);
+        continue;
+      } finally {
+        closeSync(project);
+      }
+      if (contents.length === 0) continue;
+      await snapshotThroughWorkspace(workspace, name, "catch-up", log);
+    }
+  } finally {
+    closeSync(workspace);
+  }
+}
+
+// One snapshot addressed through an already-pinned workspace descriptor, so a
+// workspace renamed mid-pass keeps receiving the pass's snapshots and a link
+// planted at a project's name snapshots nothing.
+function snapshotThroughWorkspace(
+  workspaceFd: number,
+  name: string,
+  reason: string,
+  log: SnapshotLog,
+): Promise<boolean> {
+  const fd = openDirectoryNoFollow(fdPath(workspaceFd, name));
+  if (fd === null) {
+    log.warn("snapshot: the project is not a directory; skipping");
+    return Promise.resolve(false);
+  }
+  return snapshotOnFd(fd, reason, log);
 }

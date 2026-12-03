@@ -97,13 +97,15 @@ async function fileInfo(path: string) {
 // Converts one Office document to PDF in `outputDir` and returns the produced
 // path. LibreOffice works on a copy inside a private temporary directory, with
 // a fresh profile directory that sets DisableMacrosExecution=true, a scrubbed
-// environment, and is killed after the timeout.
+// environment, and is killed after the timeout. The source may be a verified
+// descriptor's `/proc/self/fd` path; its extension then travels in the
+// options, because the descriptor path itself has none.
 export async function convertToPdf(
   sourcePath: string,
   outputDir: string,
-  options: { timeoutMs?: number } = {},
+  options: { timeoutMs?: number; extension?: string } = {},
 ): Promise<string> {
-  const extension = extname(sourcePath).toLowerCase();
+  const extension = (options.extension ?? extname(sourcePath)).toLowerCase();
   if (!(extension in CONVERTIBLE)) throw conversionFailed();
   const timeoutMs = options.timeoutMs ?? CONVERT_TIMEOUT_MS;
 
