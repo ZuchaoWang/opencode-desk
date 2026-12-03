@@ -53,10 +53,10 @@ export function previewKind(name: string): PreviewKind {
 }
 
 // A fresh profile starts with LibreOffice's own defaults, whose macro
-// security is "High": a document's unsigned macros do not run. This file goes
-// further before the first start: macro execution is disabled and the level is
-// the highest one. It is the fresh profile's only configuration, removed with
-// the temporary directory after the conversion.
+// security is "High". This file goes further before the first start: it sets
+// DisableMacrosExecution=true and the highest level. It is the fresh profile's
+// only configuration, removed with the temporary directory after the
+// conversion.
 export const MACRO_SECURITY_XCU = `<?xml version="1.0" encoding="UTF-8"?>
 <oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
  <item oor:path="/org.openoffice.Office.Common/Security/Scripting"><prop oor:name="DisableMacrosExecution" oor:op="fuse"><value>true</value></prop></item>
@@ -91,8 +91,8 @@ async function fileInfo(path: string) {
 
 // Converts one Office document to PDF in `outputDir` and returns the produced
 // path. LibreOffice works on a copy inside a private temporary directory, with
-// a fresh profile directory that disables macros, a scrubbed environment, and
-// is killed after the timeout.
+// a fresh profile directory that sets DisableMacrosExecution=true, a scrubbed
+// environment, and is killed after the timeout.
 export async function convertToPdf(
   sourcePath: string,
   outputDir: string,
