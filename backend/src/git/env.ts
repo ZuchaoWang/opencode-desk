@@ -3,7 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // The configuration Desk writes into `.git/config` before every Git command.
-// Hooks are disabled and no project-controlled configuration survives.
+// Hooks are disabled and no project-controlled configuration survives. The
+// plumbing commands a snapshot runs need no conversion, so the file is a
+// stable, minimal configuration rather than the guard against filters.
 export const GIT_CONFIG_CONTENT =
   "[core]\n" +
   "\trepositoryformatversion = 0\n" +
@@ -11,15 +13,23 @@ export const GIT_CONFIG_CONTENT =
   "\tbare = false\n" +
   "\thooksPath = /dev/null\n";
 
+// The repository a command runs against, resolved once. The environment and
+// the command line both name it, so a configuration file cannot redirect the
+// common directory or the object store.
+export interface GitRepositoryPaths {
+  gitDir: string;
+  workTree: string;
+}
+
 // One private empty home for the whole process. Git never sees the real HOME,
 // the system configuration, or a global configuration file.
 let privateHome: string | undefined;
 
 // A scrubbed environment for every Git invocation. Built from scratch so
 // GIT_DIR, GIT_WORK_TREE, and any inherited Git configuration cannot leak in.
-export function gitEnvironment(): Record<string, string> {
+export function gitEnvironment(paths?: GitRepositoryPaths): Record<string, string> {
   privateHome ??= mkdtempSync(join(tmpdir(), "desk-git-home-"));
-  return {
+  const environment: Record<string, string> = {
     PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
     HOME: privateHome,
     TMPDIR: tmpdir(),
@@ -31,6 +41,9 @@ export function gitEnvironment(): Record<string, string> {
     // runs on a terminal, but neither variable is inherited from the backend.
     GIT_PAGER: "cat",
     GIT_EDITOR: ":",
+    // Read-only commands do not take the optional index lock; the writing
+    // commands take the lock they need.
+    GIT_OPTIONAL_LOCKS: "0",
     GIT_AUTHOR_NAME: "OpenCode Desk",
     GIT_AUTHOR_EMAIL: "desk@localhost",
     GIT_COMMITTER_NAME: "OpenCode Desk",
@@ -38,4 +51,13 @@ export function gitEnvironment(): Record<string, string> {
     LC_ALL: "C",
     TZ: "UTC",
   };
+  if (paths !== undefined) {
+    // The repository's own directories, named here as well as on the command
+    // line: a `.git/commondir` file cannot move the common directory and the
+    // object store, and no missing object is fetched from a remote.
+    environment.GIT_COMMON_DIR = paths.gitDir;
+    environment.GIT_OBJECT_DIRECTORY = join(paths.gitDir, "objects");
+    environment.GIT_NO_LAZY_FETCH = "1";
+  }
+  return environment;
 }

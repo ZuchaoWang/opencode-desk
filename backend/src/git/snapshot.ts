@@ -1,23 +1,31 @@
-import { execFile } from "node:child_process";
-import { lstatSync, realpathSync, type Stats } from "node:fs";
+import { spawn } from "node:child_process";
+import {
+  type BigIntStats,
+  lstatSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  type Stats,
+} from "node:fs";
 import { readdir, writeFile } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
-import { promisify } from "node:util";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { GIT_CONFIG_CONTENT, gitEnvironment } from "./env.js";
 
-const execFileAsync = promisify(execFile);
-
 // Where snapshot log lines go. `info` carries one line per commit; `warn`
-// carries the failures. The application logger is passed in from the wiring;
-// the default keeps the standalone behavior for existing callers and tests.
+// carries the failures; `debug` (optional) carries the paths a snapshot
+// deliberately leaves out. The application logger is passed in from the
+// wiring; the default keeps the standalone behavior for existing callers and
+// tests.
 export interface SnapshotLog {
   info(message: string): void;
   warn(message: string): void;
+  debug?(message: string): void;
 }
 
 const consoleLog: SnapshotLog = {
   info: (message) => console.warn(message),
   warn: (message) => console.warn(message),
+  debug: (message) => console.debug(message),
 };
 
 // Log lines never carry absolute user paths or file names: the project's
@@ -26,11 +34,11 @@ function label(projectDir: string): string {
   return basename(projectDir);
 }
 
-// Every command runs with hooks disabled and without project-controlled
-// Git behaviour (signing, background maintenance, filesystem monitors, an
-// editor or a pager), and never starts a project-defined filter. Filters are
-// also neutralized per repository in `filterOverrides`; the pager and editor
-// variables are set in `gitEnvironment`.
+// Every command runs with the project's own repository named on the command
+// line, and with the behaviour a project can configure switched off. The
+// snapshot runs plumbing only, so the flags are defense in depth: no command
+// reads a working-tree file through Git's conversion machinery, runs a hook,
+// starts a pager or editor, or signs a commit.
 const HARDENING_FLAGS = [
   "-c",
   "core.hooksPath=/dev/null",
@@ -50,13 +58,12 @@ const HARDENING_FLAGS = [
   "commit.verbose=false",
 ];
 
-// The configuration keys a project could use to make Git run a command while
-// it reads or writes working files.
-const FILTER_KEY = /^filter\..*\.(clean|smudge|process|required)$/;
-const FILTER_KEY_QUERY = "^filter\\..*\\.(clean|smudge|process|required)$";
-
 const GIT_TIMEOUT_MS = 60_000;
-const GIT_MAX_BUFFER = 16 * 1024 * 1024;
+const GIT_MAX_BUFFER = 32 * 1024 * 1024;
+
+const NANOS_PER_SECOND = 1_000_000_000n;
+const UINT32_MASK = 0xffff_ffffn;
+const UINT32_LIMIT = 0x1_0000_0000n;
 
 interface GitResult {
   code: number;
@@ -64,77 +71,133 @@ interface GitResult {
   stderr: string;
 }
 
-async function runGit(cwd: string, args: string[], extraFlags: string[] = []): Promise<GitResult> {
-  try {
-    const { stdout, stderr } = await execFileAsync(
-      "git",
-      [
-        // No pager and no editor, whatever the configuration says.
-        "--no-pager",
-        ...HARDENING_FLAGS,
-        ...extraFlags,
-        // The workspace belongs to the user account, the backend to the desk
-        // account, and Git refuses a repository owned by someone else. This
-        // process is the sandbox, so the project directory it runs in is
-        // explicitly trusted for this command alone.
-        "-c",
-        `safe.directory=${cwd}`,
-        ...args,
-      ],
-      {
-        cwd,
-        env: gitEnvironment(),
-        timeout: GIT_TIMEOUT_MS,
-        maxBuffer: GIT_MAX_BUFFER,
-        encoding: "utf8",
-      },
-    );
-    return { code: 0, stdout, stderr };
-  } catch (error) {
-    const failure = error as {
-      code?: number | string;
-      stdout?: string;
-      stderr?: string;
-      message?: string;
-    };
-    return {
-      code: typeof failure.code === "number" ? failure.code : 1,
-      stdout: failure.stdout ?? "",
-      stderr: failure.stderr ?? failure.message ?? "",
-    };
+// The repository one snapshot works on, resolved once. Every command names
+// these paths, so the `.git` name cannot be redirected to another repository.
+interface Repo {
+  workTree: string;
+  gitDir: string;
+  dev: bigint;
+  ino: bigint;
+}
+
+// A Git step that exited non-zero. The step name and the exit status are the
+// evidence a log line keeps; stderr can carry absolute paths and is dropped.
+class StepFailure extends Error {
+  readonly step: string;
+  readonly exitCode: number;
+
+  constructor(step: string, exitCode: number) {
+    super(`${step} failed (exit ${exitCode})`);
+    this.step = step;
+    this.exitCode = exitCode;
   }
 }
 
-// Every filter key the repository's effective configuration defines, turned
-// into `-c` arguments that disable it. The configuration is read before it is
-// replaced below, so this covers a filter a project planted, and it stays the
-// guard if the replacement ever fails or is raced: a clean filter runs during
-// `git add` and during the index refresh inside `git commit`. Reading the keys
-// runs no project command; a parse error simply leaves the list empty, and the
-// replacement of `.git/config` carries that case.
-async function filterOverrides(projectDir: string): Promise<string[]> {
-  const read = await runGit(projectDir, [
-    "config",
-    "--null",
-    "--no-type",
-    "--get-regexp",
-    FILTER_KEY_QUERY,
-  ]);
-  if (read.code !== 0) return [];
-  const keys = new Set<string>();
-  // Each record is `key\nvalue\0`; a subsection may contain a space, so the
-  // key ends at the first newline rather than at the first space.
-  for (const record of read.stdout.split("\0")) {
-    const end = record.indexOf("\n");
-    const key = end === -1 ? record : record.slice(0, end);
-    if (FILTER_KEY.test(key)) keys.add(key);
+// Runs one Git process with a scrubbed environment, the repository pinned on
+// the command line, and stdin for the commands that read a path list from it.
+function spawnGit(
+  workTree: string,
+  gitDir: string,
+  args: string[],
+  input?: string,
+): Promise<GitResult> {
+  return new Promise((resolvePromise) => {
+    const child = spawn(
+      "git",
+      [
+        ...HARDENING_FLAGS,
+        `--git-dir=${gitDir}`,
+        `--work-tree=${workTree}`,
+        // The workspace belongs to the user account, the backend to the `desk`
+        // account, and Git refuses a repository owned by someone else. This
+        // command trusts exactly these two paths, and nothing else.
+        "-c",
+        `safe.directory=${workTree}`,
+        "-c",
+        `safe.directory=${gitDir}`,
+        ...args,
+      ],
+      {
+        cwd: workTree,
+        env: gitEnvironment({ gitDir, workTree }),
+        stdio: ["pipe", "pipe", "pipe"],
+      },
+    );
+    let stdout = "";
+    let stderr = "";
+    let tooLarge = false;
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+    }, GIT_TIMEOUT_MS);
+    const finish = (code: number): void => {
+      clearTimeout(timer);
+      resolvePromise({ code: tooLarge ? 1 : code, stdout, stderr });
+    };
+    child.stdout.setEncoding("utf8");
+    child.stderr.setEncoding("utf8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+      if (stdout.length > GIT_MAX_BUFFER) {
+        tooLarge = true;
+        child.kill("SIGKILL");
+      }
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr = (stderr + chunk).slice(-GIT_MAX_BUFFER);
+    });
+    child.on("error", () => finish(1));
+    child.on("close", (code) => finish(code ?? 1));
+    // A command that does not read stdin ignores it; an early exit closes the
+    // pipe, which is not an error.
+    child.stdin.on("error", () => {});
+    child.stdin.end(input ?? "");
+  });
+}
+
+// The resolved repository directory must still be the directory it was when
+// the snapshot started. A `.git` symlink or a replaced directory fails the
+// snapshot instead of writing somewhere else. A `commondir` file is removed
+// when the snapshot starts (`gitEnvironment` pins the common directory for
+// configuration and objects, but the reference store reads that file itself);
+// one written back during the snapshot fails the next command.
+function assertRepository(repo: Repo): void {
+  const current = lstatBig(repo.gitDir);
+  if (current === null || !current.isDirectory()) {
+    throw new Error("the repository directory was replaced");
   }
-  const flags: string[] = [];
-  // Sorted, so the command line for one repository is always the same.
-  for (const key of [...keys].sort()) {
-    flags.push("-c", key.endsWith(".required") ? `${key}=false` : `${key}=`);
+  if (current.dev !== repo.dev || current.ino !== repo.ino) {
+    throw new Error("the repository directory was replaced");
   }
-  return flags;
+  if (realpathSync(repo.gitDir) !== repo.gitDir) {
+    throw new Error("the repository directory was replaced");
+  }
+  if (lstatBig(join(repo.gitDir, "commondir")) !== null) {
+    throw new Error("the repository is redirected by a common directory");
+  }
+}
+
+async function runGit(repo: Repo, args: string[], input?: string): Promise<GitResult> {
+  assertRepository(repo);
+  return spawnGit(repo.workTree, repo.gitDir, args, input);
+}
+
+async function runStep(
+  repo: Repo,
+  step: string,
+  args: string[],
+  input?: string,
+): Promise<GitResult> {
+  const result = await runGit(repo, args, input);
+  if (result.code !== 0) throw new StepFailure(step, result.code);
+  return result;
+}
+
+function lstatBig(path: string): BigIntStats | null {
+  try {
+    return lstatSync(path, { bigint: true });
+  } catch {
+    return null;
+  }
 }
 
 function lstatOrNull(path: string): Stats | null {
@@ -161,20 +224,30 @@ function causeOf(error: unknown): string {
   return typeof code === "string" ? code : messageOf(error);
 }
 
+// A `commondir` file names another repository's directory as the common one.
+// `GIT_COMMON_DIR` pins it for the configuration and the object store, but the
+// reference store reads the file itself, so it is removed before the snapshot
+// and checked for again before every command.
+function clearCommonDir(gitDir: string): void {
+  const commonDir = join(gitDir, "commondir");
+  const existing = lstatOrNull(commonDir);
+  if (existing === null) return;
+  if (existing.isDirectory()) {
+    throw new Error("the repository common directory entry is a directory");
+  }
+  rmSync(commonDir, { force: true });
+}
+
 // Creates the repository when it is missing and always leaves the fixed
 // configuration behind. A `.git` file or symlink is left untouched: Desk only
 // manages a real directory it created itself.
 export async function ensureRepo(projectDir: string): Promise<void> {
-  const dir = realpathSync(projectDir);
-  const gitDir = join(dir, ".git");
+  const workTree = realpathSync(projectDir);
+  const gitDir = join(workTree, ".git");
   const existing = lstatOrNull(gitDir);
   if (existing === null) {
-    const init = await runGit(dir, ["init", "-q"]);
-    if (init.code !== 0) {
-      // No stderr: this message travels into a log line through the
-      // snapshot's catch, and the stderr carries absolute paths.
-      throw new Error(`git init failed (exit ${init.code})`);
-    }
+    const init = await spawnGit(workTree, gitDir, ["init", "-q"]);
+    if (init.code !== 0) throw new StepFailure("git init", init.code);
   } else if (!existing.isDirectory()) {
     return;
   }
@@ -182,7 +255,9 @@ export async function ensureRepo(projectDir: string): Promise<void> {
 }
 
 // The configuration file is replaced, never followed: a symlink there could
-// make Desk overwrite a file outside the repository.
+// make Desk overwrite a file outside the repository. The plumbing needs no
+// conversion, so the file is a stable minimal configuration; a setting the
+// project's owner wrote there does not survive a snapshot.
 async function writeRepoConfig(gitDir: string): Promise<void> {
   const configPath = join(gitDir, "config");
   const existing = lstatOrNull(configPath);
@@ -221,86 +296,433 @@ export function snapshot(
   return run;
 }
 
+// The stat data Git recorded for one index entry, or null when the index has
+// none (an entry written by a snapshot through `update-index --index-info`
+// carries zeros until a command that reads the worktree fills them in).
+interface TrackedEntry {
+  path: string;
+  mode: string;
+  id: string;
+  stage: number;
+  mtime: string | null;
+  dev: string | null;
+  ino: string | null;
+  size: string | null;
+}
+
+// `ls-files --stage -z --debug` prints one header per entry (`mode id stage`
+// tab path, NUL) followed by its stat block. The header regular expression is
+// sticky so a path containing newlines cannot be mistaken for the next entry.
+const ENTRY_HEADER = /([0-7]{6}) ([0-9a-f]{40,64}) ([0-3])\t/y;
+const ENTRY_DEBUG =
+  / {2}ctime: \d+:\d+\n {2}mtime: (\d+):(\d+)\n {2}dev: (\d+)\tino: (\d+)\n {2}uid: \d+\tgid: \d+\n {2}size: (\d+)\tflags: \d+\n/y;
+const ENTRY_PLAIN = /^([0-7]{6}) ([0-9a-f]{40,64}) ([0-3])\t([\s\S]+)$/;
+
+function parseTracked(output: string): TrackedEntry[] | null {
+  const entries: TrackedEntry[] = [];
+  let position = 0;
+  while (position < output.length) {
+    ENTRY_HEADER.lastIndex = position;
+    const header = ENTRY_HEADER.exec(output);
+    if (header === null) return null;
+    const pathEnd = output.indexOf("\0", position + header[0].length);
+    if (pathEnd === -1) return null;
+    ENTRY_DEBUG.lastIndex = pathEnd + 1;
+    const debug = ENTRY_DEBUG.exec(output);
+    if (debug === null) return null;
+    entries.push({
+      path: output.slice(position + header[0].length, pathEnd),
+      mode: header[1]!,
+      id: header[2]!,
+      stage: Number(header[3]),
+      mtime: `${debug[1]}:${debug[2]}`,
+      dev: debug[3]!,
+      ino: debug[4]!,
+      size: debug[5]!,
+    });
+    position = ENTRY_DEBUG.lastIndex;
+  }
+  return entries;
+}
+
+// The entries without their stat data, for a Git whose `--debug` format this
+// reader does not recognize. Every file is then hashed, which is slower but
+// never wrong.
+function parseTrackedPlain(output: string): TrackedEntry[] | null {
+  const entries: TrackedEntry[] = [];
+  for (const record of output.split("\0")) {
+    if (record === "") continue;
+    const match = ENTRY_PLAIN.exec(record);
+    if (match === null) return null;
+    entries.push({
+      path: match[4]!,
+      mode: match[1]!,
+      id: match[2]!,
+      stage: Number(match[3]),
+      mtime: null,
+      dev: null,
+      ino: null,
+      size: null,
+    });
+  }
+  return entries;
+}
+
+async function readTracked(repo: Repo, name: string, log: SnapshotLog): Promise<TrackedEntry[]> {
+  const combined = await runStep(repo, "git ls-files", ["ls-files", "--stage", "-z", "--debug"]);
+  const parsed = parseTracked(combined.stdout);
+  if (parsed !== null) return parsed;
+  log.warn(`snapshot: the index stat data of ${name} is not readable; hashing every tracked file`);
+  const plain = await runStep(repo, "git ls-files", ["ls-files", "--stage", "-z"]);
+  const entries = parseTrackedPlain(plain.stdout);
+  if (entries === null) throw new Error("the index is not readable");
+  return entries;
+}
+
+async function readUntracked(repo: Repo): Promise<string[]> {
+  const others = await runStep(repo, "git ls-files", [
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "-z",
+  ]);
+  return others.stdout.split("\0").filter((path) => path !== "");
+}
+
+// Git paths are relative and must not leave the project. A hand-written index
+// could carry one that does; the snapshot fails rather than reading outside.
+function validGitPath(path: string): boolean {
+  if (path === "" || path.startsWith("/")) return false;
+  if (path === ".git" || path.startsWith(".git/")) return false;
+  return !path.split("/").some((part) => part === "" || part === "." || part === "..");
+}
+
+// The path a snapshot reads must resolve inside the project. A symlink's own
+// target may point anywhere (Git stores the link, not the file), so only its
+// directory is resolved.
+function resolvesInside(workTree: string, fullPath: string, followFinal: boolean): boolean {
+  try {
+    const real = realpathSync(followFinal ? fullPath : dirname(fullPath));
+    return isInside(workTree, real);
+  } catch {
+    return false;
+  }
+}
+
+// The stat data Git records, compared the way `ce_match_stat_basic` compares
+// it: the modification time to the nanosecond, the device and inode in the
+// 32 bits the index stores, and the size when it fits in 32 bits.
+function statMatches(entry: TrackedEntry, stat: BigIntStats): boolean {
+  if (entry.mtime === null || entry.dev === null || entry.ino === null || entry.size === null) {
+    return false;
+  }
+  const seconds = stat.mtimeNs / NANOS_PER_SECOND;
+  const nanos = stat.mtimeNs % NANOS_PER_SECOND;
+  if (entry.mtime !== `${seconds}:${nanos}`) return false;
+  if (entry.dev !== (stat.dev & UINT32_MASK).toString()) return false;
+  if (entry.ino !== (stat.ino & UINT32_MASK).toString()) return false;
+  if (stat.size < UINT32_LIMIT && entry.size !== stat.size.toString()) return false;
+  return true;
+}
+
+// Git's racy-entry rule: an entry whose stat data matches is still hashed
+// when the file is not older than the index itself.
+function isRacy(stat: BigIntStats, indexTime: BigIntStats | null): boolean {
+  if (indexTime === null) return true;
+  return stat.mtimeNs >= indexTime.mtimeNs;
+}
+
+// C-style quoting, which `hash-object --stdin-paths` unquotes; a newline or a
+// quote in a file name would otherwise split or confuse the list.
+function quoteGitPath(path: string): string {
+  if (/^[\x20-\x21\x23-\x5b\x5d-\x7e]+$/.test(path)) return path;
+  let quoted = '"';
+  for (const byte of Buffer.from(path, "utf8")) {
+    if (byte === 0x22) quoted += '\\"';
+    else if (byte === 0x5c) quoted += "\\\\";
+    else if (byte === 0x0a) quoted += "\\n";
+    else if (byte === 0x09) quoted += "\\t";
+    else if (byte < 0x20 || byte > 0x7e) quoted += `\\${byte.toString(8).padStart(3, "0")}`;
+    else quoted += String.fromCharCode(byte);
+  }
+  return `${quoted}"`;
+}
+
+interface Plan {
+  regular: { path: string; mode: string }[];
+  links: string[];
+  removals: string[];
+  finalPaths: Set<string>;
+}
+
+// Decides, from the index and the working tree alone, which paths are new or
+// changed and which are gone. Nothing here runs Git.
+function planChanges(
+  repo: Repo,
+  name: string,
+  tracked: TrackedEntry[],
+  untracked: string[],
+  indexTime: BigIntStats | null,
+  log: SnapshotLog,
+): Plan {
+  const regular: { path: string; mode: string }[] = [];
+  const links: string[] = [];
+  const removals: string[] = [];
+  const finalPaths = new Set<string>();
+
+  const byPath = new Map<string, TrackedEntry>();
+  const conflicted = new Set<string>();
+  for (const entry of tracked) {
+    const known = byPath.get(entry.path);
+    if (known === undefined || (known.stage !== 0 && entry.stage === 0)) {
+      byPath.set(entry.path, entry);
+    }
+    if (entry.stage !== 0) conflicted.add(entry.path);
+    finalPaths.add(entry.path);
+  }
+
+  const stage = (path: string, mode: string) => {
+    // Mode 160000 is a nested repository recorded as a link to a commit; it
+    // is left exactly as the project's own Git recorded it.
+    if (mode === "160000") return;
+    if (mode === "120000") links.push(path);
+    else regular.push({ path, mode });
+  };
+
+  for (const entry of byPath.values()) {
+    if (!validGitPath(entry.path)) throw new Error("the index holds a path outside the project");
+    const fullPath = resolve(repo.workTree, entry.path);
+    const stat = lstatBig(fullPath);
+    const conflictedPath = conflicted.has(entry.path);
+
+    if (stat === null) {
+      removals.push(entry.path);
+      finalPaths.delete(entry.path);
+      continue;
+    }
+    if (entry.mode === "160000") {
+      if (!stat.isDirectory()) {
+        removals.push(entry.path);
+        finalPaths.delete(entry.path);
+      }
+      continue;
+    }
+    const isLink = stat.isSymbolicLink();
+    const isFile = stat.isFile();
+    if (!isLink && !isFile) {
+      removals.push(entry.path);
+      finalPaths.delete(entry.path);
+      continue;
+    }
+    if (conflictedPath) {
+      // A path with higher stages is removed and recorded again at stage 0.
+      removals.push(entry.path);
+      stage(entry.path, isLink ? "120000" : fileMode(stat));
+      continue;
+    }
+    if (isLink) {
+      if (entry.mode !== "120000" || !statMatches(entry, stat) || isRacy(stat, indexTime)) {
+        stage(entry.path, "120000");
+      }
+      continue;
+    }
+    if (entry.mode === "120000") {
+      stage(entry.path, fileMode(stat));
+      continue;
+    }
+    const mode = fileMode(stat);
+    if (mode !== entry.mode || !statMatches(entry, stat) || isRacy(stat, indexTime)) {
+      stage(entry.path, mode);
+    }
+  }
+
+  for (const path of untracked) {
+    if (path.endsWith("/")) {
+      // `ls-files --others` reports a directory that is itself a repository
+      // with a trailing slash and never enters it.
+      log.debug?.(`snapshot: skipped a nested repository in ${name}`);
+      continue;
+    }
+    if (!validGitPath(path)) throw new Error("the index holds a path outside the project");
+    const fullPath = resolve(repo.workTree, path);
+    const stat = lstatBig(fullPath);
+    if (stat === null) continue;
+    if (stat.isSymbolicLink()) stage(path, "120000");
+    else if (stat.isFile()) stage(path, fileMode(stat));
+    else continue;
+    finalPaths.add(path);
+  }
+
+  return { regular, links, removals, finalPaths };
+}
+
+function fileMode(stat: BigIntStats): "100644" | "100755" {
+  return (stat.mode & 0o111n) === 0n ? "100644" : "100755";
+}
+
+async function hashRegularFiles(
+  repo: Repo,
+  files: { path: string; mode: string }[],
+): Promise<{ path: string; mode: string; id: string }[]> {
+  const input = `${files.map((file) => quoteGitPath(file.path)).join("\n")}\n`;
+  const result = await runStep(
+    repo,
+    "git hash-object",
+    ["hash-object", "-w", "--no-filters", "--stdin-paths"],
+    input,
+  );
+  const ids = result.stdout.split("\n").filter((line) => line !== "");
+  if (ids.length !== files.length) {
+    throw new Error("git hash-object returned an unexpected number of objects");
+  }
+  return files.map((file, index) => ({ path: file.path, mode: file.mode, id: ids[index]! }));
+}
+
+async function hashLink(repo: Repo, path: string): Promise<string> {
+  const target = readlinkSync(resolve(repo.workTree, path));
+  const result = await runStep(
+    repo,
+    "git hash-object",
+    ["hash-object", "-w", "--no-filters", "--stdin"],
+    target,
+  );
+  return result.stdout.trim();
+}
+
 async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog): Promise<boolean> {
   const name = label(projectDir);
   try {
-    const gitDir = join(projectDir, ".git");
-    const existing = lstatOrNull(gitDir);
-    if (existing === null) {
-      await ensureRepo(projectDir);
-    } else if (!existing.isDirectory()) {
+    const workTree = realpathSync(projectDir);
+    const gitDirName = join(workTree, ".git");
+    let entry = lstatOrNull(gitDirName);
+    if (entry === null) {
+      await ensureRepo(workTree);
+      entry = lstatOrNull(gitDirName);
+    }
+    if (entry === null || !entry.isDirectory()) {
       log.warn(`snapshot: the repository of ${name} is not a directory; skipping this project`);
       return false;
     }
 
-    // The repository directory itself must be inside the project: a symlink or
-    // a gitdir pointer could otherwise make Git write outside it.
-    const realGitDir = realpathSync(gitDir);
-    if (!isInside(projectDir, realGitDir)) {
+    // The repository directory itself must be inside the project: the name
+    // must not lead to a gitdir file or a symlink to somewhere else. It is
+    // resolved once; every command below names the resolved path.
+    const gitDir = realpathSync(gitDirName);
+    if (!isInside(workTree, gitDir)) {
       log.warn(`snapshot: the repository of ${name} points outside the project; skipping`);
       return false;
     }
+    const identity = lstatBig(gitDir);
+    if (identity === null || !identity.isDirectory()) {
+      log.warn(`snapshot: the repository of ${name} is not a directory; skipping this project`);
+      return false;
+    }
+    const repo: Repo = { workTree, gitDir, dev: identity.dev, ino: identity.ino };
 
-    // Read the filter keys a project planted before replacing the
-    // configuration, then keep them disabled for every command of this
-    // snapshot.
-    const filters = await filterOverrides(projectDir);
+    // A `commondir` file would redirect the reference store; the snapshot
+    // starts from the repository's own directories.
+    clearCommonDir(gitDir);
 
-    // Rewrite the configuration before the first command so a planted
-    // `.git/config` cannot affect this snapshot.
+    // A stable configuration for the plumbing; a project's own settings do
+    // not survive a snapshot.
     await writeRepoConfig(gitDir);
 
-    const add = await runGit(projectDir, ["add", "-A"], filters);
-    if (add.code !== 0) {
-      // The stderr carries absolute paths; the step and the exit status are
-      // the evidence a log line keeps.
-      log.warn(`snapshot: git add failed for ${name} (exit ${add.code})`);
-      return false;
-    }
+    // The index's own modification time decides the racy entries: a file not
+    // older than the index is hashed even when its stat data matches.
+    const indexTime = lstatBig(join(gitDir, "index"));
+    const tracked = await readTracked(repo, name, log);
+    const untracked = await readUntracked(repo);
 
-    // Whether anything changed is decided from the index alone: the tree the
-    // index produces against the tree of HEAD. Both are pure index reads.
-    // `git status` would refresh the index and could run a project-defined
-    // filter, so it is never used.
-    const tree = await runGit(projectDir, ["write-tree"], filters);
-    if (tree.code !== 0) {
-      log.warn(`snapshot: git write-tree failed for ${name} (exit ${tree.code})`);
-      return false;
-    }
-    const treeId = tree.stdout.trim();
-    const head = await runGit(projectDir, ["rev-parse", "--verify", "-q", "HEAD^{tree}"], filters);
-    if (head.code === 0) {
-      if (treeId === head.stdout.trim()) return false;
-    } else {
-      // No commit yet. An empty index is a project with nothing to record.
-      const index = await runGit(projectDir, ["ls-files", "--stage"], filters);
-      if (index.code !== 0) {
-        log.warn(`snapshot: git ls-files failed for ${name} (exit ${index.code})`);
-        return false;
+    const plan = planChanges(repo, name, tracked, untracked, indexTime, log);
+
+    // The content is stored byte for byte: no clean filter, no end-of-line
+    // conversion. A symlink's blob is its target, read with readlink.
+    const writes: { path: string; mode: string; id: string }[] = [];
+    if (plan.regular.length > 0) {
+      for (const file of plan.regular) {
+        if (
+          !validGitPath(file.path) ||
+          !resolvesInside(repo.workTree, resolve(repo.workTree, file.path), true)
+        ) {
+          throw new Error("a path in the index escapes the project");
+        }
       }
-      if (index.stdout.trim() === "") return false;
+      writes.push(...(await hashRegularFiles(repo, plan.regular)));
+    }
+    for (const path of plan.links) {
+      const fullPath = resolve(repo.workTree, path);
+      if (!validGitPath(path) || !resolvesInside(repo.workTree, fullPath, false)) {
+        throw new Error("a path in the index escapes the project");
+      }
+      writes.push({ path, mode: "120000", id: await hashLink(repo, path) });
     }
 
-    const commit = await runGit(
-      projectDir,
-      ["commit", "-q", "-m", `Desk snapshot: ${reason}`],
-      filters,
-    );
-    if (commit.code !== 0) {
-      log.warn(`snapshot: git commit failed for ${name} (exit ${commit.code})`);
-      return false;
+    if (plan.removals.length > 0) {
+      const input = plan.removals.map((path) => `${path}\0`).join("");
+      await runStep(
+        repo,
+        "git update-index",
+        ["update-index", "-z", "--force-remove", "--stdin"],
+        input,
+      );
     }
+    if (writes.length > 0) {
+      const input = writes.map((write) => `${write.mode} ${write.id}\t${write.path}\0`).join("");
+      await runStep(repo, "git update-index", ["update-index", "-z", "--index-info"], input);
+    }
+
+    // Whether anything changed is decided from the index alone: the tree it
+    // produces against the tree of HEAD. Both are index and object reads.
+    const tree = await runStep(repo, "git write-tree", ["write-tree"]);
+    const treeId = tree.stdout.trim();
+
+    // An unborn HEAD has no commit; a HEAD that names a missing object still
+    // has a parent, and `commit-tree` then fails loudly instead of starting a
+    // new history.
+    const headName = await runGit(repo, [
+      "rev-parse",
+      "--verify",
+      "-q",
+      "--symbolic-full-name",
+      "HEAD",
+    ]);
+    let parent: string | null = null;
+    if (headName.code === 0) {
+      parent = (
+        await runStep(repo, "git rev-parse", ["rev-parse", "--verify", "-q", "HEAD"])
+      ).stdout.trim();
+    }
+    const headTree = await runGit(repo, ["rev-parse", "--verify", "-q", "HEAD^{tree}"]);
+    if (headTree.code === 0 && headTree.stdout.trim() === treeId) return false;
+    if (parent === null && plan.finalPaths.size === 0) return false;
+
+    const message = `Desk snapshot: ${reason}`;
+    const commitArgs = ["commit-tree", treeId];
+    if (parent !== null) commitArgs.push("-p", parent);
+    commitArgs.push("-m", message);
+    const commit = await runStep(repo, "git commit-tree", commitArgs);
+    await runStep(repo, "git update-ref", [
+      "update-ref",
+      "-m",
+      message,
+      "HEAD",
+      commit.stdout.trim(),
+      parent ?? "",
+    ]);
     log.info(`snapshot: committed ${name} (${reason})`);
     return true;
   } catch (error) {
-    log.warn(`snapshot: failed for ${name} (${causeOf(error)})`);
+    if (error instanceof StepFailure) {
+      log.warn(`snapshot: ${error.step} failed for ${name} (exit ${error.exitCode})`);
+    } else {
+      log.warn(`snapshot: failed for ${name} (${causeOf(error)})`);
+    }
     return false;
   }
 }
 
 // Takes one snapshot of every project that may have changes. `snapshot` itself
-// rewrites the configuration before it reads the working tree and skips a clean
-// project, so a catch-up needs no separate Git query.
+// skips a clean project, so a catch-up needs no separate Git query.
 export async function catchUp(workspace: string, log: SnapshotLog = consoleLog): Promise<void> {
   let names: string[];
   try {
