@@ -122,7 +122,9 @@ export async function ensureRepo(projectDir: string): Promise<void> {
   if (existing === null) {
     const init = await runGit(dir, ["init", "-q"]);
     if (init.code !== 0) {
-      throw new Error(`git init failed: ${init.stderr.trim() || `exit ${init.code}`}`);
+      // No stderr: this message travels into a log line through the
+      // snapshot's catch, and the stderr carries absolute paths.
+      throw new Error(`git init failed (exit ${init.code})`);
     }
   } else if (!existing.isDirectory()) {
     return;
@@ -196,23 +198,21 @@ async function runSnapshot(projectDir: string, reason: string, log: SnapshotLog)
 
     const add = await runGit(projectDir, ["add", "-A"]);
     if (add.code !== 0) {
-      log.warn(`snapshot: git add failed for ${name}: ${add.stderr.trim() || `exit ${add.code}`}`);
+      // The stderr carries absolute paths; the step and the exit status are
+      // the evidence a log line keeps.
+      log.warn(`snapshot: git add failed for ${name} (exit ${add.code})`);
       return false;
     }
     const status = await runGit(projectDir, ["status", "--porcelain"]);
     if (status.code !== 0) {
-      log.warn(
-        `snapshot: git status failed for ${name}: ${status.stderr.trim() || `exit ${status.code}`}`,
-      );
+      log.warn(`snapshot: git status failed for ${name} (exit ${status.code})`);
       return false;
     }
     if (status.stdout.trim() === "") return false;
 
     const commit = await runGit(projectDir, ["commit", "-q", "-m", `Desk snapshot: ${reason}`]);
     if (commit.code !== 0) {
-      log.warn(
-        `snapshot: git commit failed for ${name}: ${commit.stderr.trim() || `exit ${commit.code}`}`,
-      );
+      log.warn(`snapshot: git commit failed for ${name} (exit ${commit.code})`);
       return false;
     }
     log.info(`snapshot: committed ${name} (${reason})`);
@@ -243,7 +243,8 @@ export async function catchUp(workspace: string, log: SnapshotLog = consoleLog):
     try {
       contents = await readdir(dir);
     } catch (error) {
-      log.warn(`catch-up: cannot read ${name}: ${messageOf(error)}`);
+      // The cause code only: the error's message embeds the absolute path.
+      log.warn(`catch-up: cannot read ${name} (${causeOf(error)})`);
       continue;
     }
     if (contents.length === 0) continue;
