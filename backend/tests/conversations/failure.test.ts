@@ -73,6 +73,12 @@ describe("classifyFailure", () => {
     expect(classify("500 server error after rate limit retries")).toBe("rate_limited");
   });
 
+  it("answers other for a record whose message is not text, and never throws", () => {
+    expect(classifyFailure({ message: 42 })).toBe("other");
+    expect(classifyFailure({})).toBe("other");
+    expect(classifyFailure({ message: undefined })).toBe("other");
+  });
+
   it("only ever returns a contract reason or null", () => {
     const samples = [
       "whatever",

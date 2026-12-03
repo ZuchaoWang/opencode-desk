@@ -9,7 +9,7 @@ import {
   renameRequestSchema,
 } from "@desk/contract";
 import multipart from "@fastify/multipart";
-import type { FastifyPluginAsync, FastifyRequest } from "fastify";
+import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
@@ -103,9 +103,31 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
     return filesResponseSchema.parse(result);
   });
 
+  // Uploads to one project run one at a time. Committing moves an existing
+  // entry aside and a failed commit puts it back; two requests doing that to
+  // the same name at once could remove each other's file. A request waits for
+  // the one before it, its drain included.
+  const inflight = new Map<string, Promise<unknown>>();
+  function serialized<T>(projectDir: string, receive: () => Promise<T>): Promise<T> {
+    const previous = inflight.get(projectDir) ?? Promise.resolve();
+    const run = previous.catch(() => {}).then(receive);
+    inflight.set(projectDir, run);
+    return run.finally(() => {
+      if (inflight.get(projectDir) === run) inflight.delete(projectDir);
+    });
+  }
+
   app.post("/api/projects/:projectId/files/upload", async (request, reply) => {
-    const { projectId } = projectParamsSchema.parse(request.params);
     const projectDir = requireProject(request, opts.projects);
+    return serialized(projectDir, () => receive(request, reply, projectDir));
+  });
+
+  async function receive(
+    request: FastifyRequest,
+    reply: FastifyReply,
+    projectDir: string,
+  ): Promise<unknown> {
+    const { projectId } = projectParamsSchema.parse(request.params);
     const { path: dirRelative } = directoryQuerySchema.parse(request.query);
     if (!request.isMultipart()) {
       throw new DeskError(
@@ -182,7 +204,7 @@ export const filesRoutes: FastifyPluginAsync<FileRoutesOptions> = async (app, op
     return filesUploadResponseSchema.parse({
       entries: entries.map((entry) => fileEntrySchema.parse(entry)),
     });
-  });
+  }
 
   app.post("/api/projects/:projectId/files/mkdir", async (request, reply) => {
     const { projectId } = projectParamsSchema.parse(request.params);

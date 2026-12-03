@@ -286,6 +286,23 @@ describe("file routes", () => {
     expect(hookCalls).toHaveLength(1);
   });
 
+  it("runs two uploads to one project one at a time, so the later one lands last", async () => {
+    // The first request stages two parts, the second one. Run interleaved, the
+    // second finishes staging first and the first request's rename overwrites
+    // it; run one after the other, the second request's content stays.
+    const [first, second] = await Promise.all([
+      upload("", [
+        { filename: "race.txt", content: "a" },
+        { filename: "race-other.txt", content: "x" },
+      ]),
+      upload("", [{ filename: "race.txt", content: "b" }]),
+    ]);
+    expect(first.statusCode).toBe(201);
+    expect(second.statusCode).toBe(201);
+    expect(await readFile(join(projectPath, "race.txt"), "utf8")).toBe("b");
+    expect(readdirSync(projectPath).some((name) => name.endsWith(".part"))).toBe(false);
+  });
+
   it("delivers the first error and stages nothing when a middle file fails", async () => {
     hookCalls.length = 0;
     const response = await upload("", [

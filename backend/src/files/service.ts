@@ -228,13 +228,15 @@ export function createFileService(
       throw error;
     }
     if (tooLarge) {
-      await handle.truncate(0);
-      await handle.close();
+      // Release the bytes before the file goes, but a failure in releasing or
+      // closing must not keep the temporary file.
+      await handle.truncate(0).catch(() => {});
+      await handle.close().catch(() => {});
       await rm(temp, { force: true });
       throw new DeskError(413, errorCodes.tooLarge, "this file is larger than the upload limit");
     }
-    await handle.close();
     try {
+      await handle.close();
       await chmod(temp, FILE_MODE);
     } catch (error) {
       await rm(temp, { force: true }).catch(() => {});

@@ -92,11 +92,14 @@ const RULES: readonly Rule[] = [
 ];
 
 // The reason for a native error record, or null when the record is absent.
-// An empty message still classifies as `other`: a failure happened.
+// An empty message still classifies as `other`: a failure happened. A record
+// whose message is not text is `other` as well: the native schema requires a
+// string, and the classifier stays total if one ever arrives.
 export function classifyFailure(
-  error: { message: string } | null | undefined,
+  error: { message?: unknown } | null | undefined,
 ): TurnFailureReason | null {
   if (error === null || error === undefined) return null;
+  if (typeof error.message !== "string") return "other";
   const text = error.message.toLowerCase();
   for (const rule of RULES) {
     if (rule.patterns.some((pattern) => pattern.test(text))) return rule.reason;
