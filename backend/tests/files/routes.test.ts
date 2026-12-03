@@ -177,6 +177,22 @@ describe("file routes", () => {
     expect(readdirSync(projectPath).some((name) => name.endsWith(".part"))).toBe(false);
   });
 
+  it("replaces a file whose name is near the 255-byte limit", async () => {
+    // 240 bytes, 244 UTF-8 bytes of two-byte characters, and the limit itself.
+    // The entry moved aside before the replacement lands must get a name the
+    // filesystem still accepts, whatever the length of the name it replaces.
+    const names = [`${"a".repeat(236)}.txt`, `${"é".repeat(120)}.txt`, "b".repeat(255)];
+    expect(names.map((name) => Buffer.byteLength(name, "utf8"))).toEqual([240, 244, 255]);
+    for (const name of names) {
+      const first = await upload("", [{ filename: name, content: "ab" }]);
+      expect(first.statusCode).toBe(201);
+      const second = await upload("", [{ filename: name, content: "c" }]);
+      expect(second.statusCode).toBe(201);
+      expect(await readFile(join(projectPath, name), "utf8")).toBe("c");
+      expect(readdirSync(projectPath).some((entry) => entry.endsWith(".part"))).toBe(false);
+    }
+  });
+
   it("answers 404 when the upload directory does not exist", async () => {
     const response = await upload("missing", [{ filename: "a.txt", content: "hi" }]);
     expect(response.statusCode).toBe(404);

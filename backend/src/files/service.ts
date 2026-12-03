@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { createReadStream, type Dirent, type PathLike, type Stats } from "node:fs";
 import { chmod, lstat, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import {
   errorCodes,
@@ -17,6 +17,7 @@ import {
   hasHiddenEntry,
   hasHiddenRealPath,
   isHiddenEntry,
+  MAX_ENTRY_NAME_BYTES,
   resolveEntryInside,
   resolveInside,
   validateEntryName,
@@ -28,6 +29,18 @@ const FILE_MODE = 0o664;
 const DIRECTORY_MODE = 0o2775;
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+
+// The name of a temporary entry next to `name`: the name with a random suffix
+// when that fits the filesystem's limit of 255 bytes, the suffix alone when it
+// does not. A staged upload uses it, and so does the entry that is moved aside
+// before the upload replaces it; without it a name near the limit could be
+// uploaded once but never replaced.
+function temporaryName(name: string, suffix: string): string {
+  const preferred = `${name}.${suffix}.part`;
+  return Buffer.byteLength(preferred, "utf8") <= MAX_ENTRY_NAME_BYTES
+    ? preferred
+    : `${suffix}.part`;
+}
 
 export type OpenedFile = { stream: Readable; size: number; mtime: Date };
 
@@ -201,9 +214,7 @@ export function createFileService(
     }
 
     const suffix = randomBytes(6).toString("hex");
-    const preferred = `${filename}.${suffix}.part`;
-    const tempName = Buffer.byteLength(preferred, "utf8") <= 255 ? preferred : `${suffix}.part`;
-    const temp = join(directory.path, tempName);
+    const temp = join(directory.path, temporaryName(filename, suffix));
 
     const handle = await open(temp, "w", FILE_MODE);
     let written = 0;
@@ -267,7 +278,10 @@ export function createFileService(
           backups.set(target, null);
           continue;
         }
-        const backup = `${target}.${randomBytes(6).toString("hex")}.part`;
+        const backup = join(
+          dirname(target),
+          temporaryName(basename(target), randomBytes(6).toString("hex")),
+        );
         await renameFile(target, backup);
         backups.set(target, backup);
       }

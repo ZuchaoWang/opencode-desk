@@ -11,7 +11,7 @@ import { DeskError } from "../common/errors.js";
 // so a file the agent created can be deleted.
 export const HIDDEN_ENTRIES = [".git", ".opencode", "opencode.json", "opencode.jsonc"] as const;
 
-const MAX_ENTRY_NAME_BYTES = 255;
+export const MAX_ENTRY_NAME_BYTES = 255;
 
 export function isHiddenEntry(name: string): boolean {
   return HIDDEN_ENTRIES.some((entry) => entry === name);
