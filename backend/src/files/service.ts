@@ -155,6 +155,24 @@ export function createFileService(
     return dir;
   }
 
+  // The bytes of one part. A failure while reading them is the multipart
+  // parser's (it destroys the part's stream when the body is incomplete or
+  // malformed): the body is unusable, which is the client's fault, answered
+  // in Desk's words with none of the parser's text.
+  async function* chunksOf(stream: Readable): AsyncGenerator<Buffer> {
+    try {
+      for await (const chunk of stream) {
+        yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+      }
+    } catch {
+      throw new DeskError(
+        400,
+        errorCodes.invalidRequest,
+        "the multipart body is malformed or incomplete",
+      );
+    }
+  }
+
   // Validates one part and writes it to a temporary file next to its target.
   // Nothing becomes visible here: `commitUploads` renames the whole request
   // into place, so a later part's failure can still discard this one.
@@ -191,8 +209,7 @@ export function createFileService(
     let written = 0;
     let tooLarge = false;
     try {
-      for await (const chunk of stream) {
-        const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+      for await (const buffer of chunksOf(stream)) {
         if (tooLarge) continue; // drain the request, keep nothing
         written += buffer.length;
         if (written > maxBytes) {

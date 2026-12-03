@@ -235,4 +235,32 @@ test.describe("upload atomicity", () => {
     await expect(fileRow(page, "atomic-ok.txt")).toBeVisible();
     await expect(fileRow(page, "atomic-big.txt")).toBeVisible();
   });
+
+  test("an upload whose first file is past the limit answers and lands nothing", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    const input = page.locator('input[type="file"]');
+
+    // The over-limit part comes first, so the rest of the request is read
+    // after the failure. The answer must still arrive, and nothing may land.
+    await input.setInputFiles([
+      {
+        name: "atomic-first-big.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("b".repeat(32 * 1024)),
+      },
+      { name: "atomic-later.txt", mimeType: "text/plain", buffer: Buffer.from("later\n") },
+    ]);
+    await expect(page.getByText("this file is larger than the upload limit")).toBeVisible();
+
+    await input.setInputFiles([
+      { name: "atomic-after.txt", mimeType: "text/plain", buffer: Buffer.from("after\n") },
+    ]);
+    await expect(fileRow(page, "atomic-after.txt")).toBeVisible();
+    await expect(fileRow(page, "atomic-first-big.txt")).toHaveCount(0);
+    await expect(fileRow(page, "atomic-later.txt")).toHaveCount(0);
+  });
 });

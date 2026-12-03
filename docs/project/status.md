@@ -78,7 +78,6 @@ The [compatibility checks](../implementation/architecture.md#7-compatibility-to-
 
 The task reviews and the whole-branch review found these and left them open on 2026-12-03 to keep the first release moving. Each is a candidate for the release work in §2.
 
-- The multipart parser's per-part limit follows Fastify's 1 MiB body limit rather than `maxUploadBytes`, so a single file between 1 MiB and the configured 100 MiB is refused, and the 400 MiB request-wide cap cannot be reached by files alone.
 - The login limiter keys on the client address with `trustProxy` off. Behind a reverse proxy every client shares one address, so ten failures against one username lock it for everybody.
 - `redactForBrowser` is a best-effort scrub. A double-quoted value after an unquoted name keeps its tail (`key="a b"` becomes `key=[redacted] b"`), and a key under 40 characters with no known prefix stays visible.
 - A startup error that is not a configuration error ends the process through an unhandled rejection, so the log carries a stack trace instead of the one-line form.
