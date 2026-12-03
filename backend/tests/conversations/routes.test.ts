@@ -3,8 +3,8 @@
 // so readiness state and the list cache never leak between tests. Responses
 // are parsed with the contract schemas, the way the browser reads them.
 import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type AppConfig,
@@ -173,8 +173,7 @@ async function openEvents(base: string, token: string): Promise<OpenedEventStrea
 }
 
 // How many summary frames the stream has carried so far.
-const summaryFrameCount = (text: string): number =>
-  text.split("conversation.updated").length - 1;
+const summaryFrameCount = (text: string): number => text.split("conversation.updated").length - 1;
 
 function mockSession(mock: MockOpenCode, id: string): MockSession {
   const session = mock.control.session(id);

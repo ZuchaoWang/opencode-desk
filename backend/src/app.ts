@@ -84,6 +84,17 @@ export function wireGitSnapshots(hub: EventsHub, log: SnapshotLog): void {
   };
 }
 
+// The conversation service answers a project's list from a cache held for
+// five seconds; the hub's summary events are what make an answer stale. The
+// hub calls the hook synchronously, before the frame reaches a page, so a
+// refetch that the frame triggers cannot be served the old answer. Exported
+// so the wiring tests can pass a stub hub and observe the drops.
+export function wireConversationLists(hub: EventsHub, conversations: ConversationService): void {
+  hub.hooks.onSummaryChanged = (user, projectId) => {
+    conversations.invalidateList(user, projectId);
+  };
+}
+
 export async function buildApp(options: BuildAppOptions): Promise<FastifyInstance> {
   const staticDir = options.staticDir;
   const app = fastify({
@@ -221,6 +232,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     warn: (message) => app.log.warn(message),
   };
   wireGitSnapshots(hub, snapshotLog);
+  wireConversationLists(hub, conversations);
 
   // Startup catch-up per user: commits what an earlier run or the agent left
   // behind before this process started. Runs in the background; it never

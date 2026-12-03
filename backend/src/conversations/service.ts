@@ -58,6 +58,10 @@ export type ConversationService = {
   // there is no reachable server, so no tracker is created and no probe runs.
   trackerFor(user: UserContext): ReadinessTracker | null;
   clientFor(user: UserContext): OpenCodeClient;
+  // Drops one project's cached list. The events hub calls it when a summary
+  // event is about to make the cached answers stale; the send paths drop
+  // through their own closure.
+  invalidateList(user: UserContext, projectId: string): void;
 };
 
 export function createConversationService(options: {
@@ -358,6 +362,8 @@ export function createConversationService(options: {
     trackerFor,
 
     clientFor,
+
+    invalidateList,
   };
 }
 

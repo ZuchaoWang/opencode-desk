@@ -744,6 +744,9 @@ describe("events hub", () => {
       upstream: { reconnectDelayMs: () => 5 },
     });
     openedHubs.push(hub);
+    // The same observation the fixture's hub carries: every drop, with the
+    // user and project it names.
+    hub.hooks.onSummaryChanged = (user, projectId) => f.listDrops.push({ user, projectId });
     const collector = new Collector(hub, f.alice);
 
     // The hub tells the page from the refetched session, not from the event's

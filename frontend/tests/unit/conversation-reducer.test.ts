@@ -315,9 +315,7 @@ describe("isListChange", () => {
   });
 
   it("counts a title change with the state unchanged", () => {
-    expect(isListChange(summary({ title: "Old name" }), summary({ title: "New name" }))).toBe(
-      true,
-    );
+    expect(isListChange(summary({ title: "Old name" }), summary({ title: "New name" }))).toBe(true);
   });
 
   it("ignores an unchanged summary", () => {
