@@ -6,8 +6,8 @@
 // Ids must already satisfy the contract's patterns and pass through
 // untouched. A non-compliant id is a server fault: the shaper throws so the
 // response fails loudly as 500 `internal` instead of carrying an id the
-// browser cannot send back. Provider error text is scrubbed before it is
-// copied into a payload.
+// browser cannot send back. A provider failure is reduced to a reason from
+// the contract's closed vocabulary; its text is never copied into a payload.
 import {
   type ConversationSummary,
   type DeskForm,
@@ -18,13 +18,13 @@ import {
   SESSION_ID,
   type Subagent,
 } from "@desk/contract";
-import { redactForBrowser } from "../common/redact.js";
 import type {
   NativeForm,
   NativeFormField,
   NativeMessage,
   SessionInfo,
 } from "../opencode/shapes.js";
+import { classifyFailure } from "./failure.js";
 
 type AssistantMessage = Extract<NativeMessage, { type: "assistant" }>;
 type UserMessage = Extract<NativeMessage, { type: "user" }>;
@@ -61,13 +61,6 @@ export function sessionId(id: string): string {
     throw new Error("invalid session id");
   }
   return id;
-}
-
-// The provider's reason for a failure, scrubbed for the browser. Both the
-// assistant message and the notice carry it.
-function scrubError(error: { message: string } | null | undefined): string | null {
-  if (error === undefined || error === null) return null;
-  return redactForBrowser(error.message);
 }
 
 function shapeParts(message: AssistantMessage): MessagePart[] {
@@ -130,7 +123,7 @@ export function shapeMessages(
         createdAt: message.time.created,
         parts: shapeParts(message),
         state,
-        error: scrubError(message.error),
+        error: classifyFailure(message.error),
       });
       continue;
     }
@@ -139,7 +132,7 @@ export function shapeMessages(
         id: messageId(message.id),
         role: "notice",
         outcome: message.outcome,
-        error: scrubError(message.error),
+        error: classifyFailure(message.error),
         createdAt: message.time.created,
         source: "opencode",
       });

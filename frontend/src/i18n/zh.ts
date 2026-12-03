@@ -84,7 +84,21 @@ export const zh: Record<MessageKey, string> = {
   "Failed · {duration}": "失败 · {duration}",
   "Turn interrupted": "本轮已中断",
   "Turn failed": "本轮失败",
-  "Turn failed: {error}": "本轮失败：{error}",
+  "Turn failed: OpenCode is rate limited. Wait a moment, then send again.":
+    "本轮失败：OpenCode 触发了速率限制。请稍等片刻后重新发送。",
+  "Turn failed: OpenCode's model credential was refused. Tell the operator.":
+    "本轮失败：OpenCode 的模型凭据被拒绝。请联系管理员。",
+  "Turn failed: the model's quota or billing is exhausted. Tell the operator.":
+    "本轮失败：模型的额度或账单已用尽。请联系管理员。",
+  "Turn failed: the model is not available. Tell the operator.":
+    "本轮失败：该模型不可用。请联系管理员。",
+  "Turn failed: this request is too long for the model. Start a new conversation.":
+    "本轮失败：这次请求对模型来说太长。请新建一个对话。",
+  "Turn failed: OpenCode is overloaded or unavailable. Try again shortly.":
+    "本轮失败：OpenCode 过载或不可用。请稍后重试。",
+  "Turn failed: the turn timed out. Send again.": "本轮失败：本轮超时。请重新发送。",
+  "Turn failed. Try again; if it keeps failing, tell the operator. The reason is in OpenCode's own log.":
+    "本轮失败。请重试；如果持续失败，请联系管理员。原因记录在 OpenCode 自己的日志中。",
   "Send answer": "提交回答",
   "This field is required.": "此项为必填项。",
   Yes: "是",

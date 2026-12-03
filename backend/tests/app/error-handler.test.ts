@@ -12,8 +12,8 @@ import { OpenCodeError } from "../../src/opencode/errors.js";
 // The catch-all error handler may log an unhandled error's name, its status,
 // and the problem code Desk answers with, and nothing of its message: an
 // OpenCodeError's message embeds the native error body verbatim, and that
-// body can carry an account URL or a request id. The rule the browser side
-// follows (common/redact.ts) holds for the container log too.
+// body can carry an account URL or a request id. Native text stays on the
+// server on both sides: the log and the browser.
 
 const SECRET_FRAGMENT = "https://provider.example/accounts/acct_7 quota exceeded req_42";
 

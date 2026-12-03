@@ -188,7 +188,7 @@ describe("shapeMessages", () => {
     );
   });
 
-  it("marks a turn that ended with an error and carries the error message", () => {
+  it("marks a turn that ended with an error and carries the classified reason", () => {
     const native = [
       assistant("msg_assist05", 1, [{ type: "text", text: "trying" }], {
         completed: 20,
@@ -200,7 +200,7 @@ describe("shapeMessages", () => {
     const { messages } = shapeMessages(native, { running: false });
     const assistants = messages.filter((message) => message.role === "assistant");
     expect(assistants.map((message) => [message.state, message.error])).toEqual([
-      ["error", "provider free limit reached"],
+      ["error", "quota_exhausted"],
     ]);
     const notice = messages.find((message) => message.role === "notice");
     expect(notice).toMatchObject({ outcome: "failed", source: "opencode" });
@@ -229,7 +229,7 @@ describe("shapeMessages", () => {
     ).toThrowError(/^invalid session id$/);
   });
 
-  it("scrubs provider error text on assistant messages and notices", () => {
+  it("classifies provider error text on assistant messages and notices", () => {
     const native = [
       user("msg_scrub001", "go", 1),
       assistant("msg_scrub002", 2, [{ type: "text", text: "trying" }], {
@@ -247,9 +247,10 @@ describe("shapeMessages", () => {
     const { messages, incomplete } = shapeMessages(native, { running: false });
     expect(incomplete).toBe(false);
     const assistantMessage = messages.find((message) => message.role === "assistant");
-    expect(assistantMessage?.error).toBe("request failed: [link]");
+    // The URL and the key are gone; only the reason crosses.
+    expect(assistantMessage?.error).toBe("other");
     const notice = messages.find((message) => message.role === "notice");
-    expect(notice?.error).toBe("billing failure: [redacted]");
+    expect(notice?.error).toBe("quota_exhausted");
   });
 
   it("types a user message out of the union for the compiler", () => {

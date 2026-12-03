@@ -150,6 +150,31 @@ export type ProjectResponse = z.infer<typeof projectResponseSchema>;
 export const turnOutcomeSchema = z.enum(["succeeded", "failed", "interrupted"]);
 export type TurnOutcome = z.infer<typeof turnOutcomeSchema>;
 
+// Why a failed turn failed, as far as the browser is told. The server
+// classifies the provider's error text into this closed set and drops the
+// text: no provider or native sentence reaches the browser, and the interface
+// shows its own sentence for the reason.
+export const turnFailureReasonSchema = z.enum([
+  // Wait a moment, then send again.
+  "rate_limited",
+  // The server's model credential was refused: tell the operator.
+  "credential_rejected",
+  // Quota or billing exhausted: tell the operator.
+  "quota_exhausted",
+  // The model is not available: tell the operator.
+  "model_unavailable",
+  // The request is too long for the model: start a new conversation.
+  "request_too_long",
+  // Overloaded or unavailable: try again shortly.
+  "service_unavailable",
+  // The turn timed out: send again.
+  "timed_out",
+  // Unrecognized: try again; if it persists, tell the operator. The reason is
+  // in OpenCode's own log.
+  "other",
+]);
+export type TurnFailureReason = z.infer<typeof turnFailureReasonSchema>;
+
 export const conversationSummarySchema = z.object({
   id: SESSION_ID,
   title: z.string(),
@@ -188,7 +213,7 @@ export const assistantMessageSchema = z.object({
   parts: z.array(messagePartSchema),
   // `incomplete`: the turn was cut off before OpenCode finished this message.
   state: z.enum(["streaming", "complete", "error", "incomplete"]),
-  error: z.string().nullable(),
+  error: turnFailureReasonSchema.nullable(),
 });
 // A turn ended. `source` is `opencode` when it recorded the outcome, `desk`
 // when Desk inferred `interrupted` after the server was cut off mid-turn.
@@ -196,7 +221,7 @@ export const noticeMessageSchema = z.object({
   id: z.string().min(1),
   role: z.literal("notice"),
   outcome: turnOutcomeSchema,
-  error: z.string().nullable(),
+  error: turnFailureReasonSchema.nullable(),
   createdAt: z.number().int().nonnegative(),
   source: z.enum(["opencode", "desk"]),
 });

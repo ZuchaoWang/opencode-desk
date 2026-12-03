@@ -89,7 +89,21 @@ export const en = {
   "Failed · {duration}": "Failed · {duration}",
   "Turn interrupted": "Turn interrupted",
   "Turn failed": "Turn failed",
-  "Turn failed: {error}": "Turn failed: {error}",
+  "Turn failed: OpenCode is rate limited. Wait a moment, then send again.":
+    "Turn failed: OpenCode is rate limited. Wait a moment, then send again.",
+  "Turn failed: OpenCode's model credential was refused. Tell the operator.":
+    "Turn failed: OpenCode's model credential was refused. Tell the operator.",
+  "Turn failed: the model's quota or billing is exhausted. Tell the operator.":
+    "Turn failed: the model's quota or billing is exhausted. Tell the operator.",
+  "Turn failed: the model is not available. Tell the operator.":
+    "Turn failed: the model is not available. Tell the operator.",
+  "Turn failed: this request is too long for the model. Start a new conversation.":
+    "Turn failed: this request is too long for the model. Start a new conversation.",
+  "Turn failed: OpenCode is overloaded or unavailable. Try again shortly.":
+    "Turn failed: OpenCode is overloaded or unavailable. Try again shortly.",
+  "Turn failed: the turn timed out. Send again.": "Turn failed: the turn timed out. Send again.",
+  "Turn failed. Try again; if it keeps failing, tell the operator. The reason is in OpenCode's own log.":
+    "Turn failed. Try again; if it keeps failing, tell the operator. The reason is in OpenCode's own log.",
   "Send answer": "Send answer",
   "This field is required.": "This field is required.",
   Yes: "Yes",

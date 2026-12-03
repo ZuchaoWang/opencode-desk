@@ -129,8 +129,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     }
     // The log carries the error's name, its status, and the problem code
     // Desk answers with, never the message or a stack: an OpenCodeError's
-    // message embeds the native error body verbatim (the rule redact.ts
-    // applies to the browser holds for this log too).
+    // message embeds the native error body verbatim, and native text never
+    // leaves the server.
     const withStatus = error as { status?: unknown; statusCode?: unknown };
     const status =
       typeof withStatus.status === "number"
