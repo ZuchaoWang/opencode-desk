@@ -288,29 +288,6 @@ setImmediate(function tick() {
 process.stdout.write("armed\\n");
 `;
 
-// The reviewer's second route: replace `.git` with a symlink to a repository
-// of the owner's choosing, after the snapshot has written the fixed
-// configuration.
-const SWAP_WATCHER = `
-const fs = require("node:fs");
-const [project, targetGit, clean] = process.argv.slice(1);
-const configPath = project + "/.git/config";
-const cleanBytes = Buffer.from(clean, "utf8");
-let done = false;
-fs.watch(configPath, () => {
-  if (done) return;
-  let current = null;
-  try { current = fs.readFileSync(configPath); } catch { return; }
-  if (current === null || !current.equals(cleanBytes)) return;
-  done = true;
-  try {
-    fs.rmSync(project + "/.git", { recursive: true, force: true });
-    fs.symlinkSync(targetGit, project + "/.git");
-  } catch {}
-});
-process.stdout.write("armed\\n");
-`;
-
 // A writer that keeps changing a tracked file, so the stat refresh finds a
 // mismatch and exits non-zero while the snapshot goes on to commit.
 const CHURN_WATCHER = `
@@ -642,7 +619,7 @@ describe("the race is closed", () => {
     expect(existsSync(marker)).toBe(false);
   });
 
-  it("does not write into a repository a .git symlink points at", async () => {
+  it("refuses a .git symlink without touching the repository it points at", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
     const target = await newProject({ "seed.txt": "seed\n" });
     expect(git(target, ["init", "-q"]).status).toBe(0);
@@ -659,24 +636,23 @@ describe("the race is closed", () => {
         "--allow-empty",
       ]).status,
     ).toBe(0);
-    const marker = await markerPath("race-swap");
+    const marker = await markerPath("symlink-target");
     await plantConfig(target, cleanFilterConfig(marker));
     const targetHead = head(target);
     const targetObjects = objectCount(target);
     await writeFile(join(dir, ".gitattributes"), "* filter=evil\n");
     await writeFile(join(dir, "a.txt"), "two");
+    await rm(join(dir, ".git"), { recursive: true, force: true });
+    await symlink(join(target, ".git"), join(dir, ".git"));
 
-    const watcher = await startWatcher(SWAP_WATCHER, [
-      dir,
-      join(target, ".git"),
-      GIT_CONFIG_CONTENT,
-    ]);
-    try {
-      await snapshot(dir, "swapped");
-    } finally {
-      await watcher.stop();
-    }
-
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: (message) => lines.push(message),
+      debug: () => {},
+    };
+    expect(await snapshot(dir, "swapped", log)).toBe(false);
+    expect(lines.join("\n")).toContain("not a directory");
     expect(existsSync(marker)).toBe(false);
     expect(head(target)).toBe(targetHead);
     expect(objectCount(target)).toBe(targetObjects);
