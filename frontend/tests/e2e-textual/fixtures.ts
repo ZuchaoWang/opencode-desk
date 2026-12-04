@@ -49,6 +49,9 @@ export interface DeskEnv {
     firstLoadSubMid: ConversationSeed;
     firstLoadFormCopy: ConversationSeed;
     firstLoadSubCopy: ConversationSeed;
+    firstLoadCopySlow: ConversationSeed;
+    firstLoadCopyLost: ConversationSeed;
+    firstLoadCopyGate: ConversationSeed;
   };
   files: {
     markdown: string;
@@ -174,6 +177,9 @@ const TITLES = {
   firstLoadSubMid: "First load subagent on a page opened mid-run",
   firstLoadFormCopy: "First load form from the copy's own frame",
   firstLoadSubCopy: "First load subagent from the copy's own frame",
+  firstLoadCopySlow: "First load copy's request held",
+  firstLoadCopyLost: "First load copy's first request lost",
+  firstLoadCopyGate: "First load copy asked once the stream opens",
 };
 
 // One inline fraction, one root, and one matrix — enough to see whether the
@@ -372,6 +378,21 @@ async function prepare(): Promise<DeskEnv> {
         title: TITLES.firstLoadSubCopy,
         project: projects.diabetes,
       },
+      firstLoadCopySlow: {
+        id: "ses_copysl01",
+        title: TITLES.firstLoadCopySlow,
+        project: projects.diabetes,
+      },
+      firstLoadCopyLost: {
+        id: "ses_copylo01",
+        title: TITLES.firstLoadCopyLost,
+        project: projects.diabetes,
+      },
+      firstLoadCopyGate: {
+        id: "ses_copygt01",
+        title: TITLES.firstLoadCopyGate,
+        project: projects.diabetes,
+      },
     },
     files: {
       markdown: "notes.md",
@@ -418,6 +439,9 @@ async function prepare(): Promise<DeskEnv> {
   await seedSession(demoMock, env.conversations.firstLoadSubMid, diabetesDir);
   await seedSession(demoMock, env.conversations.firstLoadFormCopy, diabetesDir);
   await seedSession(demoMock, env.conversations.firstLoadSubCopy, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadCopySlow, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadCopyLost, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadCopyGate, diabetesDir);
 
   const completed: Array<[ConversationSeed, string]> = [
     [env.conversations.glucose, "SIMPLE_REPLY"],

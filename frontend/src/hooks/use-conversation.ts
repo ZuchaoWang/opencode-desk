@@ -20,6 +20,7 @@ import {
   loaded,
   opened,
   readNeedsSync,
+  syncRetryPauseMs,
 } from "../store/conversation-slice";
 import { clearStoredToken, sessionExpired } from "../store/session";
 import { newClientId } from "../utils/ids";
@@ -144,18 +145,55 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
     mountedAnswer.current = { taken: true, answer: query.data ?? null };
   }
 
+  // The state of the page's own event stream: a request for the copy that
+  // goes out while the page's stream is not registered at the hub is answered
+  // with silence — the hub sends nothing for a user without a registered
+  // stream — so once the stream is connected the page asks again.
+  const streamConnected = useAppSelector((state) => state.connection.state === "connected");
+  const streamConnectedRef = useRef(streamConnected);
+  streamConnectedRef.current = streamConnected;
+  // The read's copy requests: attempts spent, a retry still paused, whether
+  // the last request went out on a connected stream, and the read they
+  // belong to (a new read begins a new round).
+  const syncAttempts = useRef(0);
+  const syncTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const syncSentConnected = useRef(true);
+  const syncRead = useRef<Conversation | null>(null);
+
   // The snapshot from the query seeds the slice; a refetch after a turn ends
   // replaces whatever the stream accumulated, so the stored record wins. The
-  // answer cached at mount is skipped: it is older than what the stream built.
-  // A read that found the turn still running is followed, once, by the copy
+  // answer cached at mount is skipped: it is older than what the stream
+  // built. A read that found the turn still running is followed by the copy
   // request: what the stream delivered while this page held no record of the
-  // conversation comes back as events, and silence on the request is fine —
-  // the turn's end re-read heals the text anyway.
+  // conversation comes back as events. A request that fails is asked for
+  // again — at most three requests for the read, two seconds apart — and a
+  // request that went out before the stream was registered is followed by
+  // another once the stream is connected. A copy still lost after the last
+  // attempt leaves the reply as the stored answer has it until the next
+  // assistant snapshot; the turn's end re-read heals the text anyway.
   const requestStreamSync = useCallback(
     (answer: Conversation) => {
-      if (chatId === null || !readNeedsSync(answer)) return;
+      if (chatId === null) return;
+      if (syncRead.current !== answer) {
+        syncRead.current = answer;
+        syncAttempts.current = 0;
+      }
+      if (syncTimer.current !== null) {
+        clearTimeout(syncTimer.current);
+        syncTimer.current = null;
+      }
+      if (!readNeedsSync(answer)) return;
+      syncAttempts.current += 1;
+      syncSentConnected.current = streamConnectedRef.current;
       void apiFetch(conversationSyncPath(projectId, chatId), { token, method: "POST" }).catch(
-        () => {},
+        () => {
+          const pause = syncRetryPauseMs(syncAttempts.current);
+          if (pause === null) return;
+          syncTimer.current = setTimeout(() => {
+            syncTimer.current = null;
+            requestStreamSync(answer);
+          }, pause);
+        },
       );
     },
     [chatId, projectId, token],
@@ -168,21 +206,39 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
     }
   }, [dispatch, query.data, requestStreamSync]);
 
+  // The request went out before the stream was registered — the hub sent
+  // nothing for it — so once the stream is connected the page asks for the
+  // copy again, once, while the read still says running.
   useEffect(() => {
-    dispatch(opened(chatId));
-    return () => {
-      dispatch(opened(null));
-    };
-  }, [dispatch, chatId]);
+    if (!streamConnected || query.data === undefined) return;
+    if (query.data === mountedAnswer.current.answer) return;
+    if (syncSentConnected.current || !readNeedsSync(query.data)) return;
+    syncSentConnected.current = true;
+    requestStreamSync(query.data);
+  }, [streamConnected, query.data, requestStreamSync]);
 
-  // Another conversation (or none) starts with a clean send state.
+  // Another conversation (or none) starts with a clean send state, and a
+  // copy request paused for a retry — which belongs to that conversation's
+  // read — stops and is forgotten.
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the route names another conversation
   useEffect(() => {
     attempt.current = null;
     setSendState("idle");
     setNotice(null);
     clearNoticeTimer();
+    if (syncTimer.current !== null) clearTimeout(syncTimer.current);
+    syncTimer.current = null;
+    syncAttempts.current = 0;
+    syncSentConnected.current = true;
+    syncRead.current = null;
   }, [chatId]);
+
+  useEffect(() => {
+    dispatch(opened(chatId));
+    return () => {
+      dispatch(opened(null));
+    };
+  }, [dispatch, chatId]);
 
   // An unknown or inaccessible conversation goes home, like an unknown project.
   const notFound =
