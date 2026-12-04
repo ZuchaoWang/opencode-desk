@@ -869,4 +869,581 @@ describe("events hub", () => {
     await eventually(() => expect(bobMock.control.openStreams()).toBe(0));
     await eventually(() => expect(collector.ended).toBe(true));
   });
+
+  // --- the hub's text entries (fix 11) -----------------------------------------
+
+  // A client for the text-entry tests: events arrive in order on a stream
+  // that stays open until its abort signal fires, and the message reads answer
+  // what the test prepared — mid-turn, where the stored text can sit empty or
+  // behind the stream while the server buffers the part.
+  function entryClient(options: {
+    events: NativeEvent[];
+    directory: string;
+    session: (id: string) => SessionInfo;
+    listed?: { id: string; type: string }[];
+    messages?: Map<string, unknown>;
+  }): OpenCodeClient {
+    return {
+      async *events(_types: readonly string[], opts: { signal?: AbortSignal } = {}) {
+        for (const event of options.events) yield event;
+        await new Promise<void>((resolve) => {
+          if (opts.signal?.aborted === true) {
+            resolve();
+            return;
+          }
+          opts.signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+      async getSession(id: string): Promise<SessionInfo> {
+        return options.session(id);
+      },
+      async listMessages() {
+        return { data: options.listed ?? [], cursor: { next: null } };
+      },
+      async getMessage(sessionId: string, messageId: string): Promise<unknown> {
+        const stored = options.messages?.get(messageId);
+        if (stored === undefined) throw new Error(`no stored message ${messageId}`);
+        return stored;
+      },
+      async listForms(): Promise<unknown[]> {
+        return [];
+      },
+      async listChildren(): Promise<SessionInfo[]> {
+        return [];
+      },
+    } as unknown as OpenCodeClient;
+  }
+
+  function entryHub(
+    f: Fixture,
+    client: OpenCodeClient,
+    hooks: { onSummaryChanged?: (user: UserContext, projectId: string) => void } = {},
+  ): EventsHub {
+    const hub = new EventsHub({
+      clientFor: () => client,
+      readinessFor: () => stubTracker(),
+      userFor: (userId) => (userId === f.alice.config.id ? f.alice : undefined),
+      projectForDirectory: (user, directory) => projectFor(user, directory),
+      log: f.warnings.push,
+      upstream: { reconnectDelayMs: () => 5 },
+    });
+    openedHubs.push(hub);
+    if (hooks.onSummaryChanged !== undefined) hub.hooks.onSummaryChanged = hooks.onSummaryChanged;
+    return hub;
+  }
+
+  // A stored assistant record the way the recorded server keeps one mid-turn:
+  // the in-progress text part exists with empty text, a tool part after it.
+  function storedAssistant(id: string, content: unknown[]): Record<string, unknown> {
+    const now = Date.now();
+    return {
+      id,
+      type: "assistant",
+      time: { created: now },
+      agent: "build",
+      model: { id: "mock/model-0", providerID: "mock" },
+      content,
+      cost: 0,
+      tokens: { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } },
+    };
+  }
+
+  const textEvent = (
+    type: string,
+    sessionID: string,
+    directory: string,
+    extra: Record<string, unknown>,
+  ): NativeEvent => ({
+    type,
+    data: { sessionID, ...extra },
+    location: { directory },
+  });
+
+  it("keeps each text part and places it in every snapshot while the turn runs", async () => {
+    const f = await setup();
+    const dir = f.alice.projectDir("Lab");
+    const session = sessionRecord("ses_place001", dir);
+    const stored = new Map<string, unknown>([
+      [
+        "msg_place001",
+        storedAssistant("msg_place001", [
+          { type: "text", text: "" },
+          {
+            type: "tool",
+            id: "toolu_1",
+            name: "read",
+            executed: true,
+            state: { status: "running", input: {}, metadata: {} },
+            time: { created: Date.now() },
+          },
+        ]),
+      ],
+      ["msg_place002", storedAssistant("msg_place002", [{ type: "text", text: "" }])],
+      ["msg_place003", storedAssistant("msg_place003", [{ type: "text", text: "" }])],
+    ]);
+    const ses = "ses_place001";
+    const events: NativeEvent[] = [
+      // Part 0 streams two pieces; the stored part stays empty the whole time.
+      textEvent("session.text.started", ses, dir, {
+        assistantMessageID: "msg_place001",
+        ordinal: 0,
+      }),
+      textEvent("session.text.delta", ses, dir, {
+        assistantMessageID: "msg_place001",
+        ordinal: 0,
+        delta: "Hel",
+      }),
+      textEvent("session.text.delta", ses, dir, {
+        assistantMessageID: "msg_place001",
+        ordinal: 0,
+        delta: "lo",
+      }),
+      // A tool snapshot while part 0 streams: the entry's text replaces the
+      // stored empty part.
+      textEvent("session.tool.called", ses, dir, {
+        assistantMessageID: "msg_place001",
+        id: "toolu_1",
+        input: {},
+        executed: true,
+      }),
+      // Part 1 begins; the stored message holds no second text part yet.
+      textEvent("session.text.started", ses, dir, {
+        assistantMessageID: "msg_place001",
+        ordinal: 1,
+      }),
+      textEvent("session.text.delta", ses, dir, {
+        assistantMessageID: "msg_place001",
+        ordinal: 1,
+        delta: " nex",
+      }),
+      textEvent("session.tool.success", ses, dir, {
+        assistantMessageID: "msg_place001",
+        id: "toolu_1",
+        content: [],
+        executed: true,
+      }),
+      // A delta with no started opens the entry begun elsewhere on part 0 of
+      // the next message; its text is not placed until its end event.
+      textEvent("session.text.delta", ses, dir, {
+        assistantMessageID: "msg_place002",
+        ordinal: 0,
+        delta: "XYZ",
+      }),
+      textEvent("session.tool.called", ses, dir, {
+        assistantMessageID: "msg_place002",
+        id: "toolu_2",
+        input: {},
+        executed: true,
+      }),
+      textEvent("session.text.ended", ses, dir, {
+        assistantMessageID: "msg_place002",
+        ordinal: 0,
+        text: "XYZW",
+      }),
+      // Later snapshots still carry the entries, until the turn ends.
+      textEvent("session.tool.called", ses, dir, {
+        assistantMessageID: "msg_place001",
+        id: "toolu_1",
+        input: {},
+        executed: true,
+      }),
+      textEvent("session.execution.succeeded", ses, dir, {}),
+      // After the turn's end the entries are gone: a fresh delta opens an
+      // entry begun elsewhere, and the snapshot shows the stored text again.
+      textEvent("session.text.delta", ses, dir, {
+        assistantMessageID: "msg_place001",
+        ordinal: 0,
+        delta: " more",
+      }),
+      textEvent("session.tool.called", ses, dir, {
+        assistantMessageID: "msg_place001",
+        id: "toolu_1",
+        input: {},
+        executed: true,
+      }),
+      // The same through session.idle on a third message.
+      textEvent("session.text.started", ses, dir, {
+        assistantMessageID: "msg_place003",
+        ordinal: 0,
+      }),
+      textEvent("session.text.delta", ses, dir, {
+        assistantMessageID: "msg_place003",
+        ordinal: 0,
+        delta: "kept",
+      }),
+      textEvent("session.idle", ses, dir, {}),
+      textEvent("session.tool.called", ses, dir, {
+        assistantMessageID: "msg_place003",
+        id: "toolu_3",
+        input: {},
+        executed: true,
+      }),
+    ];
+    const hub = entryHub(
+      f,
+      entryClient({
+        events,
+        directory: dir,
+        session: (id) => sessionRecord(id, dir),
+        messages: stored,
+      }),
+    );
+    const collector = new Collector(hub, f.alice);
+
+    const messageFrames = () => messageUpdates(collector.events);
+    const expectedTool = {
+      type: "tool",
+      id: "toolu_1",
+      name: "read",
+      status: "running",
+      completedAt: null,
+    };
+    // Wait for the last frame the sequence must produce: the tool snapshot of
+    // msg_place003 after its idle. Every handler runs in order, so its arrival
+    // means all earlier ones were handled.
+    await collector.waitFor(
+      (collected) =>
+        messageUpdates(collected).filter((event) => event.message.id === "msg_place003").length >=
+        2,
+      "the last snapshot",
+    );
+
+    const framesOf = (id: string) => messageFrames().filter((event) => event.message.id === id);
+    // started, tool.called, started(1), tool.success, tool.called (retention),
+    // tool.called (after the turn's end) — six snapshots for msg_place001.
+    expect(framesOf("msg_place001")).toHaveLength(6);
+    const shapedOf = (index: number) => {
+      const frame = framesOf("msg_place001")[index];
+      return frame?.message.role === "assistant" ? frame.message.parts : [];
+    };
+    // The tool snapshot mid-part carries the entry text, not the stored empty.
+    expect(shapedOf(1)[0]).toEqual({ type: "text", text: "Hello" });
+    expect(shapedOf(1)[1]).toMatchObject(expectedTool);
+    // A part the stored message does not hold yet is added as a new last text
+    // part.
+    expect(shapedOf(3)).toEqual([
+      { type: "text", text: "Hello" },
+      expect.objectContaining(expectedTool),
+      { type: "text", text: " nex" },
+    ]);
+    // The entry stays in the later snapshot, before the turn ends.
+    expect(shapedOf(4)).toEqual([
+      { type: "text", text: "Hello" },
+      expect.objectContaining(expectedTool),
+      { type: "text", text: " nex" },
+    ]);
+    // After the turn's end: the stored text again, nothing appended.
+    expect(shapedOf(5)).toEqual([
+      { type: "text", text: "" },
+      expect.objectContaining(expectedTool),
+    ]);
+
+    // The entry begun elsewhere is not placed...
+    const frames02 = messageFrames().filter((event) => event.message.id === "msg_place002");
+    expect(frames02).toHaveLength(2);
+    expect(frames02[0]?.message.role === "assistant" && frames02[0].message.parts).toEqual([
+      { type: "text", text: "" },
+    ]);
+    // ...until its end event carries the whole text.
+    expect(frames02[1]?.message.role === "assistant" && frames02[1].message.parts).toEqual([
+      { type: "text", text: "XYZW" },
+    ]);
+
+    // session.idle dropped the third message's entry the same way: the
+    // started snapshot placed its (empty) entry, and the tool snapshot after
+    // the idle shows the stored text, not the delta that streamed before it.
+    const frames03 = messageFrames().filter((event) => event.message.id === "msg_place003");
+    expect(frames03).toHaveLength(2);
+    expect(frames03[0]?.message.role === "assistant" && frames03[0].message.parts).toEqual([
+      { type: "text", text: "" },
+    ]);
+    expect(frames03[1]?.message.role === "assistant" && frames03[1].message.parts).toEqual([
+      { type: "text", text: "" },
+    ]);
+
+    // The `text.delta` events on the wire are unchanged: same three fields,
+    // same pieces, in stream order.
+    const deltas = textDeltas(collector.events);
+    expect(deltas.map((event) => event.delta)).toEqual([
+      "Hel",
+      "lo",
+      " nex",
+      "XYZ",
+      " more",
+      "kept",
+    ]);
+    for (const delta of deltas) {
+      expect(Object.keys(delta).sort()).toEqual(["conversationId", "delta", "messageId", "type"]);
+      expect(delta.conversationId).toBe(sessionId("ses_place001"));
+    }
+    for (const event of collector.events) {
+      expect(deskEventSchema.safeParse(event).success).toBe(true);
+    }
+    collector.close();
+  });
+
+  it("drops the entries at a reconnect: a mid-part snapshot shows the stored text", async () => {
+    const f = await setup();
+    const mock = must(f.mockFor.get("01"), "alice mock");
+    const lab = f.alice.projectDir("Lab");
+    const session = mock.control.seed({ id: "ses_recn0001", directory: lab, title: "Reconnect" });
+    session.script([
+      { type: "text", text: "word word word word word word word word", chunkSize: 4, delayMs: 60 },
+      { type: "tool", name: "read", durationMs: 1_500 },
+    ]);
+    const collector = new Collector(f.hub, f.alice);
+    await awaitUpstream(mock);
+    await must(f.clientFor.get("01"), "alice client").prompt(session.id, {
+      id: "msg_recn0001",
+      text: "go",
+      delivery: "steer",
+    });
+
+    // Pieces stream, then the upstream is cut and reconnects.
+    await collector.waitFor((collected) => textDeltas(collected).length >= 2, "the first pieces");
+    mock.control.closeStreams();
+    await collector.waitFor(
+      (collected) => textDeltas(collected).length >= 4,
+      "pieces after the reconnect",
+    );
+    const streamed = textDeltas(collector.events)
+      .map((event) => event.delta)
+      .join("");
+    expect(streamed.length).toBeGreaterThan(0);
+
+    // The copy the hub sends for the running conversation: with the entries
+    // dropped, the assistant message carries what storage holds — an empty
+    // part — and not the words streamed before the reconnect.
+    const before = collector.events.length;
+    f.hub.requestSync(f.alice, session.id);
+    await collector.waitFor(
+      (collected) =>
+        collected.slice(before).filter((event) => event.type === "message.updated").length >= 2,
+      "the sync copy",
+    );
+    const copy = collector.events.slice(before).filter((event) => event.type === "message.updated");
+    const assistant = copy.find((event) => event.message.role === "assistant");
+    expect(assistant?.message.role === "assistant" && assistant.message.parts[0]).toEqual({
+      type: "text",
+      text: "",
+    });
+    collector.close();
+  });
+
+  it("drops the entries at close: nothing answers a request after the hub stopped", async () => {
+    const f = await setup();
+    const mock = must(f.mockFor.get("01"), "alice mock");
+    const lab = f.alice.projectDir("Lab");
+    const session = mock.control.seed({ id: "ses_close001", directory: lab, title: "Close" });
+    session.script([{ type: "text", text: "Still streaming.", chunkSize: 4, delayMs: 30 }]);
+    const collector = new Collector(f.hub, f.alice);
+    await awaitUpstream(mock);
+    await must(f.clientFor.get("01"), "alice client").prompt(session.id, {
+      id: "msg_close001",
+      text: "go",
+      delivery: "steer",
+    });
+    await collector.waitFor((collected) => textDeltas(collected).length >= 1, "a piece");
+
+    await f.hub.close();
+    // After close() the stream object that held the entries is discarded; a
+    // sync request lands nowhere and nothing is sent.
+    const mark = collector.events.length;
+    expect(() => f.hub.requestSync(f.alice, session.id)).not.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(collector.events.length).toBe(mark);
+    collector.close();
+  });
+
+  it("sends nothing for a child session and one outside the workspace", async () => {
+    const f = await setup();
+    const dir = f.alice.projectDir("Lab");
+    const outside = join(tmpdir(), "opencode-fix11-outside");
+    const sessions = new Map<string, SessionInfo>([
+      ["ses_child001", { ...sessionRecord("ses_child001", dir), parentID: "ses_parent1" }],
+      ["ses_outfix01", sessionRecord("ses_outfix01", outside)],
+    ]);
+    const events: NativeEvent[] = [
+      textEvent("session.text.started", "ses_child001", dir, {
+        assistantMessageID: "msg_child0001",
+        ordinal: 0,
+      }),
+      textEvent("session.text.delta", "ses_child001", dir, {
+        assistantMessageID: "msg_child0001",
+        ordinal: 0,
+        delta: "child words",
+      }),
+      textEvent("session.text.ended", "ses_child001", dir, {
+        assistantMessageID: "msg_child0001",
+        ordinal: 0,
+        text: "child words",
+      }),
+      textEvent("session.tool.called", "ses_child001", dir, {
+        assistantMessageID: "msg_child0001",
+        id: "toolu_c1",
+        input: {},
+        executed: true,
+      }),
+      textEvent("session.text.started", "ses_outfix01", outside, {
+        assistantMessageID: "msg_out00001",
+        ordinal: 0,
+      }),
+      textEvent("session.text.delta", "ses_outfix01", outside, {
+        assistantMessageID: "msg_out00001",
+        ordinal: 0,
+        delta: "outside words",
+      }),
+    ];
+    const hub = entryHub(
+      f,
+      entryClient({
+        events,
+        directory: dir,
+        session: (id) => must(sessions.get(id), `session ${id}`),
+        messages: new Map([
+          ["msg_child0001", storedAssistant("msg_child0001", [{ type: "text", text: "" }])],
+        ]),
+      }),
+    );
+    const collector = new Collector(hub, f.alice);
+
+    // The last event would open an entry and, through the tool events, emit
+    // frames — if either session's text were kept. The stream stays silent.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(collector.events.filter((event) => event.type !== "opencode.status")).toEqual([]);
+
+    // The sync of a child session sends nothing either.
+    f.hub.requestSync(f.alice, "ses_child001");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(collector.events.filter((event) => event.type !== "opencode.status")).toEqual([]);
+    collector.close();
+  });
+
+  it("sends the conversation's copy in band when asked, and nothing for an unregistered user", async () => {
+    const f = await setup();
+    const mock = must(f.mockFor.get("01"), "alice mock");
+    const lab = f.alice.projectDir("Lab");
+    const session = mock.control.seed({ id: "ses_synca001", directory: lab, title: "Sync" });
+    session.script([
+      { type: "text", text: "The streamed copy words.", chunkSize: 4, delayMs: 30 },
+      // A quiet step after the part: the sync lands while no other event is
+      // in flight, so the copy's frames are exactly the four below.
+      { type: "wait", ms: 2_000 },
+      { type: "tool", name: "read", durationMs: 2_500 },
+    ]);
+    const collector = new Collector(f.hub, f.alice);
+    await awaitUpstream(mock);
+    await must(f.clientFor.get("01"), "alice client").prompt(session.id, {
+      id: "msg_synca001",
+      text: "go",
+      delivery: "steer",
+    });
+    const whole = "The streamed copy words.";
+    // The end snapshot — the assistant frame whose text is the whole reply —
+    // proves the turn's events were handled, so the mark below sits behind
+    // them and the copy's frames are the only ones in its band.
+    const wholeSnapshot = (events: DeskEvent[]): boolean =>
+      messageUpdates(events).some(
+        (event) =>
+          event.message.role === "assistant" &&
+          event.message.parts[0]?.type === "text" &&
+          (event.message.parts[0] as { text: string }).text === whole,
+      );
+    await collector.waitFor((collected) => wholeSnapshot(collected), "the end snapshot");
+
+    const before = collector.events.length;
+    f.hub.requestSync(f.alice, session.id);
+    await collector.waitFor(
+      (collected) => collected.slice(before).some((event) => event.type === "subagents.updated"),
+      "the copy's last frame",
+    );
+    const copy = collector.events.slice(before);
+    // In band: the last user message, the last assistant message, then the
+    // forms and the subagents of the same conversation.
+    expect(copy.map((event) => event.type)).toEqual([
+      "message.updated",
+      "message.updated",
+      "forms.updated",
+      "subagents.updated",
+    ]);
+    const [user, assistant, forms, subagents] = copy;
+    expect(user?.type === "message.updated" && user.message.role).toBe("user");
+    expect(user?.type === "message.updated" && user.conversationId).toBe(sessionId(session.id));
+    // The part streamed whole, so its entry is complete and the copy's text
+    // is exact.
+    expect(
+      assistant?.type === "message.updated" &&
+        assistant.message.role === "assistant" &&
+        assistant.message.parts[0],
+    ).toEqual({ type: "text", text: whole });
+    expect(forms?.type === "forms.updated" && forms.forms).toEqual([]);
+    expect(subagents?.type === "subagents.updated" && subagents.subagents).toEqual([]);
+
+    // An unregistered user's request sends nothing anywhere.
+    const unregistered = { ...f.alice, config: { ...f.alice.config, id: "99" } } as UserContext;
+    const mark = collector.events.length;
+    expect(() => f.hub.requestSync(unregistered, session.id)).not.toThrow();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(collector.events.length).toBe(mark);
+    collector.close();
+  });
+
+  it("sends an assistant message from the entries alone when the read fails mid-part", async () => {
+    const f = await setup();
+    const dir = f.alice.projectDir("Lab");
+    const ses = "ses_entry001";
+    const events: NativeEvent[] = [
+      textEvent("session.text.started", ses, dir, {
+        assistantMessageID: "msg_entry0001",
+        ordinal: 0,
+      }),
+      textEvent("session.text.delta", ses, dir, {
+        assistantMessageID: "msg_entry0001",
+        ordinal: 0,
+        delta: "Hello",
+      }),
+    ];
+    const hub = entryHub(
+      f,
+      entryClient({
+        events,
+        directory: dir,
+        session: (id) => sessionRecord(id, dir),
+        // The read produces the user message whole and cannot produce the
+        // streaming assistant message's content.
+        listed: [{ id: "msg_user0001", type: "user", text: "go", time: { created: Date.now() } }],
+      }),
+    );
+    const collector = new Collector(hub, f.alice);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+
+    const before = collector.events.length;
+    hub.requestSync(f.alice, ses);
+    await collector.waitFor(
+      (collected) => collected.slice(before).some((event) => event.type === "message.updated"),
+      "the entry-only message",
+    );
+    const copy = collector.events.slice(before);
+    expect(copy.map((event) => event.type)).toEqual([
+      "message.updated",
+      "message.updated",
+      "forms.updated",
+      "subagents.updated",
+    ]);
+    const assistant = copy.find(
+      (event) => event.type === "message.updated" && event.message.role === "assistant",
+    );
+    expect(assistant?.type === "message.updated" && assistant.message).toMatchObject({
+      id: messageId("msg_entry0001"),
+      role: "assistant",
+      state: "streaming",
+      error: null,
+    });
+    expect(
+      assistant?.type === "message.updated" &&
+        assistant.message.role === "assistant" &&
+        assistant.message.parts,
+    ).toEqual([{ type: "text", text: "Hello" }]);
+    collector.close();
+  });
 });

@@ -236,29 +236,37 @@ async function runSteps(
   run: TurnRun,
   steps: ScriptStep[],
 ): Promise<void> {
+  // The position of the message's next text part, counted from 0 — the way
+  // the recorded 2.4.3 server counts `ordinal`. A steered delivery starts a
+  // new assistant message, so the count restarts with it.
   let ordinal = 0;
   for (const step of steps) {
     if (run.cancelled) return;
     switch (step.type) {
       case "text": {
-        ordinal += 1;
         state.emitFor(
           session,
           "session.text.started",
           { sessionID: session.id, assistantMessageID: run.assistant.id, ordinal },
           true,
         );
+        // Like the recorded server: the part exists in storage from its start
+        // with empty text, and its text is written when the part ends — and
+        // when the turn is stopped in the middle of the part, with the
+        // partial text, so the interrupted reply stays honest. What the
+        // stream carries while the part runs lives in the events, not here.
+        const part: TextPart = { type: "text", text: "" };
+        run.assistant.content.push(part);
         const chunkSize = Math.max(1, step.chunkSize ?? 12);
-        let part: TextPart | null = null;
+        let buffered = "";
         for (let offset = 0; offset < step.text.length; offset += chunkSize) {
           const awake = await sleep(run, step.delayMs ?? 20);
-          if (!awake) return;
-          const delta = step.text.slice(offset, offset + chunkSize);
-          if (part === null) {
-            part = { type: "text", text: "" };
-            run.assistant.content.push(part);
+          if (!awake) {
+            part.text = buffered;
+            return;
           }
-          part.text += delta;
+          const delta = step.text.slice(offset, offset + chunkSize);
+          buffered += delta;
           state.emitFor(
             session,
             "session.text.delta",
@@ -266,6 +274,7 @@ async function runSteps(
             false,
           );
         }
+        part.text = buffered;
         state.emitFor(
           session,
           "session.text.ended",
@@ -273,10 +282,11 @@ async function runSteps(
             sessionID: session.id,
             assistantMessageID: run.assistant.id,
             ordinal,
-            text: part?.text ?? "",
+            text: buffered,
           },
           true,
         );
+        ordinal += 1;
         break;
       }
       case "tool": {

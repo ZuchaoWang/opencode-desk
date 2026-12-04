@@ -12,7 +12,15 @@ import { conversationListTags, deskApi, useConversationQuery } from "../api/desk
 import { useTranslation } from "../hooks/use-language";
 import type { MessageKey } from "../i18n";
 import { useAppDispatch, useAppSelector } from "../store";
-import { draftChanged, draftKey, draftSent, loaded, opened } from "../store/conversation-slice";
+import {
+  conversationSyncPath,
+  draftChanged,
+  draftKey,
+  draftSent,
+  loaded,
+  opened,
+  readNeedsSync,
+} from "../store/conversation-slice";
 import { clearStoredToken, sessionExpired } from "../store/session";
 import { newClientId } from "../utils/ids";
 import { chatPath } from "../utils/path";
@@ -139,11 +147,26 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
   // The snapshot from the query seeds the slice; a refetch after a turn ends
   // replaces whatever the stream accumulated, so the stored record wins. The
   // answer cached at mount is skipped: it is older than what the stream built.
+  // A read that found the turn still running is followed, once, by the copy
+  // request: what the stream delivered while this page held no record of the
+  // conversation comes back as events, and silence on the request is fine —
+  // the turn's end re-read heals the text anyway.
+  const requestStreamSync = useCallback(
+    (answer: Conversation) => {
+      if (chatId === null || !readNeedsSync(answer)) return;
+      void apiFetch(conversationSyncPath(projectId, chatId), { token, method: "POST" }).catch(
+        () => {},
+      );
+    },
+    [chatId, projectId, token],
+  );
+
   useEffect(() => {
     if (query.data !== undefined && query.data !== mountedAnswer.current.answer) {
       dispatch(loaded(query.data));
+      requestStreamSync(query.data);
     }
-  }, [dispatch, query.data]);
+  }, [dispatch, query.data, requestStreamSync]);
 
   useEffect(() => {
     dispatch(opened(chatId));
@@ -297,7 +320,10 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
       if (decision === "accepted") {
         attempt.current = null;
         setSendState("idle");
-        if (probed !== null) dispatch(loaded(probed));
+        if (probed !== null) {
+          dispatch(loaded(probed));
+          requestStreamSync(probed);
+        }
         dispatch(draftSent({ key, sent: text }));
         if (chatId === null) {
           // The conversation came to exist even though the send itself gave
@@ -323,7 +349,18 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
       setNotice({ kind: "uncertain", message });
       return { kind: "unknown", message };
     },
-    [chatId, clearNoticeTimer, dispatch, key, navigate, projectId, request, summary, t],
+    [
+      chatId,
+      clearNoticeTimer,
+      dispatch,
+      key,
+      navigate,
+      projectId,
+      request,
+      requestStreamSync,
+      summary,
+      t,
+    ],
   );
 
   const stop = useCallback(async () => {

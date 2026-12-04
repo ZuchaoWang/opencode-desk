@@ -36,6 +36,12 @@ export interface DeskEnv {
     question: ConversationSeed;
     streamer: ConversationSeed;
     survey: ConversationSeed;
+    // The first-load spec's own three conversations: each test turns one of
+    // them, so a stopped or failed test's leftover turn can never receive the
+    // next test's steered prompt.
+    firstLoadA: ConversationSeed;
+    firstLoadB: ConversationSeed;
+    firstLoadC: ConversationSeed;
   };
   files: {
     markdown: string;
@@ -151,6 +157,9 @@ const TITLES = {
   streamer: "Streaming demo",
   stopTarget: "Stop target",
   survey: "Survey data",
+  firstLoadA: "First load A",
+  firstLoadB: "First load B",
+  firstLoadC: "First load C",
 };
 
 // One inline fraction, one root, and one matrix — enough to see whether the
@@ -311,6 +320,9 @@ async function prepare(): Promise<DeskEnv> {
       question: { id: "ses_ask00001", title: TITLES.question, project: projects.diabetes },
       streamer: { id: "ses_stream01", title: TITLES.streamer, project: projects.diabetes },
       survey: { id: "ses_stats001", title: TITLES.survey, project: projects.statistics },
+      firstLoadA: { id: "ses_fxloada1", title: TITLES.firstLoadA, project: projects.diabetes },
+      firstLoadB: { id: "ses_fxloadb1", title: TITLES.firstLoadB, project: projects.diabetes },
+      firstLoadC: { id: "ses_fxloadc1", title: TITLES.firstLoadC, project: projects.diabetes },
     },
     files: {
       markdown: "notes.md",
@@ -341,6 +353,16 @@ async function prepare(): Promise<DeskEnv> {
   await waitForReady(env, tokens.other);
 
   const diabetesDir = dirOf("demo", projects.diabetes);
+
+  // The first-load spec's own idle conversations, created before every other
+  // seeded conversation: one per test, so a stopped or failed test leaves its
+  // turn running where the next test's prompt can never steer into it, and
+  // the older conversations keep their positions in the sidebar's five most
+  // recent links.
+  await seedSession(demoMock, env.conversations.firstLoadA, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadB, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadC, diabetesDir);
+
   const completed: Array<[ConversationSeed, string]> = [
     [env.conversations.glucose, "SIMPLE_REPLY"],
     [env.conversations.toolrun, "TOOL_THEN_REPLY"],

@@ -79,6 +79,18 @@ export function isListChange(
   return previous === undefined || previous.state !== next.state || previous.title !== next.title;
 }
 
+// A read whose answer says the turn still runs may have missed what the
+// stream alone carried while this page held no record of the conversation.
+// The page asks the backend for the stream's copy once after such a read.
+export function readNeedsSync(conversation: Pick<Conversation, "state">): boolean {
+  return conversation.state === "running";
+}
+
+// The request path for that copy — ids encoded like every other path.
+export function conversationSyncPath(projectId: string, chatId: string): string {
+  return `projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(chatId)}/sync`;
+}
+
 function applySummary(state: ConversationState, summary: ConversationSummary): void {
   state.summaries[summary.id] = summary;
   const conversation = state.byId[summary.id];

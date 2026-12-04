@@ -12,6 +12,7 @@ import {
   conversationCreateResponseSchema,
   conversationSchema,
   conversationsResponseSchema,
+  deskEventSchema,
   loginResponseSchema,
   projectResponseSchema,
   projectsResponseSchema,
@@ -750,5 +751,145 @@ describe("project routes with conversations", () => {
       (await get(f, f.bobToken, "/api/projects")).json(),
     );
     expect(bobList.projects.map((project) => project.id)).toEqual(["default"]);
+  });
+});
+
+describe("the conversation sync route", () => {
+  // The data frames one stream has carried, parsed loosely for counting and
+  // strictly (contract schemas) for the payloads the test asserts on.
+  const dataFrames = (text: string): Record<string, unknown>[] =>
+    text
+      .split("\n\n")
+      .filter((line) => line.startsWith("data: "))
+      .map((line) => JSON.parse(line.slice("data: ".length)) as Record<string, unknown>);
+  const messageCount = (text: string): number =>
+    dataFrames(text).filter((frame) => frame.type === "message.updated").length;
+
+  it("answers 401 without a token", async () => {
+    const f = await setup();
+    const response = await f.app.inject({
+      method: "POST",
+      url: "/api/projects/Lab/conversations/ses_sync0001/sync",
+    });
+    expect(response.statusCode).toBe(401);
+    expect(response.json()).toMatchObject({ error: "unauthorized" });
+  });
+
+  it("answers the read's own 404 for a child session, another project, another user's conversation, and an unknown id", async () => {
+    const f = await setup();
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_sync0001", directory: dir, title: "Sync" });
+    f.mock.control.seed({
+      id: "ses_child001",
+      directory: dir,
+      title: "child",
+      parentID: "ses_sync0001",
+    });
+    f.mock.control.seed({
+      id: "ses_bobsync1",
+      directory: f.bobCtx.projectDir("default"),
+      title: "Bob private",
+    });
+
+    for (const url of [
+      "/api/projects/Lab/conversations/ses_child001/sync",
+      "/api/projects/default/conversations/ses_sync0001/sync",
+      "/api/projects/default/conversations/ses_bobsync1/sync",
+      "/api/projects/Lab/conversations/ses_missing1/sync",
+    ]) {
+      const response = await post(f, f.aliceToken, url);
+      expect(response.statusCode, url).toBe(404);
+      expect(response.json()).toMatchObject({ error: "not_found" });
+    }
+  });
+
+  it("answers 204 and the hub sends the copy in band, once, for the right user and conversation", async () => {
+    const f = await setup();
+    await f.app.listen({ port: 0, host: "127.0.0.1" });
+    const address = f.app.server.address() as AddressInfo;
+    const base = `http://127.0.0.1:${address.port}`;
+    const alice = await openEvents(base, f.aliceToken);
+    const bob = await openEvents(base, f.bobToken);
+
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_sync0001", directory: dir, title: "Sync" });
+    const reply = "The streamed reply words.";
+    mockSession(f.mock, "ses_sync0001").script([
+      { type: "text", text: reply, chunkSize: 3, delayMs: 80 },
+      // A quiet step after the part: the sync lands while no other event is
+      // in flight, so the copy's frames are exactly the four below.
+      { type: "wait", ms: 2_000 },
+      { type: "tool", name: "read", durationMs: 2_500 },
+    ]);
+    await awaitReady(f, f.aliceCtx);
+    expect(
+      await post(f, f.aliceToken, "/api/projects/Lab/conversations/ses_sync0001/messages", {
+        text: "go",
+        clientMessageId: "msg_sync0001",
+      }),
+    ).toMatchObject({ statusCode: 202 });
+
+    // The part streams whole, so the copy's entry text is exact. Wait for the
+    // part's end snapshot — the assistant frame whose text is the whole reply
+    // — so the mark below sits behind every event the turn had queued.
+    const wholeReplyArrived = (text: string): boolean =>
+      dataFrames(text).some((frame) => {
+        if (frame.type !== "message.updated") return false;
+        const message = frame.message as
+          | { role?: string; parts?: { type: string; text: string }[] }
+          | undefined;
+        return (
+          message?.role === "assistant" &&
+          message.parts?.[0]?.type === "text" &&
+          message.parts[0]?.text === reply
+        );
+      });
+    await alice.waitFor(wholeReplyArrived, 8000);
+    const before = alice.text();
+    const messageFrames = messageCount(before);
+
+    const response = await post(
+      f,
+      f.aliceToken,
+      "/api/projects/Lab/conversations/ses_sync0001/sync",
+    );
+    expect(response.statusCode).toBe(204);
+
+    // The copy lands in band: the last user message, the last assistant
+    // message, then the forms and the subagents — exactly once, and nothing
+    // else.
+    await alice.waitFor((text) => text.includes("subagents.updated"), 5000);
+    const added = dataFrames(alice.text()).slice(dataFrames(before).length);
+    expect(added.map((frame) => frame.type)).toEqual([
+      "message.updated",
+      "message.updated",
+      "forms.updated",
+      "subagents.updated",
+    ]);
+    expect(messageCount(alice.text())).toBe(messageFrames + 2);
+    for (const frame of added) {
+      expect(() => deskEventSchema.parse(frame)).not.toThrow();
+    }
+    const [user, assistant, forms, subagents] = added as [
+      { conversationId: string; message: { role: string } },
+      {
+        conversationId: string;
+        message: { role: string; parts: { type: string; text: string }[] };
+      },
+      { conversationId: string; forms: unknown[] },
+      { conversationId: string; subagents: unknown[] },
+    ];
+    expect(user.conversationId).toBe("ses_sync0001");
+    expect(user.message.role).toBe("user");
+    expect(assistant.conversationId).toBe("ses_sync0001");
+    expect(assistant.message.role).toBe("assistant");
+    expect(assistant.message.parts[0]).toEqual({ type: "text", text: reply });
+    expect(forms.forms).toEqual([]);
+    expect(subagents.subagents).toEqual([]);
+
+    // The other user's stream carries nothing about the conversation.
+    expect(JSON.stringify(dataFrames(bob.text()))).not.toContain("ses_sync0001");
+    await alice.close();
+    await bob.close();
   });
 });

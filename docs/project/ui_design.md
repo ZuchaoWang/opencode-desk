@@ -189,7 +189,7 @@ Resembles a chat application: user messages, streaming assistant responses, Mark
 
 ### 6.1 Messages
 
-User messages and agent responses form one transcript. Responses stream in place and render Markdown. Refresh or reconnect restores the history from OpenCode. A sent message joins the transcript when OpenCode delivers it to the agent.
+User messages and agent responses form one transcript. Responses stream in place and render Markdown. Refresh or reconnect restores the history from OpenCode. A sent message joins the transcript when OpenCode delivers it to the agent. A page opened while a reply streams shows the reply whole — the words streamed before the page opened included — while the turn still runs, and while a turn runs every finished step shows as it happens: a tool row from its call to its end, with status and duration; text as it streams and whole at its part's end; a question form when it is asked; a subagent's state. Reasoning content stays hidden, as everywhere in the interface.
 
 ### 6.2 Tool activity
 

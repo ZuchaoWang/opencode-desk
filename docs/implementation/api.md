@@ -60,6 +60,7 @@ A conversation is one OpenCode session bound to a project directory. `state` is 
 | `GET /api/projects/:projectId/conversations?q=` | — | `200 { conversations: ConversationSummary[] }` |
 | `POST /api/projects/:projectId/conversations` | `{ text, clientSessionId, clientMessageId }` | `202 { conversation: { id } }` |
 | `GET /api/projects/:projectId/conversations/:chatId` | — | `200 Conversation` |
+| `POST …/:chatId/sync` | — | `204`; the copy travels on the event stream (section 6) |
 | `POST …/:chatId/messages` | `{ text, clientMessageId }` | `202 { accepted: true }` |
 | `POST …/:chatId/stop` | — | `200 { interrupted: boolean }` |
 | `POST …/:chatId/forms/:formId/reply` | `{ answer: Record<string, string \| number \| boolean \| string[]> }` | `204` |
@@ -153,6 +154,10 @@ Every `data:` line is one JSON object with a `type`:
 | `files.changed` | `project, path` | A file under the project changed; `path` is `null` when unknown |
 
 `message.updated` always wins over accumulated `text.delta`s, and a transition to `idle` makes the browser reload the conversation so the stored record is the source of truth. A `conversation.updated` that brings a conversation the browser has not seen, or a change of its title or running state, also makes the browser refresh every project list it shows; the backend has dropped that project's cached list before it sent the event.
+
+While a turn runs, the hub is the authority for a part's text. It keeps each streaming text part's text in memory, keyed by message and by the part's `ordinal` among the message's text parts: a `text.started` opens an entry, each `text.delta` appends to it, `text.ended` completes it with the event's whole text, and a delta that finds no entry opens one whose beginning is missing until its end event. The entries live in memory only — while the turn runs — and are dropped when the turn of the session ends, when the upstream reconnects, and when the hub stops. While entries exist, every `message.updated` the hub sends for that message carries their text instead of the stored one: the part at position `ordinal` is replaced, and a part the stored record does not hold yet is added as a new last text part, because a read taken while a part streams answers with the part's stored text empty or behind the stream. An entry whose beginning was missed is not placed until its end event, whose text is whole.
+
+`POST /api/projects/:projectId/conversations/:chatId/sync` answers `204` and asks the hub for a fresh copy of what the stream alone carries for that conversation. It has the read's authentication and its ownership rule: a child session, a conversation outside the project, and an unknown id answer the read's 404. After every event the hub had already queued, it sends, in band: `message.updated` for the conversation's last user message and its last assistant message (each a fresh read, with the entries' text placed; an assistant message that cannot be read while an entry holds its text is sent from the entry alone, as a streaming reply), then `forms.updated` and `subagents.updated` for the conversation. A user stream that is not registered sends nothing. The page sends this request once after each conversation read that reports the conversation `running` — the copy carries the pieces, tool rows, forms, and subagent states the page missed while it held no record of the conversation, and every piece after it appends to its text.
 
 ## 7. Decisions
 

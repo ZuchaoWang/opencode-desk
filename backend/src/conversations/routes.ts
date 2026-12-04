@@ -15,10 +15,15 @@ import {
 } from "@desk/contract";
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import { DeskError } from "../common/errors.js";
+import type { EventsHub } from "../events/hub.js";
 import type { ConversationService } from "./service.js";
 
 export interface ConversationRoutesOptions {
   conversations: ConversationService;
+  // The copy request after a read: the sync route hands the conversation to
+  // the hub, which sends what the events alone carried onto the user's own
+  // stream.
+  hub: EventsHub;
 }
 
 // The contract defines no query schema for the search; validate by hand.
@@ -53,6 +58,17 @@ export const conversationRoutes: FastifyPluginAsync<ConversationRoutesOptions> =
     const { projectId, chatId } = request.params as { projectId: string; chatId: string };
     const conversation = await opts.conversations.get(request.user, projectId, chatId);
     return conversationSchema.parse(conversation);
+  });
+
+  // The page asks for this once after each read that found the turn still
+  // running. It answers before anything is sent: the copy travels on the
+  // event stream, in band behind everything the events had already queued.
+  app.post("/api/projects/:projectId/conversations/:chatId/sync", async (request, reply) => {
+    const { projectId, chatId } = request.params as { projectId: string; chatId: string };
+    await opts.conversations.ensureConversation(request.user, projectId, chatId);
+    opts.hub.requestSync(request.user, chatId);
+    reply.code(204);
+    return undefined;
   });
 
   app.post("/api/projects/:projectId/conversations/:chatId/messages", async (request, reply) => {
