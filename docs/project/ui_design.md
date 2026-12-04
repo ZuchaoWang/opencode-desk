@@ -129,7 +129,7 @@ Before the first message, Files, Status, and File preview open within New Chat. 
 
 The first Send starts session creation. Once OpenCode accepts the message, the app opens the conversation URL — but only while the user is still on this page: if they have opened another page since, the conversation appears in the project's lists and the page they are on stays. If Send fails, the draft stays in the composer. If the result is uncertain, Desk checks OpenCode. The user can press Send again once Desk confirms the message wasn't accepted and knows whether to reuse the existing session. If the result remains unknown, Desk says so and keeps the draft.
 
-Text typed on this page stays in its composer across a leave and a return, and another project's New chat page never shows it. As with a conversation's draft, it also goes at a reload, the end of the session, and a sign-out; otherwise it leaves only when a send from this page is accepted. After a first send the page opens the new conversation, and whatever was typed while that send was on its way waits on this project's New chat page.
+Text typed on this page stays in its composer across a leave and a return, and another project's New chat page never shows it. As with a conversation's draft, it also goes at a reload, the end of the session, and a sign-out; otherwise it leaves only when a send from this page is accepted. After a first send is accepted while the user is still on this page, the page opens the new conversation; whatever was typed while that send was on its way waits on this project's New chat page.
 
 Leaving New Chat without sending creates no conversation. Files already saved stay in the project.
 
