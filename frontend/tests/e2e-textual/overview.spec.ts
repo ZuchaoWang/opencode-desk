@@ -487,10 +487,14 @@ test.describe("the project overview", () => {
     const defaultRow = sidebar.locator('[class*="projectRow"]', { hasText: "default" });
     const listedCount = ((await defaultRow.locator('[class*="count"]').textContent()) ?? "").trim();
 
-    // Hold both of `default`'s answers where they are.
-    const held: Route[] = [];
-    await page.route("**/api/projects/default", (route) => holdFirst(route, held));
-    await page.route("**/api/projects/default/conversations", (route) => holdFirst(route, held));
+    // Hold both of `default`'s answers where they are: one held request per
+    // endpoint, later matches (a refetch) pass through.
+    const heldDetail: Route[] = [];
+    const heldList: Route[] = [];
+    await page.route("**/api/projects/default", (route) => holdFirst(route, heldDetail));
+    await page.route("**/api/projects/default/conversations", (route) =>
+      holdFirst(route, heldList),
+    );
     await sidebar.getByRole("link", { name: "default", exact: true }).click();
 
     // While the requests are held, the page shows `default`'s own wait: the
@@ -499,7 +503,7 @@ test.describe("the project overview", () => {
     await expect(page.getByText(`${listedCount} conversations`, { exact: true })).toBeVisible();
     await expect(page.locator('[class*="list"] a[href*="/chats/"]')).toHaveCount(0);
 
-    for (const route of held) await route.continue();
+    for (const route of [...heldDetail, ...heldList]) await route.continue();
     // Released: the list holds `default`'s own answer — rows of its own or
     // the empty sentence — and never a row of the project just left.
     await expect(
