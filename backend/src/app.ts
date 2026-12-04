@@ -249,7 +249,7 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await app.register(projectRoutes, { projects, conversations });
-  await app.register(conversationRoutes, { conversations });
+  await app.register(conversationRoutes, { conversations, hub });
   await app.register(filesRoutes, {
     files,
     maxUploadBytes: options.config.maxUploadBytes,

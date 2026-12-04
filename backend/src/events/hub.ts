@@ -8,7 +8,13 @@
 // are logged (event type only, never a payload) and the event is dropped.
 
 import { isAbsolute, relative } from "node:path";
-import { type DeskEvent, deskEventSchema, type TurnOutcome } from "@desk/contract";
+import {
+  type DeskEvent,
+  type DeskMessage,
+  deskEventSchema,
+  type MessagePart,
+  type TurnOutcome,
+} from "@desk/contract";
 import type { UserContext } from "../common/config.js";
 import type { ReadinessTracker } from "../conversations/readiness.js";
 import {
@@ -20,7 +26,7 @@ import {
   shapeSummary,
 } from "../conversations/shaping.js";
 import type { OpenCodeClient } from "../opencode/client.js";
-import type { NativeEvent, SessionInfo } from "../opencode/shapes.js";
+import type { NativeEvent, NativeMessage, SessionInfo } from "../opencode/shapes.js";
 import { subscribeUpstream } from "./upstream.js";
 
 export interface EventsHooks {
@@ -61,6 +67,21 @@ export type EventSubscription = AsyncGenerator<DeskEvent> & { close(): void };
 
 type SessionMeta = { parentID: string | null };
 
+// What the stream alone carries while a text part streams: the part's text,
+// keyed by session, message, and the part's ordinal among the message's text
+// parts. In memory only, and only while the turn runs. A conversation read
+// taken while a part streams answers with the part's stored text empty or
+// behind the stream, so while an entry exists every snapshot of that message
+// shows the entry's text instead.
+type TextEntry = {
+  text: string;
+  complete: boolean;
+  // Opened by a delta whose part's start was never heard (a backend started
+  // or reconnected mid-part): the beginning is missing, so the entry is not
+  // placed until its end event carries the whole text.
+  begunElsewhere: boolean;
+};
+
 type UserStream = {
   user: UserContext;
   client: OpenCodeClient;
@@ -80,6 +101,10 @@ type UserStream = {
   // idle/terminal pair of one turn never writes a duplicate event.
   summaries: Map<string, string>;
   subagents: Map<string, string>;
+  // The streaming text parts' text per session, message, and ordinal. Dropped
+  // when the session's turn ends, when the upstream reconnects, and when the
+  // hub closes.
+  textEntries: Map<string, Map<string, Map<number, TextEntry>>>;
   // Events of one user are handled in arrival order.
   queue: Promise<void>;
 };
@@ -95,6 +120,12 @@ function record(value: unknown): Record<string, unknown> | null {
 function textField(source: Record<string, unknown> | null, key: string): string | null {
   const value = source?.[key];
   return typeof value === "string" ? value : null;
+}
+
+// The event's text-part position among its message's text parts, or null.
+function ordinalOf(source: Record<string, unknown> | null): number | null {
+  const value = source?.ordinal;
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : null;
 }
 
 // `true` for the workspace root itself and everything below it.
@@ -194,6 +225,7 @@ export class EventsHub {
       sessions: new Map(),
       summaries: new Map(),
       subagents: new Map(),
+      textEntries: new Map(),
       queue: Promise.resolve(),
     };
     stream.unsubscribeReadiness =
@@ -209,8 +241,19 @@ export class EventsHub {
           onEvent: (event) => this.enqueue(stream, event),
           onStateChange: (connected) => {
             this.deps.onUpstreamState?.(canonical, connected);
-            // The event stream connected: the model catalog may have filled in.
-            if (connected) void tracker.refresh();
+            if (connected) {
+              // A fresh upstream continues mid-part without its beginning: the
+              // entries of the cut stream are dropped, in queue order before
+              // the reconnected events are handled, so snapshots show storage
+              // again until a complete text is heard.
+              stream.queue = stream.queue
+                .then(() => {
+                  stream.textEntries.clear();
+                })
+                .catch(() => {});
+              // The event stream connected: the model catalog may have filled in.
+              void tracker.refresh();
+            }
           },
         },
         {
@@ -264,6 +307,7 @@ export class EventsHub {
     this.streams.clear();
     for (const stream of streams) {
       stream.unsubscribeReadiness();
+      stream.textEntries.clear();
       for (const subscriber of stream.subscribers) subscriber.close();
       stream.subscribers.clear();
     }
@@ -346,6 +390,9 @@ export class EventsHub {
       case "session.execution.interrupted": {
         if (sessionID === null) return;
         stream.running.delete(sessionID);
+        // The turn's end makes the stored record the whole truth again: a
+        // read taken after it carries every part's final text.
+        stream.textEntries.delete(sessionID);
         const session = await this.refreshSession(stream, sessionID);
         if (session !== null) {
           const outcome: TurnOutcome =
@@ -363,6 +410,7 @@ export class EventsHub {
         // The terminal execution event owns the update; idle only clears the
         // running hint (a server may emit either, or both).
         stream.running.delete(sessionID);
+        stream.textEntries.delete(sessionID);
         await this.refreshSession(stream, sessionID);
         return;
       }
@@ -378,6 +426,18 @@ export class EventsHub {
         const delta = textField(data, "delta");
         if (sessionID === null || assistantMessageID === null || delta === null) return;
         if (await this.isChild(stream, sessionID)) return;
+        const ordinal = ordinalOf(data);
+        if (ordinal !== null) {
+          const entries = this.entryMap(stream, sessionID, assistantMessageID);
+          const entry = entries.get(ordinal);
+          if (entry === undefined) {
+            // No start was heard for this part: the entry opens here with its
+            // beginning missing, and stays unplaced until its end event.
+            entries.set(ordinal, { text: delta, complete: false, begunElsewhere: true });
+          } else if (!entry.complete) {
+            entry.text += delta;
+          }
+        }
         this.emit(stream, {
           type: "text.delta",
           conversationId: sessionId(sessionID),
@@ -393,7 +453,23 @@ export class EventsHub {
       case "session.tool.failed":
       case "session.step.ended": {
         if (sessionID === null) return;
-        await this.emitMessage(stream, sessionID, textField(data, "assistantMessageID"));
+        const assistantMessageID = textField(data, "assistantMessageID");
+        const ordinal = ordinalOf(data);
+        if (assistantMessageID !== null && ordinal !== null) {
+          const entries = this.entryMap(stream, sessionID, assistantMessageID);
+          if (type === "session.text.started") {
+            entries.set(ordinal, { text: "", complete: false, begunElsewhere: false });
+          } else if (type === "session.text.ended") {
+            // The end event's text is the part's whole text: an entry whose
+            // beginning was missed becomes whole here, and is placed from
+            // this event on.
+            const text = textField(data, "text");
+            if (text !== null) {
+              entries.set(ordinal, { text, complete: true, begunElsewhere: false });
+            }
+          }
+        }
+        await this.emitMessage(stream, sessionID, assistantMessageID);
         return;
       }
       case "session.inbox.delivered": {
@@ -462,8 +538,13 @@ export class EventsHub {
 
   // The children of one parent as the browser shows them. A child is never a
   // conversation of its own, and a child recorded outside the workspace is
-  // dropped rather than named to the browser.
-  private async emitSubagents(stream: UserStream, parentNativeID: string): Promise<void> {
+  // dropped rather than named to the browser. `force` skips the change
+  // dedupe — the sync's copy must carry the list even when it is unchanged.
+  private async emitSubagents(
+    stream: UserStream,
+    parentNativeID: string,
+    options: { force?: boolean } = {},
+  ): Promise<void> {
     const children = (await stream.client.listChildren(parentNativeID)).filter((child) =>
       inside(stream.user.workspace, child.location.directory),
     );
@@ -473,7 +554,7 @@ export class EventsHub {
     }
     const subagents = shapeSubagents(children, stream.running);
     const serialized = JSON.stringify(subagents);
-    if (stream.subagents.get(parentNativeID) === serialized) return;
+    if (options.force !== true && stream.subagents.get(parentNativeID) === serialized) return;
     stream.subagents.set(parentNativeID, serialized);
     this.emit(stream, {
       type: "subagents.updated",
@@ -496,11 +577,157 @@ export class EventsHub {
     const shaped = shapeMessages([native], { running: stream.running.has(nativeSessionID) });
     const message = shaped.messages[0];
     if (message === undefined) return;
+    this.placeEntries(stream, nativeSessionID, nativeMessageID, message);
     this.emit(stream, {
       type: "message.updated",
       conversationId: sessionId(nativeSessionID),
       message,
     });
+  }
+
+  // The entries of one message, creating the nested maps on the way.
+  private entryMap(
+    stream: UserStream,
+    nativeSessionID: string,
+    nativeMessageID: string,
+  ): Map<number, TextEntry> {
+    let byMessage = stream.textEntries.get(nativeSessionID);
+    if (byMessage === undefined) {
+      byMessage = new Map();
+      stream.textEntries.set(nativeSessionID, byMessage);
+    }
+    let entries = byMessage.get(nativeMessageID);
+    if (entries === undefined) {
+      entries = new Map();
+      byMessage.set(nativeMessageID, entries);
+    }
+    return entries;
+  }
+
+  // Places the stream's text into a shaped snapshot while the turn runs: the
+  // entry at position `ordinal` replaces the stored text part at that
+  // position among the message's text parts, and a part the stored record
+  // does not hold yet is added as a new last text part. An entry begun
+  // elsewhere stays unplaced until its end event makes it whole.
+  private placeEntries(
+    stream: UserStream,
+    nativeSessionID: string,
+    nativeMessageID: string,
+    message: DeskMessage,
+  ): void {
+    if (message.role !== "assistant") return;
+    const entries = stream.textEntries.get(nativeSessionID)?.get(nativeMessageID);
+    if (entries === undefined || entries.size === 0) return;
+    for (const [ordinal, entry] of entries) {
+      if (entry.begunElsewhere && !entry.complete) continue;
+      let seen = -1;
+      let placed = false;
+      for (const part of message.parts) {
+        if (part.type !== "text") continue;
+        seen += 1;
+        if (seen === ordinal) {
+          part.text = entry.text;
+          placed = true;
+          break;
+        }
+      }
+      if (!placed) {
+        const appended: MessagePart = { type: "text", text: entry.text };
+        message.parts = [...message.parts, appended];
+      }
+    }
+  }
+
+  // Asks the hub to send, in band on the user's own stream, a fresh copy of
+  // what the stream alone carries for one conversation. A page sends this
+  // after a read that found the turn still running: the pieces, tool rows,
+  // forms, and subagent states the events carried while that page held no
+  // record of the conversation, with every later piece appending to its
+  // text. A user without a registered stream — the hub closed, or the user
+  // never registered — sends nothing.
+  requestSync(user: UserContext, nativeSessionID: string): void {
+    const stream = this.streams.get(user.config.id);
+    if (stream === undefined) return;
+    stream.queue = stream.queue
+      .then(() => this.runSync(stream, nativeSessionID))
+      .catch(() => {
+        // Never log a payload: the reason stays at the event type's level.
+        this.log("dropped a conversation sync after an error");
+      });
+  }
+
+  // The copy itself. Runs as part of the stream's queue, so everything the
+  // events had already queued went first and the copy lands after them, in
+  // band. The read's ownership rule decides who gets a copy: an unknown
+  // session, one outside the workspace, and a child session are not
+  // conversations, and nothing is sent for them.
+  private async runSync(stream: UserStream, nativeSessionID: string): Promise<void> {
+    if (this.closed) return;
+    let session: SessionInfo;
+    try {
+      session = await stream.client.getSession(nativeSessionID);
+    } catch {
+      return;
+    }
+    if (this.closed) return;
+    if (!inside(stream.user.workspace, session.location.directory)) return;
+    const parentID = session.parentID ?? null;
+    if (parentID !== null && parentID !== "") return;
+
+    // Fresh reads of the conversation's last user message and its last
+    // assistant message. A read taken while a part streams answers with that
+    // part's stored text empty or behind the stream, so the entries' text is
+    // placed into the assistant snapshot; when the read cannot produce the
+    // assistant message while an entry holds its text, the message is sent
+    // from the entry alone, as the streaming reply it is.
+    let listed: NativeMessage[] = [];
+    try {
+      listed = (await stream.client.listMessages(nativeSessionID, "asc")).data;
+    } catch {
+      listed = [];
+    }
+    if (this.closed) return;
+    const running = stream.running.has(nativeSessionID);
+    const conversationId = sessionId(nativeSessionID);
+    const lastUser = listed.findLast((message) => message.type === "user");
+    if (lastUser !== undefined) {
+      const shaped = shapeMessages([lastUser], { running });
+      const message = shaped.messages[0];
+      if (message !== undefined) {
+        this.emit(stream, { type: "message.updated", conversationId, message });
+      }
+    }
+    const lastAssistant = listed.findLast((message) => message.type === "assistant");
+    if (lastAssistant !== undefined) {
+      const shaped = shapeMessages([lastAssistant], { running });
+      const message = shaped.messages[0];
+      if (message !== undefined) {
+        this.placeEntries(stream, nativeSessionID, lastAssistant.id, message);
+        this.emit(stream, { type: "message.updated", conversationId, message });
+      }
+    } else {
+      const byMessage = stream.textEntries.get(nativeSessionID);
+      if (byMessage !== undefined) {
+        for (const [nativeMessageID, entries] of byMessage) {
+          if (entries.size === 0) continue;
+          const parts: MessagePart[] = [...entries.values()].map((entry) => ({
+            type: "text",
+            text: entry.text,
+          }));
+          const message: DeskMessage = {
+            id: messageId(nativeMessageID),
+            role: "assistant",
+            createdAt: Date.now(),
+            parts,
+            state: "streaming",
+            error: null,
+          };
+          this.emit(stream, { type: "message.updated", conversationId, message });
+        }
+      }
+    }
+    await this.emitForms(stream, nativeSessionID);
+    await this.emitSubagents(stream, nativeSessionID, { force: true });
   }
 
   private async emitForms(stream: UserStream, nativeSessionID: string | null): Promise<void> {

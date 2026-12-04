@@ -66,6 +66,15 @@ function withConversation(): ReturnType<typeof conversationReducer> {
   return conversationReducer(initialConversationState, loaded(conversation()));
 }
 
+// The same record, idle: no piece hold sits on it, so the delta mechanics are
+// on show without the running answer's hold in the way.
+function withIdleConversation(): ReturnType<typeof conversationReducer> {
+  return conversationReducer(
+    initialConversationState,
+    loaded(conversation({ state: "idle", startedAt: null })),
+  );
+}
+
 function assistantParts(state: ReturnType<typeof conversationReducer>) {
   const message = state.byId[chatId]?.messages[1];
   if (message === undefined || message.role !== "assistant") {
@@ -102,7 +111,7 @@ describe("conversation reducer", () => {
 
   it("creates the streaming assistant message on the first text delta", () => {
     const state = conversationReducer(
-      withConversation(),
+      withIdleConversation(),
       textDelta({ conversationId: chatId, messageId: "msg_00000009", delta: "Hel" }),
     );
     const created = state.byId[chatId]?.messages.at(-1);
@@ -115,7 +124,7 @@ describe("conversation reducer", () => {
   });
 
   it("appends deltas to the last text part", () => {
-    let state = withConversation();
+    let state = withIdleConversation();
     state = conversationReducer(
       state,
       textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
@@ -150,6 +159,8 @@ describe("conversation reducer", () => {
           error: null,
         },
       ],
+      state: "idle",
+      startedAt: null,
     });
     let state = conversationReducer(initialConversationState, loaded(withTool));
     state = conversationReducer(
@@ -171,15 +182,21 @@ describe("conversation reducer", () => {
   });
 
   it("ignores a delta for an unknown conversation", () => {
+    const loadedState = withConversation();
     const state = conversationReducer(
-      withConversation(),
+      loadedState,
       textDelta({ conversationId: "ses_00000099", messageId: "msg_00000009", delta: "x" }),
     );
-    expect(state).toEqual(withConversation());
+    expect(state).toEqual(loadedState);
   });
 
   it("replaces a message by id and lets the snapshot win over accumulated deltas", () => {
     let state = withConversation();
+    // A snapshot ends the piece hold, so the delta below really accumulates.
+    state = conversationReducer(
+      state,
+      messageUpdated({ conversationId: chatId, message: assistantMessage("Hi") }),
+    );
     state = conversationReducer(
       state,
       textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
@@ -276,7 +293,7 @@ describe("conversation reducer", () => {
 
   it("applies desk events through the shared handle action", () => {
     const state = conversationReducer(
-      withConversation(),
+      withIdleConversation(),
       handleEvent({
         type: "text.delta",
         conversationId: chatId,
@@ -293,6 +310,12 @@ describe("loaded and a reply the stream is writing", () => {
 
   it("keeps the page's text when it is longer and begins with the answer's", () => {
     let state = withConversation();
+    // A snapshot ends the piece hold, and the page's text grows past the
+    // answer's.
+    state = conversationReducer(
+      state,
+      messageUpdated({ conversationId: chatId, message: assistantMessage("Hi") }),
+    );
     state = conversationReducer(
       state,
       textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
@@ -361,6 +384,15 @@ describe("loaded and a reply the stream is writing", () => {
         }),
       ),
     );
+    // A snapshot ends the piece hold, and the delta takes the page's text
+    // away from the answer's.
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: assistantMessage("A text that went another way"),
+      }),
+    );
     state = conversationReducer(
       state,
       textDelta({
@@ -375,6 +407,11 @@ describe("loaded and a reply the stream is writing", () => {
 
   it("keeps a reply the stream began after the answer was read while the answer runs, and drops it when the answer is idle", () => {
     let state = withConversation();
+    // A snapshot ends the piece hold, so the newer reply's first piece lands.
+    state = conversationReducer(
+      state,
+      messageUpdated({ conversationId: chatId, message: assistantMessage("Hi") }),
+    );
     state = conversationReducer(
       state,
       textDelta({ conversationId: chatId, messageId: begunId, delta: "A newer reply" }),
@@ -409,6 +446,10 @@ describe("loaded and a reply the stream is writing", () => {
           messages: [userMessage("msg_00000001", "The held question"), assistantMessage("Hi")],
         }),
       ),
+    );
+    state = conversationReducer(
+      state,
+      messageUpdated({ conversationId: chatId, message: assistantMessage("Hi") }),
     );
     state = conversationReducer(
       state,

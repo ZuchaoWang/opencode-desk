@@ -234,6 +234,8 @@ Endpoint-level facts verified on the same probe (2026-12-02, 2.4.3):
 - `durable.seq` has gaps by design; Desk never relies on consecutive sequence numbers.
 - `POST /api/session/:id/prompt` answers with the user's own inbox item, which Desk returns to the browser as the send receipt.
 
+Text-part facts of the same release (2.4.3), read from the pinned server's own embedded source: `session.text.started` carries `{ sessionID, assistantMessageID, ordinal }`, `session.text.delta` carries `{ sessionID, assistantMessageID, ordinal, delta }`, and `session.text.ended` carries `{ sessionID, assistantMessageID, ordinal, text, native }`; started and ended are stored events and the delta is not. `ordinal` is the part's position among the message's text parts, counted from 0, and a message's text parts never overlap. The end event's `text` is the part's whole text. A part's text is buffered in the server and published as a piece at most every 100 ms, so a read taken while a part streams can answer with that part's stored text empty or behind the stream. On these facts the Desk hub keeps each streaming part's text in memory, only while a turn runs (not a store), and places it in every `message.updated` it sends for that message; [api.md](api.md#6-events) states the rule and the sync request that carries the copy to a page that opened mid-turn.
+
 Still to check on the pinned release:
 
 - Automatic retries, and what Stop does to them and to running subagents.

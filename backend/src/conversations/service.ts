@@ -33,6 +33,11 @@ const DEFAULT_CACHE_MS = 5000;
 export type ConversationService = {
   list(user: UserContext, projectId: string, search?: string): Promise<ConversationSummary[]>;
   get(user: UserContext, projectId: string, chatId: string): Promise<Conversation>;
+  // The read's authorization front half, for a caller that must be sure the
+  // conversation exists and belongs here without reading its record: the
+  // project must exist, the server must be configured, and the session must
+  // live in the project and be no child. Throws the read's errors.
+  ensureConversation(user: UserContext, projectId: string, chatId: string): Promise<void>;
   sendFirst(
     user: UserContext,
     projectId: string,
@@ -253,6 +258,16 @@ export function createConversationService(options: {
             .filter((item): item is InboxUser => item.type === "user")
             .map((item) => messageId(item.id)),
         };
+      } catch (error) {
+        mapReadFailure(error);
+      }
+    },
+
+    async ensureConversation(user, projectId, chatId) {
+      const dir = projectDir(user, projectId);
+      refuseWithoutPassword(user);
+      try {
+        await loadOwnedSession(user, dir, chatId);
       } catch (error) {
         mapReadFailure(error);
       }
