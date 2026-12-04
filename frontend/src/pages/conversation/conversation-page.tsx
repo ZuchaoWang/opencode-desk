@@ -16,5 +16,8 @@ export function ConversationPage() {
       : projects.data.projects.find((project) => project.id === projectId);
   if (projects.isSuccess && known === undefined) return <Navigate to="/" replace />;
 
-  return <ChatView projectId={projectId} chatId={chatId} />;
+  // The view is bound to the conversation the address names: keyed so a
+  // switch between conversations mounts it anew and behaves like a direct
+  // visit, instead of carrying over the conversation just left.
+  return <ChatView key={`${projectId}/${chatId}`} projectId={projectId} chatId={chatId} />;
 }

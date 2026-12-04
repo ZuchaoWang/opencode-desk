@@ -16,5 +16,7 @@ export function NewChatPage() {
       : projects.data.projects.find((project) => project.id === projectId);
   if (projects.isSuccess && known === undefined) return <Navigate to="/" replace />;
 
-  return <ChatView projectId={projectId} chatId={null} />;
+  // The view is bound to the project the address names: keyed so a switch
+  // between projects' New Chat pages mounts it anew, as a direct visit does.
+  return <ChatView key={projectId} projectId={projectId} chatId={null} />;
 }

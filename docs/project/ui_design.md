@@ -95,6 +95,8 @@ On desktop, Settings is available from the sidebar on signed-in pages. On mobile
 
 ## 4. Pages
 
+The overview mounts anew when the address names another project, the conversation view when it names another project or conversation, and the files browser when it names another project; a file's preview stays mounted and shows only the file its address names. A switch therefore shows at once an answer the page already holds for the new address, and otherwise the loading state a direct visit shows and, when a request fails, what a direct visit shows — never the previous entity's data.
+
 ### 4.1 Login
 
 The user enters their administrator-provisioned login name and password. On success, the app opens Home. The browser stores the signed session token and includes it with protected requests. An expired token returns the user to Login.
@@ -123,7 +125,7 @@ There is no composer and no chat welcome prompt here. Projects cannot be renamed
 
 The primary entry is the New Chat button on a project page; the URL is also valid directly once signed in. It shows an empty conversation interface bound to that project, with the file browser immediately available.
 
-Before the first message, Files, Status, and File preview open within New Chat. These views keep the New Chat URL and do not create a session. Files are available even if the project has no conversations.
+Before the first message, Files, Status, and File preview open within New Chat. These views keep the New Chat URL and do not create a session. Files are available even if the project has no conversations. A file opened from the Files tab is previewed on that page, and the preview belongs to that page: it is not open on arrival at another project's New chat page, and returning to the page shows the file tree again.
 
 The first Send starts session creation. Once OpenCode accepts the message, the app opens the conversation URL and shows the message. If Send fails, the draft stays in the composer. If the result is uncertain, Desk checks OpenCode. The user can press Send again once Desk confirms the message wasn't accepted and knows whether to reuse the existing session. If the result remains unknown, Desk says so and keeps the draft.
 
@@ -157,7 +159,7 @@ The contents are in §7.2.
 
 ### 4.9 File preview
 
-A read-only rendering of one file, opened from the file browser. On desktop it occupies the right panel; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened.
+A read-only rendering of one file, opened from the file browser. On desktop it occupies the right panel; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened. A file whose name has no previewable kind — a `Dockerfile`, a `.zip` — shows "No preview available"; the download action still returns the original file.
 
 See the [supported preview formats](#71-files).
 

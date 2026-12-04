@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { deskEnv } from "./fixtures";
 import {
@@ -276,5 +278,66 @@ test.describe("the file preview", () => {
     expect(rawRequests).toBe(before);
     await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
     await expect(page).toHaveURL(/files\/readme\.txt$/);
+  });
+});
+
+// A project of this spec's own, so no fixture project's file set is touched:
+// the names without a preview kind are written into its workspace directory
+// before any page reads the listing, and nothing needs restoring.
+test.describe("a file that has no preview kind", () => {
+  test("shows no preview, not an endless wait", async ({ page }) => {
+    const env = await deskEnv();
+    const project = "Kind checks";
+    const created = await page.request.post(`${env.baseUrl}api/projects`, {
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.tokens.demo}` },
+      data: { name: project },
+    });
+    if (!created.ok() && created.status() !== 409) {
+      throw new Error(`creating the project failed: ${created.status()}`);
+    }
+    const dir = env.dirOf("demo", project);
+    await writeFile(join(dir, "first.md"), "The body of the first file.\n", "utf8");
+    await writeFile(join(dir, "Dockerfile"), "FROM scratch\n", "utf8");
+    await writeFile(join(dir, "archive.zip"), "not an archive\n", "utf8");
+
+    await login(page, env);
+    // The New chat page's panel holds the file browser; the preview opens
+    // under it.
+    await page.goto(`${env.baseUrl}#/projects/${encodeURIComponent(project)}/new-chat`);
+    await expect(page.getByText("Connected").first()).toBeVisible();
+    await expect(fileRow(page, "Dockerfile")).toBeVisible();
+
+    const box = page.locator('[class*="previewBox"]');
+    const name = box.locator('[class*="previewName"]');
+    const bodyLoader = box.locator('[class*="previewBody"] [class*="loader"]');
+    const download = box.getByRole("button", { name: "Download" });
+
+    // A direct visit to a file that has no preview kind: the sentence at
+    // once, no loader left in the body, and Download returns the original.
+    await openFile(page, "Dockerfile");
+    await expect(name).toHaveText("Dockerfile");
+    await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
+    await expect(bodyLoader).toHaveCount(0);
+    await expect(download).toBeVisible();
+
+    // The archive: the same, with no request behind it.
+    await openFile(page, "archive.zip");
+    await expect(name).toHaveText("archive.zip");
+    await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
+    await expect(bodyLoader).toHaveCount(0);
+    await expect(download).toBeVisible();
+
+    // A switch to such a file from a previewable one: the previous file's
+    // body goes, and the sentence comes in the same render that names the
+    // new path.
+    await openFile(page, "first.md");
+    await expect(box.locator('[class*="previewBody"]')).toContainText(
+      "The body of the first file.",
+    );
+    await openFile(page, "Dockerfile");
+    await expect(name).toHaveText("Dockerfile");
+    await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
+    await expect(bodyLoader).toHaveCount(0);
+    await expect(download).toBeVisible();
   });
 });
