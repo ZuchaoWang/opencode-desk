@@ -137,14 +137,85 @@ function removeConversation(state: ConversationState, id: string): void {
   if (state.openId === id) state.openId = null;
 }
 
+// The answer's last assistant message that is still streaming and ends in
+// text — the one reply a read's answer may join the page's text onto.
+function streamingTextReply(messages: Conversation["messages"]):
+  | {
+      index: number;
+      reply: Extract<Conversation["messages"][number], { role: "assistant" }>;
+      text: string;
+    }
+  | undefined {
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const reply = messages[index];
+    if (reply === undefined || reply.role !== "assistant") continue;
+    if (reply.state !== "streaming") return undefined;
+    const part = reply.parts.at(-1);
+    return part !== undefined && part.type === "text"
+      ? { index, reply, text: part.text }
+      : undefined;
+  }
+  return undefined;
+}
+
+// A read's answer is a snapshot the backend took at one instant. Storing it
+// wholesale would cut back a reply the stream is still writing: the deltas
+// that arrived while the answer travelled would be lost until the turn's end
+// re-read heals the text. The join keeps that reply — the page's text where it
+// has moved past the answer's streaming reply, and a reply the stream began
+// after the answer was read while the answer says the conversation still runs.
+// Everything else is the answer's, and the answer itself is never changed.
+function joinLoaded(held: Conversation | undefined, answer: Conversation): Conversation {
+  if (held === undefined) return answer;
+
+  let messages = answer.messages;
+  // When the page's text for that reply is longer and begins with the
+  // answer's, the page is ahead by the deltas of the read's window and its
+  // text stays; otherwise the answer's text is used as it is.
+  const streaming = streamingTextReply(answer.messages);
+  if (streaming !== undefined) {
+    const heldMessage = held.messages.find((message) => message.id === streaming.reply.id);
+    const heldPart = heldMessage?.role === "assistant" ? heldMessage.parts.at(-1) : undefined;
+    if (
+      heldPart?.type === "text" &&
+      heldPart.text.length > streaming.text.length &&
+      heldPart.text.startsWith(streaming.text)
+    ) {
+      messages = answer.messages.slice();
+      messages[streaming.index] = {
+        ...streaming.reply,
+        parts: [...streaming.reply.parts.slice(0, -1), { type: "text", text: heldPart.text }],
+      };
+    }
+  }
+
+  // A reply the stream began after the answer was read: the page holds it as
+  // streaming and the answer does not hold it. It is kept after the answer's
+  // messages while the answer says the conversation is running.
+  if (answer.state === "running") {
+    const answerIds = new Set(answer.messages.map((message) => message.id));
+    const begun = held.messages.filter(
+      (message) =>
+        message.role === "assistant" && message.state === "streaming" && !answerIds.has(message.id),
+    );
+    if (begun.length > 0) messages = [...messages, ...begun];
+  }
+
+  return messages === answer.messages ? answer : { ...answer, messages };
+}
+
 const conversationSlice = createSlice({
   name: "conversation",
   initialState: initialConversationState,
   reducers: {
     // The current snapshot from `GET /api/projects/:id/conversations/:chatId`.
+    // The answer replaces what the page held, except for the reply the stream
+    // is still writing (joinLoaded above); the summary is seeded from the
+    // record as stored.
     loaded(state, action: PayloadAction<Conversation>) {
-      state.byId[action.payload.id] = action.payload;
-      state.summaries[action.payload.id] = summaryOf(action.payload);
+      const stored = joinLoaded(state.byId[action.payload.id], action.payload);
+      state.byId[action.payload.id] = stored;
+      state.summaries[action.payload.id] = summaryOf(stored);
     },
     // The route names the conversation that is on screen; the event stream
     // reloads it after a reconnect or a turn end.
