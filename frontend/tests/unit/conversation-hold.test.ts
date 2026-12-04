@@ -1,12 +1,11 @@
-// The page between a stored running answer and its copy (fix 11's amendment):
-// pieces of a conversation the page just re-read as running are dropped until
-// the copy's snapshot or 2000 ms, unless the page is already ahead of the
-// answer — and a whole-message snapshot never cuts a streaming reply back to
-// a text shorter than the page's. DOM-free: every rule lives in the
-// conversation slice's reducers, and the clock is read there too, so the
-// tests set it.
+// The page between a stored running answer and its copy (fix 11's amendment,
+// round 2): pieces of a conversation the page just re-read as running are
+// dropped until the copy's snapshot — however long that takes, never by time
+// — unless the page is already ahead of the answer, and a whole-message
+// snapshot never cuts a streaming reply back to a text shorter than the
+// page's. DOM-free: every rule lives in the conversation slice's reducers.
 import type { Conversation, DeskMessage } from "@desk/contract";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   conversationReducer,
   initialConversationState,
@@ -19,15 +18,6 @@ const chatId = "ses_hold0001";
 const assistantId = "msg_hold0002";
 
 type AssistantMessageDto = Extract<DeskMessage, { role: "assistant" }>;
-
-beforeEach(() => {
-  vi.useFakeTimers();
-  vi.setSystemTime(1_000_000);
-});
-
-afterEach(() => {
-  vi.useRealTimers();
-});
 
 function assistantMessage(
   text: string,
@@ -132,17 +122,40 @@ describe("the hold between a stored running answer and its copy", () => {
     expect(replyTextOf(state)).toBe("fresh words!");
   });
 
-  it("ends the hold by time: 2000 ms without a snapshot let the pieces flow", () => {
+  it("holds however long the clock runs: with no snapshot in sight, the piece is still dropped", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000_000);
     let state = conversationReducer(
       initialConversationState,
       loaded(conversation([assistantMessage("")])),
     );
-    vi.setSystemTime(1_000_000 + 2_001);
+    // The clock moved far past the old 2000 ms cap: without an assistant
+    // snapshot, a read that does not say running, a removal, or a reset, the
+    // hold stands and the piece is dropped. A piece let through would append
+    // to the stored part and show the reply's middle.
+    vi.setSystemTime(1_000_000 + 60_000);
     state = conversationReducer(
       state,
       textDelta({ conversationId: chatId, messageId: assistantId, delta: "late piece" }),
     );
-    expect(replyTextOf(state)).toBe("late piece");
+    expect(replyTextOf(state)).toBe("");
+    // And again, a minute later: still nothing.
+    vi.setSystemTime(1_000_000 + 120_000);
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: " and more" }),
+    );
+    expect(replyTextOf(state)).toBe("");
+    // The copy's snapshot ends the hold and carries the whole text.
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: assistantMessage("late piece and more — the whole reply"),
+      }),
+    );
+    expect(replyTextOf(state)).toBe("late piece and more — the whole reply");
+    vi.useRealTimers();
   });
 
   it("ends the hold at an answer whose state is not running", () => {

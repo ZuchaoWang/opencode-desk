@@ -23,11 +23,13 @@ export interface ConversationState {
   // summary goes idle). The file browser refetches on each one, because the
   // agent may have written files during the turn.
   turnEnds: number;
-  // Conversations whose text pieces the page drops until the next assistant
-  // snapshot or 2000 ms: the moment between a stored running answer (its
-  // streaming part empty or behind the stream) and the copy's snapshot,
-  // which would otherwise show a piece of the reply's middle. The value is
-  // the hold's begin time; the reducer reads the clock.
+  // Conversations whose text pieces the page drops between a stored running
+  // answer (its streaming part empty or behind the stream) and the copy's
+  // snapshot, which would otherwise show a piece of the reply's middle. The
+  // hold ends on evidence only — the next assistant snapshot the page
+  // applies, a read that no longer says running, the conversation's
+  // removal, or the slice's reset — never by time; the value records the
+  // hold's begin and is not read for an expiry.
   holdsPieces: Record<string, number>;
 }
 
@@ -98,6 +100,16 @@ export function conversationSyncPath(projectId: string, chatId: string): string 
   return `projects/${encodeURIComponent(projectId)}/conversations/${encodeURIComponent(chatId)}/sync`;
 }
 
+// The re-request after a copy whose request failed: at most three requests
+// for one read, two seconds apart. `attempts` counts the requests already
+// sent for the read, including the one that just failed. A request that
+// keeps failing must not repeat without end; after the last attempt a lost
+// copy leaves the reply as the stored answer has it until the next
+// assistant snapshot — the part's end brings one.
+export function syncRetryPauseMs(attempts: number): number | null {
+  return attempts < 3 ? 2_000 : null;
+}
+
 function applySummary(state: ConversationState, summary: ConversationSummary): void {
   state.summaries[summary.id] = summary;
   const conversation = state.byId[summary.id];
@@ -159,13 +171,14 @@ function applyTextDelta(
 
   // Between a stored running answer and its copy the page drops this
   // conversation's pieces: a piece would append to the answer's stored part
-  // and show a middle of the reply. The next assistant snapshot ends the
-  // hold; if none comes within 2000 ms the pieces flow as they did before.
-  const holdBegan = state.holdsPieces[update.conversationId];
-  if (holdBegan !== undefined) {
-    if (Date.now() - holdBegan < 2000) return;
-    delete state.holdsPieces[update.conversationId];
-  }
+  // and show a middle of the reply. The hold ends on evidence only — the
+  // next assistant snapshot the page applies, a read that no longer says
+  // running, the conversation's removal, or the slice's reset — never by
+  // time: a piece let through before the copy appends to a part that is
+  // empty or behind, and the reply's middle on the page is the fault fix 11
+  // exists to remove. A copy that never comes leaves the stored text under
+  // Stop until the next snapshot.
+  if (state.holdsPieces[update.conversationId] !== undefined) return;
 
   const message = conversation.messages.find((candidate) => candidate.id === update.messageId);
   if (message === undefined) {
