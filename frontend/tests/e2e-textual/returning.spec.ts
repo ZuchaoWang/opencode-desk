@@ -343,6 +343,14 @@ test.describe("when the user comes back to a conversation", () => {
       holdFirstPost(route, held),
     );
 
+    // The turn's reply is scripted to this test's own text: an unscripted
+    // send would leave the mock's default reply in this shared seeded
+    // conversation, and later specs look that text up by name.
+    await control(env.mocks.demo, "script", {
+      sessionId: a.id,
+      steps: [{ type: "text", text: "Reply to the held send." }],
+    });
+
     const sent = "the part that was sent";
     await composer(page).fill(sent);
     await composer(page).press("Enter");

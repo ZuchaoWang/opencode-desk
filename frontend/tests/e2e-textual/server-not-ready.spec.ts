@@ -35,9 +35,13 @@ test.describe("the server's readiness", () => {
     await expect(page.getByRole("button", { name: "Send message" })).toBeEnabled();
 
     await sendDraft(page, draft);
-    await expect(page.getByText("Mock reply from the scripted turn.")).toBeVisible({
-      timeout: 15_000,
-    });
+    // The reply is the transcript's last agent block: scoped to it, so no
+    // reply an earlier spec left in this shared seeded conversation can
+    // match instead.
+    await expect(page.locator('[class*="agentMessage"]').last()).toContainText(
+      "Mock reply from the scripted turn.",
+      { timeout: 15_000 },
+    );
     await expect
       .poll(async () => {
         const response = await apiGet(env, env.tokens.demo, "me");
