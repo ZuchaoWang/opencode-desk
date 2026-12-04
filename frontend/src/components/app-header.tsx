@@ -4,6 +4,7 @@ import {
   IconLayoutSidebarLeftExpand,
   IconLayoutSidebarRightExpand,
 } from "@tabler/icons-react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useConversationQuery, useProjectsQuery } from "../api/deskApi";
 import { ConnectionBadge } from "../components_reusable/connection-badge";
@@ -19,6 +20,17 @@ function projectIdOf(route: AppRoute): string | null {
   if (route.kind === "project" || route.kind === "new-chat") return route.projectId;
   if (route.kind === "conversation") return route.projectId;
   return null;
+}
+
+// The conversation's title, read for exactly one conversation. Keyed by the
+// route's ids where it is used: a switch between conversations remounts it,
+// so the header carries no title of the conversation just left.
+function ConversationTitle({ projectId, chatId }: { projectId: string; chatId: string }) {
+  const { t } = useTranslation();
+  const summary = useAppSelector((state) => state.conversation.summaries[chatId]);
+  const conversation = useConversationQuery({ projectId, chatId });
+  const title = summary?.title ?? conversation.data?.title ?? "";
+  return <>{title === "" ? t("Conversation") : title}</>;
 }
 
 // The OpenCode server's state, shown next to the conversation only while it is
@@ -54,21 +66,10 @@ export function AppHeader({ route }: { route: AppRoute }) {
   const projects = useProjectsQuery(undefined, { skip: projectId === null });
   const project = projects.data?.projects.find((candidate) => candidate.id === projectId);
 
-  const chatId = route.kind === "conversation" ? route.chatId : null;
-  const summary = useAppSelector((state) =>
-    chatId === null ? undefined : state.conversation.summaries[chatId],
-  );
-  const conversation = useConversationQuery(
-    route.kind === "conversation"
-      ? { projectId: route.projectId, chatId: route.chatId }
-      : { projectId: "", chatId: "" },
-    { skip: route.kind !== "conversation" },
-  );
-
   const isConversation = route.kind === "conversation" || route.kind === "new-chat";
 
   let crumb: string | null = null;
-  let heading = "OpenCode Desk";
+  let heading: ReactNode = "OpenCode Desk";
   switch (route.kind) {
     case "project":
       crumb = t("Projects");
@@ -86,8 +87,13 @@ export function AppHeader({ route }: { route: AppRoute }) {
       break;
     case "conversation": {
       crumb = project === undefined ? null : project.name;
-      const title = summary?.title ?? conversation.data?.title ?? "";
-      heading = title === "" ? t("Conversation") : title;
+      heading = (
+        <ConversationTitle
+          key={`${route.projectId}/${route.chatId}`}
+          projectId={route.projectId}
+          chatId={route.chatId}
+        />
+      );
       break;
     }
     default:

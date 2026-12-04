@@ -7,28 +7,35 @@ import { useTranslation } from "../../hooks/use-language";
 import styles from "../../styles/project.module.css";
 import { chatPath, newChatPath } from "../../utils/path";
 
+// The route names the project; the keyed view below is bound to it. A switch
+// between projects remounts the view, so the page behaves like a direct visit:
+// the loading state while the new project's requests run, its data or its
+// failure after — never the project just left, whose cached answers the query
+// hooks would otherwise carry across the address change.
 export function ProjectPage() {
-  const { t } = useTranslation();
   const { projectId } = useParams<{ projectId: string }>();
   const projects = useProjectsQuery();
-  const projectQuery = useProjectQuery(projectId ?? "", { skip: projectId === undefined });
-  const [search, setSearch] = useState("");
-  const query = useDeferredValue(search.trim());
-  const conversations = useConversationsQuery(
-    { projectId: projectId ?? "", q: query },
-    { skip: projectId === undefined },
-  );
-
   const summary = projects.data?.projects.find((project) => project.id === projectId);
 
   if (projects.isSuccess && !projects.isFetching && summary === undefined) {
     return <Navigate to="/" replace />;
   }
-
   if (projectId === undefined) {
     return <Navigate to="/" replace />;
   }
 
+  return <ProjectOverview key={projectId} projectId={projectId} />;
+}
+
+function ProjectOverview({ projectId }: { projectId: string }) {
+  const { t } = useTranslation();
+  const projects = useProjectsQuery();
+  const projectQuery = useProjectQuery(projectId);
+  const [search, setSearch] = useState("");
+  const query = useDeferredValue(search.trim());
+  const conversations = useConversationsQuery({ projectId, q: query });
+
+  const summary = projects.data?.projects.find((project) => project.id === projectId);
   const count = projectQuery.data?.conversations.length ?? summary?.conversationCount ?? 0;
   const list = conversations.data?.conversations ?? [];
   const loading = conversations.isLoading && conversations.data === undefined;

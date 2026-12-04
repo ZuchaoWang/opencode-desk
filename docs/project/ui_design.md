@@ -95,6 +95,8 @@ On desktop, Settings is available from the sidebar on signed-in pages. On mobile
 
 ## 4. Pages
 
+A page's data view is bound to the entity its address names. When the address names another project, conversation, folder, or file, that view mounts anew: the switch shows the loading state a direct visit shows and, when a request fails, what a direct visit shows — never the previous entity's data. A search within one project may keep the previous answer until the new one arrives.
+
 ### 4.1 Login
 
 The user enters their administrator-provisioned login name and password. On success, the app opens Home. The browser stores the signed session token and includes it with protected requests. An expired token returns the user to Login.

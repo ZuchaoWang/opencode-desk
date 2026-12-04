@@ -109,7 +109,12 @@ export function SidePanel({ route }: { route: AppRoute }) {
       >
         {activeTab === "files" ? (
           isConversation || isNewChat ? (
+            // Bound to the project the address names: keyed so a switch
+            // between projects remounts the browser — the tree, its dialogs,
+            // its upload state — instead of showing the project just left's
+            // rows under the new project's name.
             <FilesView
+              key={route.projectId}
               projectId={route.projectId}
               chatId={isConversation ? route.chatId : null}
               openPath={openPath}
