@@ -423,6 +423,15 @@ test.describe("the project overview", () => {
       const project = "Lantern bay";
       const chatId = await createProjectWithConversation(page, project);
 
+      // The count the listing holds for `default` — earlier specs of the
+      // suite may have left a conversation in it. The page must show this
+      // listing's count, never the project just left's.
+      const sidebar = page.getByRole("complementary", { name: "Projects" });
+      const defaultRow = sidebar.locator('[class*="projectRow"]', { hasText: "default" });
+      const listedCount = (
+        (await defaultRow.locator('[class*="count"]').textContent()) ?? ""
+      ).trim();
+
       // `default`'s entry cannot be opened: its directory is replaced by a link
       // to an empty directory outside the workspace, restored in the finally.
       const workspace = join(env.workDir, "home/user-01/workspace");
@@ -439,16 +448,16 @@ test.describe("the project overview", () => {
         const convs = page.waitForResponse(
           (response) => new URL(response.url()).pathname === "/api/projects/default/conversations",
         );
-        const sidebar = page.getByRole("complementary", { name: "Projects" });
         await sidebar.getByRole("link", { name: "default", exact: true }).click();
         expect((await detail).status()).toBe(404);
         expect((await convs).status()).toBe(404);
 
-        // What a direct visit shows: the heading and the listing's count of 0,
-        // the empty list, and no row of the project just left — none of it
-        // appearing later either.
+        // What a direct visit shows: the heading, the listing's count, the
+        // empty list (the list request failed, so the page shows the sentence
+        // a direct visit shows), and no row of the project just left — none
+        // of it appearing later either.
         await expect(page.locator('h1[class*="name"]')).toHaveText("default");
-        await expect(page.getByText("0 conversations", { exact: true })).toBeVisible();
+        await expect(page.getByText(`${listedCount} conversations`, { exact: true })).toBeVisible();
         await expect(page.getByText("No conversations yet.", { exact: true })).toBeVisible();
         const stale = page.locator(`a[href*="/projects/default/chats/${chatId}"]`);
         await expect(stale).toHaveCount(0);
@@ -471,20 +480,35 @@ test.describe("the project overview", () => {
     const project = "Reef marks";
     await createProjectWithConversation(page, project);
 
+    // The count the listing holds for `default` — earlier specs of the suite
+    // may have left a conversation in it. The page must show this listing's
+    // count while the requests are held, never the project just left's.
+    const sidebar = page.getByRole("complementary", { name: "Projects" });
+    const defaultRow = sidebar.locator('[class*="projectRow"]', { hasText: "default" });
+    const listedCount = ((await defaultRow.locator('[class*="count"]').textContent()) ?? "").trim();
+
     // Hold both of `default`'s answers where they are.
     const held: Route[] = [];
     await page.route("**/api/projects/default", (route) => holdFirst(route, held));
     await page.route("**/api/projects/default/conversations", (route) => holdFirst(route, held));
-    const sidebar = page.getByRole("complementary", { name: "Projects" });
     await sidebar.getByRole("link", { name: "default", exact: true }).click();
 
     // While the requests are held, the page shows `default`'s own wait: the
-    // listing's count of 0, and no row of the project just left.
+    // listing's count, and no row of the project just left.
     await expect(page.locator('h1[class*="name"]')).toHaveText("default");
-    await expect(page.getByText("0 conversations", { exact: true })).toBeVisible();
+    await expect(page.getByText(`${listedCount} conversations`, { exact: true })).toBeVisible();
     await expect(page.locator('[class*="list"] a[href*="/chats/"]')).toHaveCount(0);
 
     for (const route of held) await route.continue();
-    await expect(page.getByText("No conversations yet.", { exact: true })).toBeVisible();
+    // Released: the list holds `default`'s own answer — rows of its own or
+    // the empty sentence — and never a row of the project just left.
+    await expect(
+      page
+        .locator('[class*="list"] a[href*="/chats/"]')
+        .or(page.getByText("No conversations yet.", { exact: true })),
+    ).toBeVisible();
+    await expect(
+      page.locator('[class*="list"] a[href*="/chats/"]:not([href*="/projects/default/chats/"])'),
+    ).toHaveCount(0);
   });
 });
