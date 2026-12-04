@@ -23,6 +23,13 @@ const FORM_FIELDS = [
   },
 ];
 
+// A lead text of about six seconds at 6 characters every 120 ms — the window
+// the gated-read pages navigate and fetch their read inside, before the step.
+const LEAD_TEXT = Array.from(
+  { length: 60 },
+  (_, index) => `g${String(index + 1).padStart(3, "0")}`,
+).join(" ");
+
 /** A child step whose turn runs long enough to be watched mid-run. */
 function childStep(toolMs: number) {
   return {
@@ -164,6 +171,122 @@ test.describe("a question form while the turn runs", () => {
     // form is on the page while the turn still waits.
     await expect(second.getByText("Confirm the arm")).toBeVisible({ timeout: 30_000 });
     await expect(second.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await second.close();
+  });
+});
+
+/** A second page whose conversation read is fetched immediately and delivered only once `open` holds. */
+async function pageWithGatedRead(
+  page: Page,
+  chatId: string,
+  open: () => Promise<boolean>,
+): Promise<Page> {
+  const second = await page.context().newPage();
+  const conversationRead = `**/api/projects/*/conversations/${chatId}`;
+  await second.route(conversationRead, async (route) => {
+    // The fetch happens at navigation: the backend answers from storage as
+    // the page opens, so the answer reflects the moment before the gate.
+    const response = await route.fetch().catch(() => null);
+    if (response === null) return;
+    await expect.poll(open, { timeout: 30_000 }).toBe(true);
+    // The page may be gone by the time the gate opens; that must not fail
+    // the test — the answer simply reaches nobody.
+    await route.fulfill({ response }).catch(() => {});
+  });
+  return second;
+}
+
+test.describe("the copy's own frames on a page that held no record", () => {
+  test("a question form reaches a page whose read was taken before the ask and landed after it", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const env = await deskEnv();
+    const seed = env.conversations.firstLoadFormCopy;
+
+    // A lead text of about six seconds, then the form step: the second page
+    // navigates and its read is fetched well inside the text, before the ask.
+    await control(env.mocks.demo, "script", {
+      sessionId: seed.id,
+      steps: [
+        { type: "text", text: LEAD_TEXT, chunkSize: 6, delayMs: 120 },
+        { type: "form", title: "Confirm the arm", fields: FORM_FIELDS },
+      ],
+    });
+    await promptViaApi(env, seed, "Ask while the other page's read is in flight");
+
+    // The read is delivered only when the mock's state shows the form asked —
+    // so the answer was computed before the ask and carries no form, and the
+    // step's live frame (`form.created` → hub `forms.updated`) arrived while
+    // the answer was still held: the page had no record of the conversation
+    // and the store drops the frame. The page's own "Connected" badge is
+    // visible by then — openConversation waits for it — so its stream was
+    // open and the frame was dropped for want of a record, not missed for
+    // want of a stream. Only the copy, `runSync`'s in-band `forms.updated`,
+    // can put the form on this page.
+    const second = await pageWithGatedRead(page, seed.id, async () => {
+      const session = await control<{ forms: { id: string }[] }>(env.mocks.demo, "session", {
+        id: seed.id,
+      });
+      return (session?.forms?.length ?? 0) > 0;
+    });
+    await login(second, env);
+    await openConversation(second, env, seed.project, seed.id);
+
+    // The form is on the page while the turn still waits for an answer.
+    await expect(second.getByText("Confirm the arm")).toBeVisible({ timeout: 30_000 });
+    await expect(second.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+    await second.close();
+  });
+
+  test("a running subagent reaches a page whose read was taken before the child started", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const env = await deskEnv();
+    const seed = env.conversations.firstLoadSubCopy;
+
+    await control(env.mocks.demo, "script", {
+      sessionId: seed.id,
+      steps: [
+        { type: "text", text: LEAD_TEXT, chunkSize: 6, delayMs: 120 },
+        childStep(8_000),
+        { type: "text", text: "Parent summary." },
+      ],
+    });
+    await promptViaApi(env, seed, "Send the child while the other page's read is in flight");
+
+    // The read is delivered when the mock's state shows the child created —
+    // the mock starts the child's turn in the same synchronous block that
+    // creates it, so the child is already running when the gate opens. The
+    // answer was computed before the child step and carries no subagent, and
+    // the child's execution events had already fired the live
+    // `subagents.updated` frame at a page with no record: dropped. The page's
+    // "Connected" badge is visible by then, so the stream was open — the
+    // frame was dropped for want of a record. Only the copy, `runSync`'s
+    // forced `subagents.updated`, can list the child here while it runs.
+    const second = await pageWithGatedRead(page, seed.id, async () => {
+      const session = await control<{ children: string[] }>(env.mocks.demo, "session", {
+        id: seed.id,
+      });
+      return (session?.children?.length ?? 0) > 0;
+    });
+    await login(second, env);
+    await openConversation(second, env, seed.project, seed.id);
+    await openStatusTab(second);
+    await expect(second.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+
+    // The child is listed with its state while it runs, and its end lands too.
+    const item = subagentItem(second, "Cohort digests");
+    await expect(item).toContainText("Running", { timeout: 20_000 });
+    await expect(item).toContainText("Completed", { timeout: 20_000 });
+    await expect(second.locator('[class*="agentMessage"]').last()).toContainText(
+      "Parent summary.",
+      { timeout: 20_000 },
+    );
+    await expect(second.getByRole("button", { name: "Stop", exact: true })).toBeHidden({
+      timeout: 20_000,
+    });
     await second.close();
   });
 });

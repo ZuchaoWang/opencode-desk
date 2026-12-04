@@ -47,6 +47,8 @@ export interface DeskEnv {
     firstLoadFormOpen: ConversationSeed;
     firstLoadSubSend: ConversationSeed;
     firstLoadSubMid: ConversationSeed;
+    firstLoadFormCopy: ConversationSeed;
+    firstLoadSubCopy: ConversationSeed;
   };
   files: {
     markdown: string;
@@ -170,6 +172,8 @@ const TITLES = {
   firstLoadFormOpen: "First load form on a page opened after the ask",
   firstLoadSubSend: "First load subagent on the sending page",
   firstLoadSubMid: "First load subagent on a page opened mid-run",
+  firstLoadFormCopy: "First load form from the copy's own frame",
+  firstLoadSubCopy: "First load subagent from the copy's own frame",
 };
 
 // One inline fraction, one root, and one matrix — enough to see whether the
@@ -358,6 +362,16 @@ async function prepare(): Promise<DeskEnv> {
         title: TITLES.firstLoadSubMid,
         project: projects.diabetes,
       },
+      firstLoadFormCopy: {
+        id: "ses_formgt01",
+        title: TITLES.firstLoadFormCopy,
+        project: projects.diabetes,
+      },
+      firstLoadSubCopy: {
+        id: "ses_subgate1",
+        title: TITLES.firstLoadSubCopy,
+        project: projects.diabetes,
+      },
     },
     files: {
       markdown: "notes.md",
@@ -402,6 +416,8 @@ async function prepare(): Promise<DeskEnv> {
   await seedSession(demoMock, env.conversations.firstLoadFormOpen, diabetesDir);
   await seedSession(demoMock, env.conversations.firstLoadSubSend, diabetesDir);
   await seedSession(demoMock, env.conversations.firstLoadSubMid, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadFormCopy, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadSubCopy, diabetesDir);
 
   const completed: Array<[ConversationSeed, string]> = [
     [env.conversations.glucose, "SIMPLE_REPLY"],

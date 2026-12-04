@@ -15,7 +15,7 @@ test.describe("the sidebar", () => {
     const diabetesRow = sidebar
       .getByRole("link", { name: "Diabetes research" })
       .locator("xpath=..");
-    await expect(diabetesRow).toContainText("16");
+    await expect(diabetesRow).toContainText("18");
     const statsRow = sidebar.getByRole("link", { name: "statistics" }).locator("xpath=..");
     await expect(statsRow).toContainText("1");
   });
@@ -34,7 +34,7 @@ test.describe("the sidebar", () => {
 
     const conversationLinks = sidebar.locator('a[href*="/chats/"]');
     await expect(conversationLinks).toHaveCount(5);
-    await expect(sidebar.getByRole("link", { name: "Show more · 11" })).toBeVisible();
+    await expect(sidebar.getByRole("link", { name: "Show more · 13" })).toBeVisible();
     await expect(
       sidebar.getByRole("link", { name: env.conversations.streamer.title }),
     ).toBeVisible();
@@ -50,12 +50,12 @@ test.describe("the sidebar", () => {
     const sidebar = page.getByRole("complementary", { name: "Projects" });
     const row = sidebar.locator('[class*="projectRow"]', { hasText: "Diabetes research" });
     await row.getByRole("button").click();
-    await sidebar.getByRole("link", { name: "Show more · 11" }).click();
+    await sidebar.getByRole("link", { name: "Show more · 13" }).click();
     await expect(page).toHaveURL(
       new RegExp(`#/projects/${encodeURIComponent(env.projects.diabetes)}$`),
     );
     // The content heading (not the header's copy of the same name).
     await expect(page.locator('h1[class*="name"]')).toHaveText("Diabetes research");
-    await expect(page.getByText("16 conversations")).toBeVisible();
+    await expect(page.getByText("18 conversations")).toBeVisible();
   });
 });
