@@ -42,6 +42,11 @@ export interface DeskEnv {
     firstLoadA: ConversationSeed;
     firstLoadB: ConversationSeed;
     firstLoadC: ConversationSeed;
+    firstLoadFormSend: ConversationSeed;
+    firstLoadFormMid: ConversationSeed;
+    firstLoadFormOpen: ConversationSeed;
+    firstLoadSubSend: ConversationSeed;
+    firstLoadSubMid: ConversationSeed;
   };
   files: {
     markdown: string;
@@ -160,6 +165,11 @@ const TITLES = {
   firstLoadA: "First load A",
   firstLoadB: "First load B",
   firstLoadC: "First load C",
+  firstLoadFormSend: "First load form on the sending page",
+  firstLoadFormMid: "First load form on a page opened before the ask",
+  firstLoadFormOpen: "First load form on a page opened after the ask",
+  firstLoadSubSend: "First load subagent on the sending page",
+  firstLoadSubMid: "First load subagent on a page opened mid-run",
 };
 
 // One inline fraction, one root, and one matrix — enough to see whether the
@@ -323,6 +333,31 @@ async function prepare(): Promise<DeskEnv> {
       firstLoadA: { id: "ses_fxloada1", title: TITLES.firstLoadA, project: projects.diabetes },
       firstLoadB: { id: "ses_fxloadb1", title: TITLES.firstLoadB, project: projects.diabetes },
       firstLoadC: { id: "ses_fxloadc1", title: TITLES.firstLoadC, project: projects.diabetes },
+      firstLoadFormSend: {
+        id: "ses_formsend1",
+        title: TITLES.firstLoadFormSend,
+        project: projects.diabetes,
+      },
+      firstLoadFormMid: {
+        id: "ses_formmid01",
+        title: TITLES.firstLoadFormMid,
+        project: projects.diabetes,
+      },
+      firstLoadFormOpen: {
+        id: "ses_formopen1",
+        title: TITLES.firstLoadFormOpen,
+        project: projects.diabetes,
+      },
+      firstLoadSubSend: {
+        id: "ses_subsend01",
+        title: TITLES.firstLoadSubSend,
+        project: projects.diabetes,
+      },
+      firstLoadSubMid: {
+        id: "ses_submid001",
+        title: TITLES.firstLoadSubMid,
+        project: projects.diabetes,
+      },
     },
     files: {
       markdown: "notes.md",
@@ -354,7 +389,7 @@ async function prepare(): Promise<DeskEnv> {
 
   const diabetesDir = dirOf("demo", projects.diabetes);
 
-  // The first-load spec's own idle conversations, created before every other
+  // The first-load specs' own idle conversations, created before every other
   // seeded conversation: one per test, so a stopped or failed test leaves its
   // turn running where the next test's prompt can never steer into it, and
   // the older conversations keep their positions in the sidebar's five most
@@ -362,6 +397,11 @@ async function prepare(): Promise<DeskEnv> {
   await seedSession(demoMock, env.conversations.firstLoadA, diabetesDir);
   await seedSession(demoMock, env.conversations.firstLoadB, diabetesDir);
   await seedSession(demoMock, env.conversations.firstLoadC, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadFormSend, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadFormMid, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadFormOpen, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadSubSend, diabetesDir);
+  await seedSession(demoMock, env.conversations.firstLoadSubMid, diabetesDir);
 
   const completed: Array<[ConversationSeed, string]> = [
     [env.conversations.glucose, "SIMPLE_REPLY"],

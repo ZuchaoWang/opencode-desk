@@ -900,7 +900,7 @@ describe("events hub", () => {
       async listMessages() {
         return { data: options.listed ?? [], cursor: { next: null } };
       },
-      async getMessage(sessionId: string, messageId: string): Promise<unknown> {
+      async getMessage(_sessionId: string, messageId: string): Promise<unknown> {
         const stored = options.messages?.get(messageId);
         if (stored === undefined) throw new Error(`no stored message ${messageId}`);
         return stored;
@@ -962,7 +962,7 @@ describe("events hub", () => {
   it("keeps each text part and places it in every snapshot while the turn runs", async () => {
     const f = await setup();
     const dir = f.alice.projectDir("Lab");
-    const session = sessionRecord("ses_place001", dir);
+    const _session = sessionRecord("ses_place001", dir);
     const stored = new Map<string, unknown>([
       [
         "msg_place001",

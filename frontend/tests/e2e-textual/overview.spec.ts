@@ -144,8 +144,8 @@ test.describe("the project overview", () => {
     await expect(page.locator('h1[class*="name"]')).toHaveText("Diabetes research");
     // Scoped to the list: the sidebar's expanded project holds chat links too.
     const list = page.locator('[class*="list"]');
-    await expect(list.locator('a[href*="/chats/"]')).toHaveCount(11);
-    await expect(page.getByText("11 conversations")).toBeVisible();
+    await expect(list.locator('a[href*="/chats/"]')).toHaveCount(16);
+    await expect(page.getByText("16 conversations")).toBeVisible();
     await expect(
       page.getByRole("link", { name: new RegExp(env.conversations.glucose.title) }),
     ).toBeVisible();
@@ -178,7 +178,7 @@ test.describe("the project overview", () => {
     await search.fill("nothing-matches-this");
     await expect(page.getByText("No matching conversations.")).toBeVisible();
     await search.fill("");
-    await expect(list.locator('a[href*="/chats/"]')).toHaveCount(11);
+    await expect(list.locator('a[href*="/chats/"]')).toHaveCount(16);
   });
 
   test("a conversation started from the overview is listed after its first turn", async ({
