@@ -23,6 +23,12 @@ export interface ConversationState {
   // summary goes idle). The file browser refetches on each one, because the
   // agent may have written files during the turn.
   turnEnds: number;
+  // Conversations whose text pieces the page drops until the next assistant
+  // snapshot or 2000 ms: the moment between a stored running answer (its
+  // streaming part empty or behind the stream) and the copy's snapshot,
+  // which would otherwise show a piece of the reply's middle. The value is
+  // the hold's begin time; the reducer reads the clock.
+  holdsPieces: Record<string, number>;
 }
 
 export const initialConversationState: ConversationState = {
@@ -32,6 +38,7 @@ export const initialConversationState: ConversationState = {
   drafts: {},
   filesVersions: {},
   turnEnds: 0,
+  holdsPieces: {},
 };
 
 // Where an unsent draft lives: with the conversation it was typed in, or with
@@ -107,9 +114,40 @@ function applyMessage(
 ): void {
   const conversation = state.byId[update.conversationId];
   if (conversation === undefined) return;
+  // The first assistant snapshot the page applies ends the hold: every such
+  // snapshot carries the hub's text, so the pieces held while it travelled
+  // are in it.
+  if (update.message.role === "assistant") delete state.holdsPieces[update.conversationId];
   const index = conversation.messages.findIndex((message) => message.id === update.message.id);
-  if (index === -1) conversation.messages.push(update.message);
-  else conversation.messages[index] = update.message;
+  const held = conversation.messages[index];
+  if (held === undefined) {
+    conversation.messages.push(update.message);
+    return;
+  }
+  // A snapshot never cuts a streaming reply back: when both messages are
+  // streaming and end in a text part and the snapshot's text is a shorter
+  // prefix of the page's, the snapshot is behind the page — storage that has
+  // not caught up, or an entry begun elsewhere that is not placed. The page
+  // keeps its own last text and takes everything else from the snapshot. In
+  // every other case the snapshot replaces the message wholesale.
+  const heldStreaming = streamingTextReply([held]);
+  const snapshotStreaming = streamingTextReply([update.message]);
+  const keptPart = heldStreaming?.reply.parts.at(-1);
+  if (
+    update.message.role === "assistant" &&
+    heldStreaming !== undefined &&
+    snapshotStreaming !== undefined &&
+    snapshotStreaming.text.length < heldStreaming.text.length &&
+    heldStreaming.text.startsWith(snapshotStreaming.text) &&
+    keptPart !== undefined
+  ) {
+    conversation.messages[index] = {
+      ...update.message,
+      parts: [...update.message.parts.slice(0, -1), keptPart],
+    };
+    return;
+  }
+  conversation.messages[index] = update.message;
 }
 
 function applyTextDelta(
@@ -118,6 +156,16 @@ function applyTextDelta(
 ): void {
   const conversation = state.byId[update.conversationId];
   if (conversation === undefined) return;
+
+  // Between a stored running answer and its copy the page drops this
+  // conversation's pieces: a piece would append to the answer's stored part
+  // and show a middle of the reply. The next assistant snapshot ends the
+  // hold; if none comes within 2000 ms the pieces flow as they did before.
+  const holdBegan = state.holdsPieces[update.conversationId];
+  if (holdBegan !== undefined) {
+    if (Date.now() - holdBegan < 2000) return;
+    delete state.holdsPieces[update.conversationId];
+  }
 
   const message = conversation.messages.find((candidate) => candidate.id === update.messageId);
   if (message === undefined) {
@@ -146,6 +194,7 @@ function applyTextDelta(
 function removeConversation(state: ConversationState, id: string): void {
   delete state.byId[id];
   delete state.summaries[id];
+  delete state.holdsPieces[id];
   if (state.openId === id) state.openId = null;
 }
 
@@ -228,6 +277,17 @@ const conversationSlice = createSlice({
       const stored = joinLoaded(state.byId[action.payload.id], action.payload);
       state.byId[action.payload.id] = stored;
       state.summaries[action.payload.id] = summaryOf(stored);
+      // A running answer whose record the page did not move past begins the
+      // piece hold: its streaming part is stored empty or behind the stream,
+      // and a piece would show a middle of the reply until the copy's
+      // snapshot. When the join moved the page ahead of the answer (its own
+      // text kept, or its own streaming reply) nothing is held. An answer
+      // that does not say running clears the hold.
+      if (action.payload.state !== "running" || stored !== action.payload) {
+        delete state.holdsPieces[action.payload.id];
+      } else {
+        state.holdsPieces[action.payload.id] = Date.now();
+      }
     },
     // The route names the conversation that is on screen; the event stream
     // reloads it after a reconnect or a turn end.
