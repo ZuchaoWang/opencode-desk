@@ -4,6 +4,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   useEffect,
+  useRef,
 } from "react";
 import { Provider } from "react-redux";
 import { HashRouter, Outlet, useLocation } from "react-router-dom";
@@ -14,6 +15,7 @@ import { Sidebar } from "../components/sidebar";
 import { useLanguage, useTranslation } from "../hooks/use-language";
 import { store, useAppDispatch, useAppSelector } from "../store";
 import {
+  newChatPreviewChanged,
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   panelWidthChanged,
@@ -89,11 +91,24 @@ function ResizeHandle({ target }: { target: "sidebar" | "panel" }) {
 function Layout() {
   const location = useLocation();
   const route: AppRoute = parseAppRoute(location.pathname);
+  const dispatch = useAppDispatch();
   const sidebarWidth = useAppSelector((state) => state.ui.sidebarWidth);
   const sidebarCollapsed = useAppSelector((state) => state.ui.sidebarCollapsed);
   const panelWidth = useAppSelector((state) => state.ui.panelWidth);
   const sidePanelOpen = useAppSelector((state) => state.ui.sidePanelOpen);
   const mobilePanel = useAppSelector((state) => state.ui.mobilePanel);
+
+  // The New chat page's stored preview belongs to that one page: the moment
+  // the route stops naming it — another page, or another project's New chat —
+  // the stored path is dropped, so it never survives a leave, whether the
+  // user goes through the sidebar or through the browser's history.
+  const newChatPage = route.kind === "new-chat" ? route.projectId : null;
+  const lastNewChatPage = useRef<string | null>(null);
+  useEffect(() => {
+    if (lastNewChatPage.current === newChatPage) return;
+    lastNewChatPage.current = newChatPage;
+    dispatch(newChatPreviewChanged(null));
+  }, [dispatch, newChatPage]);
 
   const isConversation = route.kind === "conversation" || route.kind === "new-chat";
   const mobilePanelOpen =

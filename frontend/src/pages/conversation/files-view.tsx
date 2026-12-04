@@ -60,7 +60,7 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
 
   const openFile = (entry: FileEntry) => {
     if (chatId !== null) navigate(previewHref(projectId, chatId, entry.path));
-    else dispatch(newChatPreviewChanged(entry.path));
+    else dispatch(newChatPreviewChanged({ projectId, path: entry.path }));
   };
 
   // Keeps the preview in step with the listing after a delete or a rename in
@@ -69,8 +69,10 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
   const changePreviewPath = (next: string | null) => {
     if (chatId !== null) {
       navigate(next === null ? filesPath(projectId, chatId) : previewHref(projectId, chatId, next));
+    } else if (next === null) {
+      dispatch(newChatPreviewChanged(null));
     } else {
-      dispatch(newChatPreviewChanged(next));
+      dispatch(newChatPreviewChanged({ projectId, path: next }));
     }
   };
 

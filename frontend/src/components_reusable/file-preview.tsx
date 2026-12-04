@@ -3,7 +3,8 @@
 // conversion), `markdown`, `image`, `csv`, and `text` from the raw route —
 // the preview route answers 415 for them. Every fetch carries the bearer
 // token, so images and PDF bytes become object URLs for the DOM; they are
-// revoked when the path changes or the component unmounts. A 404 means the
+// revoked when the path changes or the component unmounts. A name without a
+// preview kind shows "No preview available" without a fetch. A 404 means the
 // open path is gone: the not-found sentence shows and Download hides. Download
 // and copy path always work, also when the preview itself cannot.
 import { ActionIcon, Loader } from "@mantine/core";
@@ -77,7 +78,8 @@ export function FilePreview({
 
     const load = async () => {
       if (kind === "none") {
-        setLoaded({ status: "unavailable" });
+        // Nothing to fetch: the render derives "No preview available" for
+        // this kind without waiting for this effect.
         return;
       }
       try {
@@ -160,10 +162,17 @@ export function FilePreview({
     }
   };
 
-  // The state this render shows: the loaded state only for the path it was
-  // fetched for, the loading state the moment the path differs — so a path
-  // change clears the old content in the same render that names the new path.
-  const current: Loaded = loadedFor === path ? loaded : { status: "loading" };
+  // The state this render shows: for a name without a preview kind, no
+  // preview — decided from the name alone, on the first render of the path.
+  // Otherwise the loaded state only for the path it was fetched for, the
+  // loading state the moment the path differs — so a path change clears the
+  // old content in the same render that names the new path.
+  const current: Loaded =
+    kind === "none"
+      ? { status: "unavailable" }
+      : loadedFor === path
+        ? loaded
+        : { status: "loading" };
 
   let body: ReactNode;
   if (current.status === "loading") {

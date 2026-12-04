@@ -49,13 +49,17 @@ export function SidePanel({ route }: { route: AppRoute }) {
 
   const isConversation = route.kind === "conversation";
   const isNewChat = route.kind === "new-chat";
-  // A preview is open: named by the route on a conversation, by local state in
-  // New Chat, where no preview route exists.
+  // A preview is open: named by the route on a conversation, by the stored
+  // state in New Chat — but only the state that was opened on this very
+  // page's project, so an arrival at another project's New chat page finds
+  // none — where no preview route exists.
   const openPath =
     isConversation && route.panel === "preview"
       ? route.previewPath
       : isNewChat
-        ? newChatPreview
+        ? newChatPreview?.projectId === route.projectId
+          ? newChatPreview.path
+          : null
         : null;
 
   const backToFiles = () => {

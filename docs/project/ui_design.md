@@ -95,7 +95,7 @@ On desktop, Settings is available from the sidebar on signed-in pages. On mobile
 
 ## 4. Pages
 
-A page's data view is bound to the entity its address names. When the address names another project, conversation, folder, or file, that view mounts anew: the switch shows the loading state a direct visit shows and, when a request fails, what a direct visit shows — never the previous entity's data. A search within one project may keep the previous answer until the new one arrives.
+The overview mounts anew when the address names another project, the conversation view when it names another project or conversation, and the files browser when it names another project; a file's preview stays mounted and shows only the file its address names. A switch therefore shows the loading state a direct visit shows and, when a request fails, what a direct visit shows — never the previous entity's data.
 
 ### 4.1 Login
 
@@ -159,7 +159,7 @@ The contents are in §7.2.
 
 ### 4.9 File preview
 
-A read-only rendering of one file, opened from the file browser. On desktop it occupies the right panel; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened.
+A read-only rendering of one file, opened from the file browser. On desktop it occupies the right panel; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened. A file whose name has no previewable kind — a `Dockerfile`, a `.zip` — shows "No preview available"; the download action still returns the original file.
 
 See the [supported preview formats](#71-files).
 

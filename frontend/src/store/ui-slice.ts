@@ -15,6 +15,14 @@ export const PANEL_MAX_WIDTH = 560;
 export type SidePanel = "files" | "status" | "preview";
 export type MobilePanel = "chat" | "files" | "status";
 
+export interface NewChatPreview {
+  // The New chat page the preview was opened on: it counts as open only
+  // there, and only until the route stops naming that page (the shell drops
+  // it then), so an arrival at any New chat page shows the file tree.
+  projectId: string;
+  path: string;
+}
+
 export interface UiState {
   language: Language;
   expandedProjects: Record<string, boolean>;
@@ -24,9 +32,10 @@ export interface UiState {
   // Mobile: whether the conversation body or the Files/Status panel is shown
   // for an unsaved New Chat. Conversation routes carry this in the URL.
   mobilePanel: MobilePanel;
-  // The file a New Chat preview shows, by project-relative path. New Chat has
-  // no preview route: the URL stays, and this state opens and closes instead.
-  newChatPreview: string | null;
+  // The file a New Chat preview shows, by project-relative path, with the
+  // page it was opened on. New Chat has no preview route: the URL stays, and
+  // this state opens and closes instead.
+  newChatPreview: NewChatPreview | null;
   sidebarWidth: number;
   sidebarCollapsed: boolean;
   panelWidth: number;
@@ -165,7 +174,7 @@ const uiSlice = createSlice({
     mobilePanelChanged(state, action: PayloadAction<MobilePanel>) {
       state.mobilePanel = action.payload;
     },
-    newChatPreviewChanged(state, action: PayloadAction<string | null>) {
+    newChatPreviewChanged(state, action: PayloadAction<NewChatPreview | null>) {
       state.newChatPreview = action.payload;
     },
   },
