@@ -95,7 +95,7 @@ On desktop, Settings is available from the sidebar on signed-in pages. On mobile
 
 ## 4. Pages
 
-The overview mounts anew when the address names another project, the conversation view when it names another project or conversation, and the files browser when it names another project; a file's preview stays mounted and shows only the file its address names. A switch therefore shows at once an answer the page already holds for the new address, and otherwise the loading state a direct visit shows and, when a request fails, what a direct visit shows — never the previous entity's data.
+The overview mounts anew when the address names another project, the conversation view when it names another project or conversation, and the files browser when it names another project; a file's preview stays mounted and shows only the file its address names. A switch therefore shows at once an answer the page already holds for the new address, and otherwise the loading state a direct visit shows and, when a request fails, what a direct visit shows — never the previous entity's data. A conversation page reads the conversation's stored record from the server again on every open, and that read's answer replaces what the page held; an answer read on an earlier visit is never applied in its place, so a title or a reply the stream delivered while the conversation was closed is not undone by the page's return.
 
 ### 4.1 Login
 
@@ -127,13 +127,17 @@ The primary entry is the New Chat button on a project page; the URL is also vali
 
 Before the first message, Files, Status, and File preview open within New Chat. These views keep the New Chat URL and do not create a session. Files are available even if the project has no conversations. A file opened from the Files tab is previewed on that page, and the preview belongs to that page: it is not open on arrival at another project's New chat page, and returning to the page shows the file tree again.
 
-The first Send starts session creation. Once OpenCode accepts the message, the app opens the conversation URL and shows the message. If Send fails, the draft stays in the composer. If the result is uncertain, Desk checks OpenCode. The user can press Send again once Desk confirms the message wasn't accepted and knows whether to reuse the existing session. If the result remains unknown, Desk says so and keeps the draft.
+The first Send starts session creation. Once OpenCode accepts the message, the app opens the conversation URL — but only while the user is still on this page: if they have opened another page since, the conversation appears in the project's lists and the page they are on stays. If Send fails, the draft stays in the composer. If the result is uncertain, Desk checks OpenCode. The user can press Send again once Desk confirms the message wasn't accepted and knows whether to reuse the existing session. If the result remains unknown, Desk says so and keeps the draft.
+
+Text typed on this page stays in its composer across a leave and a return, and another project's New chat page never shows it. The draft leaves only when a send from this page is accepted.
 
 Leaving New Chat without sending creates no conversation. Files already saved stay in the project.
 
 ### 4.6 Conversation
 
 The chat itself: the message transcript, tool rows, question forms, and the composer. On desktop the Files or Status panel sits beside it; on mobile the selected panel replaces the transcript between the header and the bottom navigation.
+
+An unsent message stays with the conversation it was typed in: opening another conversation — or another project's New chat page — and coming back shows it again, and no other conversation's composer ever shows it. It lives in the browser's memory only: a reload, the end of the session, or signing out clears it. Only an accepted send removes it — and then only the text that was sent: whatever the user typed while that send was on its way stays in the composer. A failed or uncertain send keeps the draft.
 
 The header keeps the conversation title across Chat, Files, Status, and Preview. It reports connection state separately from agent execution.
 

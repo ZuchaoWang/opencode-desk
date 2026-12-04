@@ -24,11 +24,15 @@ function projectIdOf(route: AppRoute): string | null {
 
 // The conversation's title, read for exactly one conversation. Keyed by the
 // route's ids where it is used: a switch between conversations remounts it,
-// so the header carries no title of the conversation just left.
+// so the header carries no title of the conversation just left. The mount
+// reads the conversation's stored record again, like the body's query does.
 function ConversationTitle({ projectId, chatId }: { projectId: string; chatId: string }) {
   const { t } = useTranslation();
   const summary = useAppSelector((state) => state.conversation.summaries[chatId]);
-  const conversation = useConversationQuery({ projectId, chatId });
+  const conversation = useConversationQuery(
+    { projectId, chatId },
+    { refetchOnMountOrArgChange: true },
+  );
   const title = summary?.title ?? conversation.data?.title ?? "";
   return <>{title === "" ? t("Conversation") : title}</>;
 }

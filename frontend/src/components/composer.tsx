@@ -1,5 +1,5 @@
 import { IconSend, IconSquareFilled } from "@tabler/icons-react";
-import { type FormEvent, type KeyboardEvent, useLayoutEffect, useRef, useState } from "react";
+import { type FormEvent, type KeyboardEvent, useLayoutEffect, useRef } from "react";
 import type { SendNotice } from "../hooks/use-conversation";
 import { useTranslation } from "../hooks/use-language";
 import styles from "../styles/conversation.module.css";
@@ -14,6 +14,11 @@ const FALLBACK_LINE_HEIGHT = 22;
 export interface ComposerProps {
   canSend: boolean;
   sendState: SendState;
+  // The unsent text this page holds, from the store: a draft survives a
+  // switch to another page and back, and text typed while a send is on its
+  // way reaches the same store the send's acceptance reads.
+  draft: string;
+  onDraftChange: (text: string) => void;
   send: (text: string) => Promise<SendOutcome>;
   stop: () => Promise<void>;
   running: boolean;
@@ -24,6 +29,8 @@ export interface ComposerProps {
 export function Composer({
   canSend,
   sendState,
+  draft,
+  onDraftChange,
   send,
   stop,
   running,
@@ -31,11 +38,10 @@ export function Composer({
   notice,
 }: ComposerProps) {
   const { t } = useTranslation();
-  const [text, setText] = useState("");
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
 
-  const disabled = text.trim() === "" || !canSend || sendState === "sending";
+  const disabled = draft.trim() === "" || !canSend || sendState === "sending";
 
   const resize = () => {
     const element = textareaRef.current;
@@ -48,20 +54,17 @@ export function Composer({
   };
 
   // The textarea's height follows the draft; the effect reads the value only
-  // through the ref, so the dependency is intentional.
+  // through the ref, so the dependency is intentional. On mount it measures
+  // the restored draft, so a returning draft is full-height from the start.
   // biome-ignore lint/correctness/useExhaustiveDependencies: re-measure when the draft changes
-  useLayoutEffect(resize, [text]);
+  useLayoutEffect(resize, [draft]);
 
-  const submit = async () => {
+  // The send decides the stored draft's fate: on acceptance the hook clears
+  // only the exact text it sent, so this composer's later typing stays, and
+  // the clear happens even when the user has moved this view off screen.
+  const submit = () => {
     if (disabled) return;
-    const draft = text;
-    const outcome = await send(draft);
-    // The draft is cleared when the send succeeded: the server answered 202,
-    // or the uncertain-outcome probe proved the message was accepted
-    // (`delivered`). Any other outcome keeps it so the user can send again.
-    if (outcome.kind === "accepted" || outcome.kind === "delivered") {
-      setText("");
-    }
+    void send(draft);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -69,14 +72,14 @@ export function Composer({
     // reload the page, and every real send goes through `submit` below.
     event.preventDefault();
     if (composing.current) return;
-    void submit();
+    submit();
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== "Enter" || event.shiftKey) return;
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
-    void submit();
+    submit();
   };
 
   return (
@@ -86,10 +89,10 @@ export function Composer({
           ref={textareaRef}
           className={styles.input}
           rows={1}
-          value={text}
+          value={draft}
           placeholder={t("Message OpenCode…")}
           aria-label={t("Message")}
-          onChange={(event) => setText(event.currentTarget.value)}
+          onChange={(event) => onDraftChange(event.currentTarget.value)}
           onKeyDown={handleKeyDown}
           onCompositionStart={() => {
             composing.current = true;

@@ -12,7 +12,7 @@ import { conversationListTags, deskApi, useConversationQuery } from "../api/desk
 import { useTranslation } from "../hooks/use-language";
 import type { MessageKey } from "../i18n";
 import { useAppDispatch, useAppSelector } from "../store";
-import { loaded, opened } from "../store/conversation-slice";
+import { draftChanged, draftKey, draftSent, loaded, opened } from "../store/conversation-slice";
 import { clearStoredToken, sessionExpired } from "../store/session";
 import { newClientId } from "../utils/ids";
 import { chatPath } from "../utils/path";
@@ -28,6 +28,10 @@ export interface SendNotice {
 export interface UseConversationResult {
   conversation: Conversation | null;
   summary: ConversationSummary | null;
+  // The page's unsent text, held in the store so it survives a switch away
+  // and back; the composer edits it through `setDraft`.
+  draft: string;
+  setDraft: (text: string) => void;
   send: (text: string) => Promise<SendOutcome>;
   stop: () => Promise<void>;
   replyForm: (formId: string, answer: FormAnswer) => Promise<{ ok: boolean; message: string }>;
@@ -79,10 +83,18 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
   const summary = useAppSelector((state) =>
     chatId === null ? null : (state.conversation.summaries[chatId] ?? null),
   );
+  const key = draftKey(projectId, chatId);
+  const draft = useAppSelector((state) => state.conversation.drafts[key] ?? "");
+  const setDraft = useCallback(
+    (text: string) => dispatch(draftChanged({ key, text })),
+    [dispatch, key],
+  );
 
+  // A mount always reads the conversation's stored record again, even when
+  // the cache already holds an answer from an earlier visit.
   const query = useConversationQuery(
     { projectId, chatId: chatId ?? "" },
-    { skip: chatId === null },
+    { skip: chatId === null, refetchOnMountOrArgChange: true },
   );
 
   const [sendState, setSendState] = useState<SendState>("idle");
@@ -93,6 +105,16 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
   // The "sent while running" notice clears itself, like the design prototype's
   // toast; the timer must not outlive the hook.
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Whether this view is still the one on screen. A first send's promise
+  // outlives the view, so the navigation on acceptance reads this: when the
+  // user has opened another page since, their page stays.
+  const viewLive = useRef(true);
+  useEffect(() => {
+    viewLive.current = true;
+    return () => {
+      viewLive.current = false;
+    };
+  }, []);
   const clearNoticeTimer = useCallback(() => {
     if (noticeTimer.current !== null) {
       clearTimeout(noticeTimer.current);
@@ -101,10 +123,26 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
   }, []);
   useEffect(() => clearNoticeTimer, [clearNoticeTimer]);
 
+  // The answer the query held when this view mounted, captured once: a read
+  // from an earlier visit that the stream may have outrun since. It is never
+  // applied — the record the stream built stays until this mount's own read
+  // replaces it. The capture sits in the render so it holds for StrictMode's
+  // double effect run too.
+  const mountedAnswer = useRef<{ taken: boolean; answer: Conversation | null }>({
+    taken: false,
+    answer: null,
+  });
+  if (!mountedAnswer.current.taken) {
+    mountedAnswer.current = { taken: true, answer: query.data ?? null };
+  }
+
   // The snapshot from the query seeds the slice; a refetch after a turn ends
-  // replaces whatever the stream accumulated, so the stored record wins.
+  // replaces whatever the stream accumulated, so the stored record wins. The
+  // answer cached at mount is skipped: it is older than what the stream built.
   useEffect(() => {
-    if (query.data !== undefined) dispatch(loaded(query.data));
+    if (query.data !== undefined && query.data !== mountedAnswer.current.answer) {
+      dispatch(loaded(query.data));
+    }
   }, [dispatch, query.data]);
 
   useEffect(() => {
@@ -204,12 +242,17 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
       if (result.ok) {
         attempt.current = null;
         setSendState("idle");
+        // The message was accepted: the draft it carried goes, unless the
+        // user typed since (the reducer clears only the exact sent text).
+        dispatch(draftSent({ key, sent: text }));
         if (chatId === null) {
           // The conversation now exists: the sidebar's count and expanded
           // list and the overview's list hold stale answers until their tags
           // say otherwise.
           dispatch(deskApi.util.invalidateTags(conversationListTags(projectId)));
-          navigate(chatPath(projectId, ids.sessionId));
+          // Follow the user to the new conversation only while they stayed on
+          // the page that sent; a page they opened since stays.
+          if (viewLive.current) navigate(chatPath(projectId, ids.sessionId));
         } else {
           // The snapshot picks up the new queued message and the turn start
           // time, so the status panel ticks from the real start.
@@ -255,11 +298,14 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
         attempt.current = null;
         setSendState("idle");
         if (probed !== null) dispatch(loaded(probed));
+        dispatch(draftSent({ key, sent: text }));
         if (chatId === null) {
           // The conversation came to exist even though the send itself gave
           // no answer; the lists that would show it are stale all the same.
           dispatch(deskApi.util.invalidateTags(conversationListTags(projectId)));
-          navigate(chatPath(projectId, ids.sessionId));
+          // The same rule as the accepted branch: only a user who stayed is
+          // taken along.
+          if (viewLive.current) navigate(chatPath(projectId, ids.sessionId));
         }
         return { kind: "delivered" };
       }
@@ -277,7 +323,7 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
       setNotice({ kind: "uncertain", message });
       return { kind: "unknown", message };
     },
-    [chatId, clearNoticeTimer, dispatch, navigate, projectId, request, summary, t],
+    [chatId, clearNoticeTimer, dispatch, key, navigate, projectId, request, summary, t],
   );
 
   const stop = useCallback(async () => {
@@ -307,6 +353,8 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
   return {
     conversation: conversation ?? (chatId === null ? null : (query.data ?? null)),
     summary,
+    draft,
+    setDraft,
     send,
     stop,
     replyForm,

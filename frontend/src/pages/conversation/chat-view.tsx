@@ -58,6 +58,8 @@ export function ChatView({ projectId, chatId }: ChatViewProps) {
       <Composer
         canSend={conversation.canSend}
         sendState={conversation.sendState}
+        draft={conversation.draft}
+        onDraftChange={conversation.setDraft}
         send={conversation.send}
         stop={conversation.stop}
         running={current?.state === "running"}

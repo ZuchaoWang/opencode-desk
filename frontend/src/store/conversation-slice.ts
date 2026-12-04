@@ -12,6 +12,10 @@ export interface ConversationState {
   byId: Record<string, Conversation>;
   summaries: Record<string, ConversationSummary>;
   openId: string | null;
+  // Unsent composer text, keyed by `draftKey`: the draft belongs to the page
+  // it was typed on, so a switch away and back shows it again. Browser memory
+  // only — the whole slice is dropped on a session's end or a sign-out.
+  drafts: Record<string, string>;
   // How many `files.changed` events arrived per project. The file browser and
   // the open preview watch their project's count and refetch when it moves.
   filesVersions: Record<string, number>;
@@ -25,9 +29,17 @@ export const initialConversationState: ConversationState = {
   byId: {},
   summaries: {},
   openId: null,
+  drafts: {},
   filesVersions: {},
   turnEnds: 0,
 };
+
+// Where an unsent draft lives: with the conversation it was typed in, or with
+// a project's New chat page while no session exists. The prefixes keep the
+// two kinds of key apart — a conversation id is never a New chat key.
+export function draftKey(projectId: string, chatId: string | null): string {
+  return chatId === null ? `new-chat:${projectId}` : `chat:${chatId}`;
+}
 
 // The snapshot has no `updatedAt`; the newest message time is the closest
 // equivalent and keeps the reducer deterministic.
@@ -139,6 +151,18 @@ const conversationSlice = createSlice({
     opened(state, action: PayloadAction<string | null>) {
       state.openId = action.payload;
     },
+    // The draft is whatever the composer of that page holds right now.
+    draftChanged(state, action: PayloadAction<{ key: string; text: string }>) {
+      state.drafts[action.payload.key] = action.payload.text;
+    },
+    // An accepted send clears the draft it sent, but only when the draft
+    // still is that text: whatever the user typed while the send was on its
+    // way stays in the composer.
+    draftSent(state, action: PayloadAction<{ key: string; sent: string }>) {
+      if (state.drafts[action.payload.key] === action.payload.sent) {
+        delete state.drafts[action.payload.key];
+      }
+    },
     messageUpdated(
       state,
       action: PayloadAction<{ conversationId: string; message: Conversation["messages"][number] }>,
@@ -234,6 +258,8 @@ const conversationSlice = createSlice({
 export const {
   loaded,
   opened,
+  draftChanged,
+  draftSent,
   messageUpdated,
   textDelta,
   formsUpdated,
