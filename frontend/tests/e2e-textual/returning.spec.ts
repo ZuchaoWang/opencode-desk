@@ -249,6 +249,87 @@ test.describe("when the user comes back to a conversation", () => {
     expect(final.split(" ")).toEqual(WORDS);
   });
 
+  // R — a read's answer does not cut back the reply the stream is writing.
+  // The rule lives in the reducer, so one viewport pins it (the mobile spec
+  // for this file covers the return rules it shares with the desktop page).
+
+  test("a read's answer does not cut back the reply the stream is writing", async ({ page }) => {
+    test.setTimeout(45_000);
+    const env = await deskEnv();
+    const a = env.conversations.streamer;
+    const b = env.conversations.toolrun;
+    await login(page, env);
+    await openConversation(page, env, a.project, a.id);
+
+    // A reply streamed slowly enough that the held read lands inside the turn
+    // (ten characters every 250 ms — two words).
+    const words = Array.from(
+      { length: 240 },
+      (_, index) => `s${String(index + 1).padStart(3, "0")}`,
+    );
+    await control(env.mocks.demo, "script", {
+      sessionId: a.id,
+      steps: [{ type: "text", text: words.join(" "), chunkSize: 10, delayMs: 250 }],
+    });
+    await sendDraft(page, "Start the reply the read must not cut");
+    await expect(page.locator('[class*="agentMessage"]').last()).toContainText("s020", {
+      timeout: 20_000,
+    });
+
+    // B for two seconds, then hold the page's read of A: the handler fetches
+    // the server's answer at once and delivers it 1.5 s later, while the
+    // stream keeps writing (twelve words arrive in that window).
+    await openConversation(page, env, b.project, b.id);
+    await page.waitForTimeout(2000);
+    let delivered = false;
+    const conversationRead = `**/api/projects/*/conversations/${a.id}`;
+    await page.route(conversationRead, async (route) => {
+      const response = await route.fetch();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.fulfill({ response });
+      delivered = true;
+    });
+
+    try {
+      await openConversation(page, env, a.project, a.id);
+      // The reply the stream built while the answer travelled. `before` must
+      // reach into the words of the read's window: read where the page is
+      // now, wait for four more words, and take the text then — all inside
+      // the 1.5 s hold.
+      const initial = await replyText(page);
+      const reached = words.indexOf(initial.split(" ").at(-1) ?? "");
+      expect(reached).toBeGreaterThan(0);
+      const midWindow = words[reached + 4] ?? "s024";
+      await expect(page.locator('[class*="agentMessage"]').last()).toContainText(midWindow, {
+        timeout: 3_000,
+      });
+      const before = await replyText(page);
+      expect(before).toContain(midWindow);
+
+      await expect.poll(() => delivered).toBe(true);
+      // Single reads from the delivery on: each begins with the text read
+      // before it — the answer must not cut the words of its window.
+      const readings: string[] = [];
+      for (let index = 0; index < 21; index += 1) {
+        readings.push(await replyText(page));
+        await page.waitForTimeout(100);
+      }
+      for (const [index, reading] of readings.entries()) {
+        expect(reading.startsWith(before), `reading ${index} after the delivery`).toBe(true);
+      }
+    } finally {
+      await page.unroute(conversationRead);
+    }
+
+    // The turn ends with the whole script on screen.
+    await expect(page.locator('[class*="agentMessage"]').last()).toContainText(
+      words.at(-1) ?? "s240",
+      { timeout: 30_000 },
+    );
+    const final = await replyText(page);
+    expect(final.split(" ")).toEqual(words);
+  });
+
   // R4 — only the text that was sent is removed.
 
   test("text typed while a send is on its way is kept", async ({ page }) => {

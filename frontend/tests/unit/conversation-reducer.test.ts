@@ -288,6 +288,209 @@ describe("conversation reducer", () => {
   });
 });
 
+describe("loaded and a reply the stream is writing", () => {
+  const begunId = "msg_00000003";
+
+  it("keeps the page's text when it is longer and begins with the answer's", () => {
+    let state = withConversation();
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
+    );
+    state = conversationReducer(state, loaded(conversation()));
+    expect(assistantParts(state)).toEqual([{ type: "text", text: "Hi there" }]);
+  });
+
+  it("uses the answer's text when the answer is ahead of the page", () => {
+    let state = withConversation();
+    state = conversationReducer(
+      state,
+      loaded(
+        conversation({
+          messages: [
+            userMessage("msg_00000001", "Hello"),
+            assistantMessage("Hi there, and more that the page has not seen"),
+          ],
+        }),
+      ),
+    );
+    expect(assistantParts(state)).toEqual([
+      { type: "text", text: "Hi there, and more that the page has not seen" },
+    ]);
+  });
+
+  it("uses the answer's message as it is when it is no longer streaming", () => {
+    let state = withConversation();
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
+    );
+    state = conversationReducer(
+      state,
+      loaded(
+        conversation({
+          messages: [
+            userMessage("msg_00000001", "Hello"),
+            {
+              id: assistantId,
+              role: "assistant",
+              createdAt: 2000,
+              parts: [{ type: "text", text: "Hi there, done." }],
+              state: "complete",
+              error: null,
+            },
+          ],
+        }),
+      ),
+    );
+    expect(state.byId[chatId]?.messages[1]).toMatchObject({
+      state: "complete",
+      parts: [{ type: "text", text: "Hi there, done." }],
+    });
+  });
+
+  it("uses the answer's text when the page's text is not its continuation", () => {
+    let state = conversationReducer(
+      initialConversationState,
+      loaded(
+        conversation({
+          messages: [
+            userMessage("msg_00000001", "Hello"),
+            assistantMessage("A text that went another way"),
+          ],
+        }),
+      ),
+    );
+    state = conversationReducer(
+      state,
+      textDelta({
+        conversationId: chatId,
+        messageId: assistantId,
+        delta: " away from the answer",
+      }),
+    );
+    state = conversationReducer(state, loaded(conversation()));
+    expect(assistantParts(state)).toEqual([{ type: "text", text: "Hi" }]);
+  });
+
+  it("keeps a reply the stream began after the answer was read while the answer runs, and drops it when the answer is idle", () => {
+    let state = withConversation();
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: begunId, delta: "A newer reply" }),
+    );
+    const running = conversationReducer(state, loaded(conversation()));
+    expect(running.byId[chatId]?.messages.map((message) => message.id)).toEqual([
+      "msg_00000001",
+      assistantId,
+      begunId,
+    ]);
+    expect(running.byId[chatId]?.messages.at(-1)).toMatchObject({
+      id: begunId,
+      state: "streaming",
+      parts: [{ type: "text", text: "A newer reply" }],
+    });
+    const idle = conversationReducer(
+      state,
+      loaded(conversation({ state: "idle", startedAt: null })),
+    );
+    expect(idle.byId[chatId]?.messages.map((message) => message.id)).toEqual([
+      "msg_00000001",
+      assistantId,
+    ]);
+  });
+
+  it("takes the title, the state, the forms and the other messages from the answer while the text is kept", () => {
+    let state = conversationReducer(
+      initialConversationState,
+      loaded(
+        conversation({
+          title: "The held title",
+          messages: [userMessage("msg_00000001", "The held question"), assistantMessage("Hi")],
+        }),
+      ),
+    );
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
+    );
+    state = conversationReducer(
+      state,
+      loaded(
+        conversation({
+          title: "The answer's title",
+          outcome: "succeeded",
+          messages: [userMessage("msg_00000001", "The answer's question"), assistantMessage("Hi")],
+        }),
+      ),
+    );
+    expect(state.byId[chatId]).toMatchObject({
+      title: "The answer's title",
+      state: "running",
+      outcome: "succeeded",
+    });
+    expect(state.byId[chatId]?.messages[0]).toMatchObject({ text: "The answer's question" });
+    expect(state.summaries[chatId]).toMatchObject({
+      title: "The answer's title",
+      state: "running",
+    });
+    expect(assistantParts(state)).toEqual([{ type: "text", text: "Hi there" }]);
+  });
+
+  it("uses the answer's message when either record ends in a tool part", () => {
+    const toolPart = {
+      type: "tool",
+      id: "tool-9",
+      name: "Read file",
+      status: "running",
+      startedAt: 2100,
+      completedAt: null,
+    } as const;
+
+    // The answer's streaming reply ends in its tool row; the page has moved
+    // past it, and the answer's message is used as it is.
+    const endsInTool = conversation({
+      messages: [
+        userMessage("msg_00000001", "Hello"),
+        {
+          id: assistantId,
+          role: "assistant",
+          createdAt: 2000,
+          parts: [{ type: "text", text: "Hi" }, toolPart],
+          state: "streaming",
+          error: null,
+        },
+      ],
+    });
+    let state = conversationReducer(initialConversationState, loaded(endsInTool));
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: " written after" }),
+    );
+    state = conversationReducer(state, loaded(endsInTool));
+    expect(assistantParts(state)).toEqual([{ type: "text", text: "Hi" }, toolPart]);
+
+    // The page's copy ends in its tool row; the answer's message is used as
+    // it is here too.
+    const pageEndsInTool = conversation({
+      messages: [
+        userMessage("msg_00000001", "Hello"),
+        {
+          id: assistantId,
+          role: "assistant",
+          createdAt: 2000,
+          parts: [{ type: "text", text: "Hi and words the answer lacks" }, toolPart],
+          state: "streaming",
+          error: null,
+        },
+      ],
+    });
+    state = conversationReducer(initialConversationState, loaded(pageEndsInTool));
+    state = conversationReducer(state, loaded(conversation()));
+    expect(assistantParts(state)).toEqual([{ type: "text", text: "Hi" }]);
+  });
+});
+
 describe("isTurnEnd", () => {
   it("treats a transition from running to idle as the end of a turn", () => {
     expect(isTurnEnd(summary({ state: "running" }), summary({ state: "idle" }))).toBe(true);
