@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1
 # OpenCode Desk: the application backend, the frontend build, one pinned
 # OpenCode release, and the tools the backend shells out to (Git, LibreOffice),
 # in a single image. The entrypoint provisions one Linux account per configured
@@ -14,6 +13,11 @@
 # Compose also reads both from the environment or from a .env file beside
 # compose.yaml. Both are empty by default: the build then uses the default
 # registries.
+#
+# No `syntax=` frontend is named: BuildKit, which `docker compose build` uses,
+# fetches docker/dockerfile:1 from Docker Hub at every build, and that request
+# fails where only a mirror is reachable. The file uses core instructions only,
+# which every builder understands without it.
 ARG BASE_IMAGE=node:24-bookworm-slim
 FROM ${BASE_IMAGE}
 

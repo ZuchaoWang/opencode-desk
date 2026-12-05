@@ -58,7 +58,7 @@ docker compose up -d --build
 docker compose down
 ```
 
-`BASE_IMAGE`, `PIP_INDEX_URL`, `DESK_BIND`, and `DESK_PORT` are read from the environment or from a `.env` file beside `compose.yaml`. Where Docker Hub cannot be reached, set `BASE_IMAGE` to the same image on a registry mirror; where the Python package index is slow or blocked, set `PIP_INDEX_URL` to a mirror. The rest of the build downloads from sources that are usually reachable. The Compose project is named `opencode-desk`, so the container is `opencode-desk-desk-1` whatever the checkout directory is called.
+`BASE_IMAGE`, `PIP_INDEX_URL`, `DESK_BIND`, and `DESK_PORT` are read from the environment or from a `.env` file beside `compose.yaml`. Where Docker Hub cannot be reached, set `BASE_IMAGE` to the same image on a registry mirror; where the Python package index is slow or blocked, set `PIP_INDEX_URL` to a mirror. The rest of the build downloads from sources that are usually reachable. The Dockerfile names no `syntax=` frontend: BuildKit, which `docker compose build` uses, fetches `docker/dockerfile:1` from Docker Hub at every build, and that request fails where only a mirror is reachable; the file uses core instructions only, which every builder understands without it. The Compose project is named `opencode-desk`, so the container is `opencode-desk-desk-1` whatever the checkout directory is called.
 
 The privileged entrypoint prepares the container before the supervisor starts the non-root services:
 

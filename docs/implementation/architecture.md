@@ -261,6 +261,7 @@ Still to check on the pinned release:
 
 ### 7.3 Facts the image run established
 
+- **`docker compose build` needs Docker Hub for a `syntax` directive, whatever `BASE_IMAGE` is.** The first production build on this host, where Docker Hub is unreachable, stopped before its first layer on 2026-12-05: BuildKit resolves `# syntax=docker/dockerfile:1` against `registry-1.docker.io` at every build. The classic builder, which `docker build` still uses here, ignores the line, so every earlier image had built through it. The Dockerfile names no frontend now.
 - **The first Office conversion is slower once per container.** A fresh container has no LibreOffice profile; the first conversion builds it. It took about 60 seconds on this host on 2026-12-03 with the file cache cold, and a few seconds on later runs with the cache warm (the deployment check's first container lived 14 seconds in all, conversion included). The deploy check polls for the PDF for exactly this reason.
 - **Git may need a `safe.directory` exception scoped to the project**, because a repository can be owned by `desk` or by the user depending on who recreated it. The operator's rule is in [deploy §2.2](deploy.md#22-filesystem-permissions).
 - **The packaged OpenCode binary is selected for the build host's platform and CPU features.** The operator's note is [deploy's portability note](deploy.md).
