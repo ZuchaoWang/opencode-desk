@@ -100,8 +100,9 @@ fi
 # in it is a throwaway dummy; the OPENCODE_PASSWORD line must lose against
 # the supervisor's own.
 DESK_ENV_DUMMY="dummy-credential-not-real-0001"
-install -d -o 1002 -g 1002 -m 0700 "$WORK/data/user-02/.config/opencode"
-cat > "$WORK/data/user-02/.config/opencode/opencode-env" <<EOF
+# The home already belongs to uid 1002, which this user cannot write to: the
+# file is composed beside the tree and installed as root.
+cat > "$WORK/opencode-env" <<EOF
 # provider credentials and model variables for user-02's server
 DESK_ENV_MARKER=from-env-file
 DESK_ENV_DUMMY_KEY=$DESK_ENV_DUMMY
@@ -111,10 +112,11 @@ EOF
 # The override: user-02's file sets the image's variable under the same name
 # and must win over it at that server's launch.
 if [ -n "$IMAGE_ENV_KEY" ]; then
-  printf '%s\n' "$IMAGE_ENV_KEY=from-env-file-override" >> "$WORK/data/user-02/.config/opencode/opencode-env"
+  printf '%s\n' "$IMAGE_ENV_KEY=from-env-file-override" >> "$WORK/opencode-env"
 fi
-sudo -n chown 1002:1002 "$WORK/data/user-02/.config/opencode/opencode-env"
-sudo -n chmod 0600 "$WORK/data/user-02/.config/opencode/opencode-env"
+sudo -n install -d -o 1002 -g 1002 -m 0700 "$WORK/data/user-02/.config/opencode"
+sudo -n install -o 1002 -g 1002 -m 0600 "$WORK/opencode-env" "$WORK/data/user-02/.config/opencode/opencode-env"
+rm -f "$WORK/opencode-env"
 
 run_container() { # $1 = extra env assignments (may be empty)
   sudo -n docker run -d --name "$NAME" \
@@ -281,23 +283,25 @@ fi
 # --- 3b. the per-user provider env file ----------------------------------------
 # deploy.md §3: the supervisor reads <home>/.config/opencode/opencode-env at
 # every launch of that server, adds its variables to the child's environment,
-# keeps its own variables, and never logs a file value.
+# keeps its own variables, and never logs a file value. A server's environment
+# is read as that server's own account: root has no CAP_SYS_PTRACE in the
+# container and the server runs under another account.
 check "the env file keeps its owner and mode" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %u:%a /home/user-02/.config/opencode/opencode-env)" = 1002:600'
-check "user-02's server carries the env file's marker" sudo -n docker exec "$NAME" sh -c '
+check "user-02's server carries the env file's marker" sudo -n docker exec -u user-02 "$NAME" sh -c '
   for p in /proc/[0-9]*; do
     if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
       tr "\0" "\n" < "$p/environ" | grep -q "^DESK_ENV_MARKER=from-env-file$"
       exit $?
     fi
   done; exit 1'
-check "user-02's server carries the file's quoted value without quotes" sudo -n docker exec "$NAME" sh -c '
+check "user-02's server carries the file's quoted value without quotes" sudo -n docker exec -u user-02 "$NAME" sh -c '
   for p in /proc/[0-9]*; do
     if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
       tr "\0" "\n" < "$p/environ" | grep -q "^DESK_ENV_QUOTED=value with spaces$"
       exit $?
     fi
   done; exit 1'
-SERVER_PW_02="$(sudo -n docker exec "$NAME" sh -c '
+SERVER_PW_02="$(sudo -n docker exec -u user-02 "$NAME" sh -c '
   for p in /proc/[0-9]*; do
     if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
       tr "\0" "\n" < "$p/environ" | grep -m1 "^OPENCODE_PASSWORD=" | cut -d= -f2-
@@ -323,7 +327,7 @@ check "every runtime.env line reaches user-01's server environment" bash -c "
   sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' -e '/^\$/d' -e '/^#/d' -e 's/^export //' \
     -e 's/^\([A-Za-z_][A-Za-z0-9_]*\)=\"\(.*\)\"\$/\1=\2/' \
     -e \"s/^\([A-Za-z_][A-Za-z0-9_]*\)='\(.*\)'\$/\1=\2/\" '$WORK/runtime.env' > '$WORK/runtime.env.lines' || exit 1
-  sudo -n docker exec -i \"$NAME\" sh -c '
+  sudo -n docker exec -i -u user-01 \"$NAME\" sh -c '
     for p in /proc/[0-9]*; do
       if tr \"\\0\" \" \" < \"\$p/cmdline\" 2>/dev/null | grep -q \"^opencode serve.*--port 4096\"; then
         while IFS= read -r line || [ -n \"\$line\" ]; do
@@ -337,7 +341,7 @@ check "every runtime.env line reaches user-01's server environment" bash -c "
 "
 if [ -n "$IMAGE_ENV_KEY" ]; then
   check "user-02's env file overrides the image's runtime.env" \
-    sudo -n docker exec -e KEY="$IMAGE_ENV_KEY" "$NAME" sh -c '
+    sudo -n docker exec -u user-02 -e KEY="$IMAGE_ENV_KEY" "$NAME" sh -c '
       for p in /proc/[0-9]*; do
         if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
           tr "\0" "\n" < "$p/environ" | grep -q "^$KEY=from-env-file-override$"
@@ -716,7 +720,7 @@ CONTAINER_STARTED=0
 # existing five-attempt give-up path applies, and the other server is
 # unaffected. The file is removed afterwards so the next start is clean.
 log "checking the malformed env file guard"
-printf 'this line is not an assignment\n' > "$WORK/data/user-02/.config/opencode/opencode-env"
+printf 'this line is not an assignment\n' | sudo -n tee "$WORK/data/user-02/.config/opencode/opencode-env" >/dev/null
 sudo -n chown 1002:1002 "$WORK/data/user-02/.config/opencode/opencode-env"
 sudo -n chmod 0600 "$WORK/data/user-02/.config/opencode/opencode-env"
 run_container
