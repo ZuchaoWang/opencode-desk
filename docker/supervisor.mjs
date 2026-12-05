@@ -157,19 +157,26 @@ class Supervisor {
       try {
         text = readFileSync(program.envFile, "utf8");
       } catch (error) {
-        this.#onExit(program, null, null, `cannot read ${program.envFile}: ${error.message}`);
-        return;
+        // No file is the ordinary case: the server runs on the supervisor's
+        // own variables. Any other read failure is a configuration error.
+        if (error.code !== "ENOENT") {
+          this.#onExit(program, null, null, `cannot read ${program.envFile}: ${error.message}`);
+          return;
+        }
+        text = "";
       }
       const parsed = parseEnvFile(text);
       if (parsed.error) {
         this.#onExit(program, null, null, envFileError(program.envFile, parsed.error));
         return;
       }
-      const merged = mergeEnv(env, parsed.entries);
-      for (const name of merged.reserved)
-        log(`${program.envFile} sets ${name}; the supervisor's own value wins`);
-      env = merged.env;
-      secrets = credentialValues(parsed.entries);
+      if (parsed.entries.length > 0) {
+        const merged = mergeEnv(env, parsed.entries);
+        for (const name of merged.reserved)
+          log(`${program.envFile} sets ${name}; the supervisor's own value wins`);
+        env = merged.env;
+        secrets = credentialValues(parsed.entries);
+      }
     }
     log(`starting ${program.name}`);
     const child = spawn(program.command, program.args, {
