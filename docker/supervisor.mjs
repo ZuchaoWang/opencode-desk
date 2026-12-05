@@ -9,12 +9,13 @@
 // passed to exactly one child each. They are never written to a file and are
 // redacted from anything a child prints.
 //
-// Each OpenCode server also reads <home>/.config/opencode/opencode-env at
-// every launch (see docker/opencode-env.mjs) and adds its variables to that
-// child's environment. The supervisor's own variables win over the file, a
-// broken file counts like a startup failure of that program, and file values
-// whose name carries key, token, secret, or password are redacted from
-// anything the child prints.
+// Each OpenCode server also reads /opt/opencode-desk/docker/runtime.env (the
+// image's own variables) and <home>/.config/opencode/opencode-env at every
+// launch (see docker/opencode-env.mjs) and adds their variables to that
+// child's environment, the user's file over the image's and the supervisor's
+// own variables over both. A broken file counts like a startup failure of
+// that program, and file values whose name carries key, token, secret, or
+// password are redacted from anything the child prints.
 //
 // Restart policy: a program that exits within the startup window counts one
 // startup failure; after MAX_STARTUP_FAILURES consecutive startup failures it
@@ -24,9 +25,12 @@
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { credentialValues, mergeEnv, parseEnvFile, redactLine } from "./opencode-env.mjs";
+import { credentialValues, layerEnv, parseEnvFile, redactLine } from "./opencode-env.mjs";
 
 const APP = "/opt/opencode-desk";
+// The image's own variables, layered under each user's env file; both are
+// read at every launch of an OpenCode server.
+const IMAGE_ENV_FILE = `${APP}/docker/runtime.env`;
 const STARTUP_WINDOW_MS = 30_000;
 const MAX_STARTUP_FAILURES = 5;
 const RESTART_DELAY_MS = 1_000;
@@ -100,7 +104,8 @@ function programsFromEnv() {
         OPENCODE_DISABLE_AUTOUPDATE: "1",
       },
       // Provider credentials and model variables for this server arrive
-      // through this file in the user's own home; read at every launch.
+      // through this file in the user's own home, over the image's
+      // runtime.env; read at every launch.
       envFile: `${home}/.config/opencode/opencode-env`,
     });
   }
@@ -143,9 +148,10 @@ class Supervisor {
     if (this.stopping || state.failed) return;
     state.timer = null;
     state.startedAt = Date.now();
-    // The child's environment: the supervisor's own variables, then the
-    // user's env file under them. The file is read at every launch, so a
-    // change applies at that server's next launch.
+    // The child's environment: the supervisor's own variables, then the env
+    // files under them, the image's runtime.env first and the user's
+    // opencode-env over it. Both are read at every launch, so a change
+    // applies at that server's next launch.
     let env = {
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
       LANG: "C.UTF-8",
@@ -153,30 +159,35 @@ class Supervisor {
     };
     let secrets = [];
     if (program.envFile) {
-      let text;
-      try {
-        text = readFileSync(program.envFile, "utf8");
-      } catch (error) {
-        // No file is the ordinary case: the server runs on the supervisor's
-        // own variables. Any other read failure is a configuration error.
-        if (error.code !== "ENOENT") {
-          this.#onExit(program, null, null, `cannot read ${program.envFile}: ${error.message}`);
+      // Two layers, lowest precedence first: the image's runtime.env, then
+      // the user's opencode-env over it; the supervisor's own variables win
+      // over both. A missing file is the ordinary case; any other read
+      // failure or a malformed line counts as a startup failure of this
+      // program, in the image as elsewhere.
+      const layers = [];
+      for (const file of [IMAGE_ENV_FILE, program.envFile]) {
+        let text;
+        try {
+          text = readFileSync(file, "utf8");
+        } catch (error) {
+          if (error.code !== "ENOENT") {
+            this.#onExit(program, null, null, `cannot read ${file}: ${error.message}`);
+            return;
+          }
+          text = "";
+        }
+        const parsed = parseEnvFile(text);
+        if (parsed.error) {
+          this.#onExit(program, null, null, envFileError(file, parsed.error));
           return;
         }
-        text = "";
+        layers.push({ file, entries: parsed.entries });
       }
-      const parsed = parseEnvFile(text);
-      if (parsed.error) {
-        this.#onExit(program, null, null, envFileError(program.envFile, parsed.error));
-        return;
-      }
-      if (parsed.entries.length > 0) {
-        const merged = mergeEnv(env, parsed.entries);
-        for (const name of merged.reserved)
-          log(`${program.envFile} sets ${name}; the supervisor's own value wins`);
-        env = merged.env;
-        secrets = credentialValues(parsed.entries);
-      }
+      const merged = layerEnv(env, layers);
+      for (const { file, name } of merged.reserved)
+        log(`${file} sets ${name}; the supervisor's own value wins`);
+      env = merged.env;
+      secrets = credentialValues(layers.flatMap((layer) => layer.entries));
     }
     log(`starting ${program.name}`);
     const child = spawn(program.command, program.args, {

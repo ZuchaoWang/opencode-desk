@@ -41,7 +41,7 @@ cleanup() {
     log "the container's last 20 log lines:"
     sudo -n docker logs --tail 20 "$NAME" 2>&1 || true
   fi
-  sudo -n docker rm -f "$NAME" >/dev/null 2>&1 || true
+  sudo -n docker rm -f "$NAME" "$NAME-envread" >/dev/null 2>&1 || true
   sudo -n rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -80,6 +80,21 @@ sudo -n chmod 0750 "$WORK/config"; sudo -n chmod 0640 "$WORK/config/config.json"
 sudo -n chown 1001:1001 "$WORK/data/user-01"
 sudo -n chown 1002:1002 "$WORK/data/user-02"
 
+# The image's runtime.env, read out of the image without starting it: the
+# layering check needs one of its variable names. Any reserved name is
+# skipped (the supervisor would ignore it); the values themselves are never
+# printed.
+IMAGE_ENV_KEY=""
+if sudo -n docker create --name "$NAME-envread" "$IMAGE" >/dev/null 2>&1; then
+  sudo -n docker cp "$NAME-envread":/opt/opencode-desk/docker/runtime.env "$WORK/runtime.env" >/dev/null 2>&1 || true
+  sudo -n docker rm -f "$NAME-envread" >/dev/null 2>&1 || true
+  IMAGE_ENV_KEY="$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' -e '/^#/d' -e 's/^export //' \
+    "$WORK/runtime.env" 2>/dev/null \
+    | grep -E '^[A-Za-z_][A-Za-z0-9_]*=' \
+    | grep -vE '^(HOME|XDG_[A-Z_]*|PATH|LANG|OPENCODE_[A-Z_]*)=' \
+    | head -n 1 | cut -d= -f1)"
+fi
+
 # The per-user provider env file, written before the first start like
 # deploy.md §3 describes: owned by the account's uid, mode 0600. Every value
 # in it is a throwaway dummy; the OPENCODE_PASSWORD line must lose against
@@ -93,6 +108,11 @@ DESK_ENV_DUMMY_KEY=$DESK_ENV_DUMMY
 OPENCODE_PASSWORD=file-attempt-loses
 export DESK_ENV_QUOTED="value with spaces"
 EOF
+# The override: user-02's file sets the image's variable under the same name
+# and must win over it at that server's launch.
+if [ -n "$IMAGE_ENV_KEY" ]; then
+  printf '%s\n' "$IMAGE_ENV_KEY=from-env-file-override" >> "$WORK/data/user-02/.config/opencode/opencode-env"
+fi
 sudo -n chown 1002:1002 "$WORK/data/user-02/.config/opencode/opencode-env"
 sudo -n chmod 0600 "$WORK/data/user-02/.config/opencode/opencode-env"
 
@@ -290,6 +310,43 @@ if sudo -n docker logs "$NAME" 2>&1 | grep -qF -- "$DESK_ENV_DUMMY"; then
   fail "the env file's dummy credential appears in the container log"
 else
   pass "the env file's dummy credential never reaches the container log"
+fi
+
+# --- 3c. the image's runtime.env ------------------------------------------------
+# The image's own variables layer under each user's env file: every
+# KEY=VALUE line of /opt/opencode-desk/docker/runtime.env reaches user-01's
+# server, which has no env file of its own, and the override line written
+# into user-02's file before the first start wins over the image's value.
+# The values of the image file are never printed.
+check "every runtime.env line reaches user-01's server environment" bash -c "
+  sudo -n docker cp \"$NAME\":/opt/opencode-desk/docker/runtime.env '$WORK/runtime.env' || exit 1
+  sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*\$//' -e '/^\$/d' -e '/^#/d' -e 's/^export //' \
+    -e 's/^\([A-Za-z_][A-Za-z0-9_]*\)=\"\(.*\)\"\$/\1=\2/' \
+    -e \"s/^\([A-Za-z_][A-Za-z0-9_]*\)='\(.*\)'\$/\1=\2/\" '$WORK/runtime.env' > '$WORK/runtime.env.lines' || exit 1
+  sudo -n docker exec -i \"$NAME\" sh -c '
+    for p in /proc/[0-9]*; do
+      if tr \"\\0\" \" \" < \"\$p/cmdline\" 2>/dev/null | grep -q \"^opencode serve.*--port 4096\"; then
+        while IFS= read -r line || [ -n \"\$line\" ]; do
+          tr \"\\0\" \"\\n\" < \"\$p/environ\" | grep -qxF \"\$line\" || exit 1
+        done
+        exit 0
+      fi
+    done
+    exit 1
+  ' < '$WORK/runtime.env.lines'
+"
+if [ -n "$IMAGE_ENV_KEY" ]; then
+  check "user-02's env file overrides the image's runtime.env" \
+    sudo -n docker exec -e KEY="$IMAGE_ENV_KEY" "$NAME" sh -c '
+      for p in /proc/[0-9]*; do
+        if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
+          tr "\0" "\n" < "$p/environ" | grep -q "^$KEY=from-env-file-override$"
+          exit $?
+        fi
+      done
+      exit 1'
+else
+  fail "no variable name could be read from the image's runtime.env; cannot check the user's override"
 fi
 
 # --- 4. the backend API end to end ---------------------------------------------------------

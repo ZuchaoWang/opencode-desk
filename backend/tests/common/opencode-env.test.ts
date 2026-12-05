@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import {
   credentialValues,
-  mergeEnv,
+  layerEnv,
   parseEnvFile,
   RESERVED_NAMES,
   redactLine,
@@ -94,38 +94,69 @@ describe("parseEnvFile", () => {
   });
 });
 
-describe("mergeEnv", () => {
+describe("layerEnv", () => {
   const base = { HOME: "/home/user-02", OPENCODE_PASSWORD: "supervisor-value" };
+  const image = "/opt/opencode-desk/docker/runtime.env";
+  const user = "/home/user-02/.config/opencode/opencode-env";
 
-  it("adds the file's entries to the supervisor's environment", () => {
-    const { env, reserved } = mergeEnv(base, [{ name: "ZHIPU_API_KEY", value: "k" }]);
+  it("adds the image file's and the user file's entries to the supervisor's environment", () => {
+    const { env, reserved } = layerEnv(base, [
+      { file: image, entries: [{ name: "NODE_PATH", value: "/usr/local/lib/node_modules" }] },
+      { file: user, entries: [{ name: "ZHIPU_API_KEY", value: "k" }] },
+    ]);
     expect(env).toEqual({
       HOME: "/home/user-02",
       OPENCODE_PASSWORD: "supervisor-value",
+      NODE_PATH: "/usr/local/lib/node_modules",
       ZHIPU_API_KEY: "k",
     });
     expect(reserved).toEqual([]);
   });
 
-  it("keeps the supervisor's value for a reserved name and lists it once", () => {
-    const { env, reserved } = mergeEnv(base, [
-      { name: "OPENCODE_PASSWORD", value: "file-value" },
-      { name: "PATH", value: "/elsewhere" },
-      { name: "PATH", value: "/again" },
+  it("lets the user's file override the image file's variable", () => {
+    const { env } = layerEnv(base, [
+      { file: image, entries: [{ name: "NODE_PATH", value: "image-value" }] },
+      { file: user, entries: [{ name: "NODE_PATH", value: "user-value" }] },
+    ]);
+    expect(env.NODE_PATH).toBe("user-value");
+  });
+
+  it("keeps the supervisor's value over both files and reports each file's reserved attempt once", () => {
+    const { env, reserved } = layerEnv(base, [
+      {
+        file: image,
+        entries: [
+          { name: "PATH", value: "/image" },
+          { name: "PATH", value: "/image-again" },
+          { name: "LANG", value: "C" },
+        ],
+      },
+      {
+        file: user,
+        entries: [
+          { name: "PATH", value: "/elsewhere" },
+          { name: "OPENCODE_PASSWORD", value: "file-value" },
+        ],
+      },
     ]);
     expect(env).toEqual(base);
-    expect(reserved).toEqual(["OPENCODE_PASSWORD", "PATH"]);
+    expect(reserved).toEqual([
+      { file: image, name: "PATH" },
+      { file: image, name: "LANG" },
+      { file: user, name: "PATH" },
+      { file: user, name: "OPENCODE_PASSWORD" },
+    ]);
   });
 
-  it("keeps the supervisor's value for any name it already carries", () => {
-    const { env } = mergeEnv(base, [{ name: "HOME", value: "/elsewhere" }]);
-    expect(env.HOME).toBe("/home/user-02");
-  });
-
-  it("takes the last value for a name the file repeats", () => {
-    const { env } = mergeEnv(base, [
-      { name: "A", value: "first" },
-      { name: "A", value: "second" },
+  it("takes the last value for a name one file repeats", () => {
+    const { env } = layerEnv(base, [
+      {
+        file: user,
+        entries: [
+          { name: "A", value: "first" },
+          { name: "A", value: "second" },
+        ],
+      },
     ]);
     expect(env.A).toBe("second");
   });

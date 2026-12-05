@@ -1,9 +1,11 @@
-// Pure helpers for the per-user OpenCode env file
-// (<home>/.config/opencode/opencode-env). The supervisor reads that file at
-// every launch of the user's `opencode serve` and adds its variables to the
-// child's environment; the format and the redaction rule are described in
-// docs/implementation/deploy.md §3. No process or filesystem access lives
-// here, so the unit tests in backend/tests/common/ can drive it directly.
+// Pure helpers for the env files behind each user's OpenCode server: the
+// image's /opt/opencode-desk/docker/runtime.env and the user's
+// <home>/.config/opencode/opencode-env. The supervisor reads both at every
+// launch of the user's `opencode serve`, the user's file over the image's,
+// and adds their variables to the child's environment; the format and the
+// redaction rule are described in docs/implementation/deploy.md §3. No
+// process or filesystem access lives here, so the unit tests in
+// backend/tests/common/ can drive it directly.
 //
 // File format: one KEY=VALUE per line; `#` comment lines and blank lines are
 // ignored; an optional leading `export ` and matching surrounding quotes are
@@ -50,21 +52,26 @@ export function parseEnvFile(text) {
   return { entries, error: null };
 }
 
-// Merge file entries under the supervisor's environment: the supervisor's own
-// variables always win, and a name used twice in the file takes the last
-// value. Returns the merged environment and the reserved names the file
-// attempted to set, in first-seen order, for one warning each.
-export function mergeEnv(base, entries, reservedNames = RESERVED_NAMES) {
+// Layer the files' entries under the supervisor's environment. layers is
+// ordered lowest precedence first: a later file's variable replaces an
+// earlier file's, and the supervisor's own variables always win over both.
+// Returns the merged environment and, in first-seen order, one { file, name }
+// per reserved name each file attempted to set, for one warning each.
+export function layerEnv(base, layers, ownedNames = RESERVED_NAMES) {
   const reserved = [];
   const applied = new Map();
-  for (const { name, value } of entries) {
-    if (reservedNames.includes(name)) {
-      if (!reserved.includes(name)) reserved.push(name);
-      continue;
+  for (const layer of layers) {
+    for (const { name, value } of layer.entries) {
+      if (ownedNames.includes(name)) {
+        if (!reserved.some((attempt) => attempt.file === layer.file && attempt.name === name)) {
+          reserved.push({ file: layer.file, name });
+        }
+        continue;
+      }
+      applied.set(name, value);
     }
-    if (name in base) continue;
-    applied.set(name, value);
   }
+  for (const name of applied.keys()) if (name in base) applied.delete(name);
   return { env: { ...base, ...Object.fromEntries(applied) }, reserved };
 }
 
