@@ -8,8 +8,16 @@
 # BASE_IMAGE lets operators behind a registry mirror or proxy build the same
 # image, for example:
 #   docker compose build --build-arg BASE_IMAGE=<mirror>/library/node:24-bookworm-slim
+# PIP_INDEX_URL does the same for the Python package index of the research
+# runtime, for hosts where the default index is slow or blocked:
+#   docker compose build --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+# Both are empty by default: the build then uses the default registries.
 ARG BASE_IMAGE=node:24-bookworm-slim
 FROM ${BASE_IMAGE}
+
+# Re-declared after FROM so the research runtime layer can read it; empty by
+# default, which the venv step turns into "no --index-url" (pip's default).
+ARG PIP_INDEX_URL=""
 
 ENV DEBIAN_FRONTEND=noninteractive \
     OPENCODE_DISABLE_AUTOUPDATE=1 \
@@ -36,6 +44,71 @@ RUN apt-get update \
     tini \
     util-linux \
   && rm -rf /var/lib/apt/lists/*
+
+# The research runtime. The product's users analyze data and produce documents
+# through agent skills, and no user can install system packages, so the image
+# carries what those skills call: document and OCR tools, a system Chromium
+# for the two browser CLIs, one system-wide Python environment, and the npm
+# globals and browsers they need. Versions the skills were reviewed against
+# are pinned here and in docker/requirements-research.txt, so a rebuild
+# installs the same runtimes. See docs/implementation/deploy.md §3.1.
+
+# Document, OCR, and PDF tooling plus a system Chromium. The chromium package
+# brings the shared libraries the Playwright browser build below also needs;
+# fonts for document rendering are already installed above.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    chromium \
+    pandoc \
+    poppler-utils \
+    python3 \
+    python3-venv \
+    qpdf \
+    tesseract-ocr \
+  && rm -rf /var/lib/apt/lists/*
+
+# One system-wide Python environment (Python 3.11) for the statistics,
+# plotting, and document skills. Every package, including transitive
+# dependencies, is pinned in docker/requirements-research.txt so a rebuild
+# installs exactly these versions; the direct pins there (markitdown,
+# pymupdf, pdfplumber, statsmodels, pingouin) are the versions the skills
+# were reviewed against. The venv is world-readable and root-owned.
+COPY docker/requirements-research.txt docker/requirements-research.txt
+ENV PATH="/opt/venv/bin:${PATH}"
+RUN python3 -m venv /opt/venv \
+  && /opt/venv/bin/pip install --no-cache-dir ${PIP_INDEX_URL:+--index-url $PIP_INDEX_URL} -r docker/requirements-research.txt
+
+# The npm globals the document and browser skills drive: docx and pptxgenjs
+# for the docx and pptx skills (their scripts require the global modules
+# through NODE_PATH, see docker/runtime.env), chrome-devtools-mcp (the
+# `chrome-devtools` CLI), @playwright/cli (`playwright-cli`), and the search
+# and documentation CLIs. Installed the way @opencode/cli is installed below.
+RUN npm install -g \
+    @playwright/cli@0.1.25 \
+    @tavily/cli@1.0.2 \
+    chrome-devtools-mcp@1.13.0 \
+    ctx7@0.13.1 \
+    docx@9.15.4 \
+    firecrawl-cli@1.30.0 \
+    pptxgenjs@4.0.1 \
+    --no-audit --no-fund \
+  && npm cache clean --force
+
+# Browsers for the two browser CLIs, so that no account downloads a browser at
+# run time and no browser binary lands inside a user's home:
+# - playwright-cli finds the Chromium builds matching its own pin in
+#   /opt/ms-playwright (PLAYWRIGHT_BROWSERS_PATH in docker/runtime.env).
+# - chrome-devtools launches "Chrome stable" through puppeteer's fixed system
+#   path /opt/google/chrome/chrome, so the image's Chromium is linked there.
+# The flag file is sourced by the Debian wrapper /usr/bin/chromium: under
+# Docker's default seccomp and AppArmor profiles no account can create the
+# namespaces Chromium's sandbox needs, not even through the setuid helper, so
+# the system Chromium runs with --no-sandbox (verified; see deploy.md §3.1).
+COPY docker/chromium-no-sandbox /etc/chromium.d/desk-no-sandbox
+RUN PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+      node "$(npm root -g)/@playwright/cli/node_modules/playwright/cli.js" install chromium \
+  && mkdir -p /opt/google/chrome \
+  && ln -s /usr/bin/chromium /opt/google/chrome/chrome
 
 # The base image owns 1000:1000 as `node`; repurpose it as the backend account.
 RUN groupmod -n desk node \

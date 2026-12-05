@@ -45,6 +45,7 @@ The deployment requires no external database, execution service, Open WebUI, or 
 - Agent execution dependencies the pinned release needs, including a shell.
 - Git, used for automatic local project version history.
 - Document conversion dependencies for previews (LibreOffice for Office formats).
+- A research runtime for the document- and data-producing agent skills (see §3.1): one system-wide Python environment with pinned packages, the document and OCR tools (`pandoc`, `poppler-utils`, `qpdf`, `tesseract-ocr`), a system Chromium plus the Chromium builds the two browser CLIs use, and the npm globals and CLIs those skills call.
 - A process supervisor that starts the backend and one OpenCode server per user, each under the right Linux account.
 - Account and permission tools (`useradd`, `usermod`, `setfacl`, and their libraries).
 
@@ -139,6 +140,7 @@ Configuration is server-side, through files. The application reads `/etc/opencod
 | `~/.config/opencode/` | Permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills | That user's OpenCode server |
 | `~/.config/opencode/opencode-env` | Provider credentials and model variables, one `KEY=VALUE` per line | The supervisor, at each launch of that user's OpenCode server |
 | `~/.local/share/opencode/` | Native database and credential store | That user's OpenCode server |
+| `/opt/opencode-desk/docker/runtime.env` | The variables the installed research tools need (`NODE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`) | The supervisor, into every OpenCode server's environment |
 
 The optional `~/.config/opencode/opencode-env` carries the variables that must reach that user's OpenCode server process itself: provider credentials and the model variables a provider setup expects. One `KEY=VALUE` per line; `#` comment lines and blank lines are ignored; an optional leading `export ` and matching surrounding quotes are stripped; no variable expansion. The supervisor reads the file at every launch of that server and adds its variables to the server's environment.
 
@@ -204,6 +206,19 @@ Use the planned `templates/` as a starting point for the application configurati
 Application accounts are provisioned by the administrator: no public registration, no password reset, no profile editing, and no self-service account changes. Linux accounts are invisible to browser users: no password, no login shell, no SSH, and no sudo.
 
 Third-party skills, MCP servers, plugins, and LLM services are not bundled or maintained by this project. They are installed by the operator, and their behavior is their own.
+
+### 3.1 The research runtime
+
+The image carries the runtime that the document- and data-producing agent skills call, because the product's users analyze data and produce documents and no user can install system packages.
+
+- **Python 3.11**, in one system-wide virtual environment at `/opt/venv`, on `PATH` for every account through the image's `ENV`. Every package, including transitive dependencies, is pinned in `docker/requirements-research.txt` (`pip freeze` output), so a rebuild installs the same versions. The direct pins are the versions the skills were reviewed against — `markitdown[pdf,docx,pptx,xlsx]`, `pymupdf` (the 1.x line), `pdfplumber`, `statsmodels`, `pingouin` — plus the analysis and document packages those skills import: numpy, pandas, scipy, matplotlib, seaborn, plotly, pypdf, python-docx, python-pptx, openpyxl, reportlab, pytesseract, pdf2image, requests, beautifulsoup4, lxml, pillow, defusedxml, PyYAML.
+- **Document and OCR tools**: `pandoc`, `poppler-utils`, `qpdf`, `tesseract-ocr`.
+- **npm globals, pinned in the Dockerfile**: `docx` and `pptxgenjs` (the docx and pptx skills require the global modules through `NODE_PATH`), `chrome-devtools-mcp` (the `chrome-devtools` CLI), `@playwright/cli` (the `playwright-cli` CLI), `@tavily/cli`, `firecrawl-cli`, and `ctx7`.
+- **Browsers**: `playwright-cli` finds the Chromium builds matching its own pin in `/opt/ms-playwright`; `chrome-devtools` launches the system Chromium through puppeteer's fixed system path `/opt/google/chrome/chrome`, where the build links it. Nothing downloads a browser at run time and no browser binary lives inside a user's home.
+
+Left out on purpose, as in the deployments this runtime replaces: xelatex and Beamer PDF export (the affected skill degrades to another export format), the static plotly export engine (`kaleido`), `scholarly`, `parallel-cli`, `autocorrect`, Jupyter, and a build toolchain.
+
+`docker/runtime.env` holds the variables the installed tools need (`NODE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`), with a comment above each saying what reads it; the supervisor loads the file into every OpenCode server's environment, ahead of the user's own `opencode-env`. The system Chromium runs with `--no-sandbox` through a flag file in `/etc/chromium.d/`: under Docker's default seccomp and AppArmor profiles no account inside the container can create the namespaces the sandbox needs, not even through the setuid helper package. Verified by launching Chromium headless as an unprivileged account, with and without the helper. The build stays mirror-agnostic: where the default Python index is slow or blocked, pass `--build-arg PIP_INDEX_URL=<mirror>` the way `BASE_IMAGE` is passed for a registry mirror.
 
 ## 4. Networking and HTTPS
 

@@ -157,6 +157,26 @@ for _ in $(seq 1 60); do
 done
 api GET /api/health | grep -q '"ok"' || fail "backend did not answer /api/health"
 
+# --- 1b. the research runtime ----------------------------------------------------
+# The image carries the runtime the document- and data-producing skills call;
+# checked here as user-01, the account every user's commands run under. The
+# browser CLIs themselves (a real headless page load through playwright-cli
+# and chrome-devtools) are verified by hand on the built image, not here: they
+# reach the network and depend on external sites, which is slow and flaky for
+# a packaged-deployment check.
+check "the pinned Python packages import as user-01" exec_as user-01 'python3 -c "import numpy, pandas, scipy, matplotlib, statsmodels, pingouin, pymupdf, markitdown, openpyxl, docx, pptx, reportlab, seaborn, plotly"'
+check "the document tools answer as user-01" exec_as user-01 'pandoc --version >/dev/null && pdftoppm -v >/dev/null 2>&1 && qpdf --version >/dev/null && tesseract --version >/dev/null'
+check "the baked browser builds and the puppeteer path exist" sudo -n docker exec "$NAME" sh -c '
+  [ -x /opt/ms-playwright/chromium-*/chrome-linux64/chrome ] || exit 1
+  [ -x /opt/ms-playwright/chromium_headless_shell-*/chrome-headless-shell-linux64/chrome-headless-shell ] || exit 1
+  [ "$(readlink /opt/google/chrome/chrome)" = /usr/bin/chromium ] || exit 1
+  [ -x /opt/google/chrome/chrome ] || exit 1'
+# The global npm modules are reachable only through NODE_PATH, which nothing
+# sets until the supervisor loads docker/runtime.env; the positive check reads
+# the file the way that loader will.
+check "the npm globals require with NODE_PATH from runtime.env" exec_as user-01 '. /opt/opencode-desk/docker/runtime.env && node -e "require(\"pptxgenjs\"); require(\"docx\")"'
+check_fails "the npm globals do not resolve without NODE_PATH" exec_as user-01 'unset NODE_PATH; node -e "require(\"pptxgenjs\")"'
+
 # --- 2. accounts, groups, and permissions -----------------------------------------
 check "desk is uid 1000 gid 1000" sudo -n docker exec "$NAME" sh -c 'test "$(id -u desk)" = 1000 && test "$(id -g desk)" = 1000'
 # The helpers are confined with Landlock; the container must allow the selftest

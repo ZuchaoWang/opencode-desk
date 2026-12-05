@@ -52,6 +52,7 @@ Previews are read-only by design, so a converter that produces a faithful PDF is
 | Choice | Why |
 |---|---|
 | `node:24-bookworm-slim` base | Same Node line as development; Debian packages for LibreOffice, Git, fonts, and account and ACL tools. The [base image](https://github.com/nodejs/docker-node/blob/main/24/bookworm-slim/Dockerfile) already assigns `1000:1000` to `node`. Repurpose that account and group as `desk` during the image build and disable interactive login. |
+| Research runtime | Python 3.11 in one system-wide venv at `/opt/venv`, every package pinned in `docker/requirements-research.txt`; npm globals pinned in the Dockerfile (`docx@9.15.4`, `pptxgenjs@4.0.1`, `chrome-devtools-mcp@1.13.0`, `@playwright/cli@0.1.25`, `@tavily/cli@1.0.2`, `firecrawl-cli@1.30.0`, `ctx7@0.13.1`); Debian packages `chromium`, `pandoc`, `poppler-utils`, `qpdf`, `tesseract-ocr`. | The document- and data-producing agent skills call these at run time, and users cannot install system packages. Pins keep a rebuild on the versions the skills were reviewed against; see [deploy.md §3.1](deploy.md#31-the-research-runtime). |
 | Docker Compose | One command to build and run; matches the deployment goal in [deploy.md](deploy.md). |
 | supervisord (or equivalent) | One backend process as `desk` and one `opencode serve` per user, each server under its own Linux account with `HOME` and a fixed port, with bounded restarts and logs. |
 

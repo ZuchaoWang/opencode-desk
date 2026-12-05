@@ -1,0 +1,6 @@
+# Chromium's sandbox needs user, PID, and network namespaces. Docker's default
+# seccomp and AppArmor profiles allow none of them inside the container, not
+# even through the setuid helper, so Chromium refuses to start without
+# --no-sandbox. This file is sourced by /usr/bin/chromium for every account.
+# Verified 2026-12-05; see docs/implementation/deploy.md §3.1.
+CHROMIUM_FLAGS="$CHROMIUM_FLAGS --no-sandbox"
