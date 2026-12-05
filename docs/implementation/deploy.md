@@ -57,6 +57,8 @@ docker compose up -d --build
 docker compose down
 ```
 
+`BASE_IMAGE`, `DESK_BIND`, and `DESK_PORT` are read from the environment or from a `.env` file beside `compose.yaml`. Where Docker Hub cannot be reached, set `BASE_IMAGE` to the same image on a registry mirror; the rest of the build downloads from sources that are usually reachable. The Compose project is named `opencode-desk`, so the container is `opencode-desk-desk-1` whatever the checkout directory is called.
+
 The privileged entrypoint prepares the container before the supervisor starts the non-root services:
 
 1. Read `/etc/opencode-desk/config.json`. Validate the account mappings, numeric IDs, loopback ports, and home mounts before provisioning.

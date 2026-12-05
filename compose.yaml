@@ -5,13 +5,20 @@
 #   docker compose up -d --build
 #
 # See docs/implementation/deploy.md for accounts, permissions, and upgrades.
+#
+# BASE_IMAGE, DESK_BIND and DESK_PORT may be set in the environment or in a
+# .env file beside this file. Behind a registry mirror set, for example:
+#   BASE_IMAGE=<mirror>/library/node:24-bookworm-slim
+# The project name is fixed, so the deployment keeps its container whatever
+# the checkout directory is called.
+name: opencode-desk
 services:
   desk:
     build:
       context: .
       dockerfile: docker/Dockerfile
-      # Behind a registry mirror or proxy, build with:
-      #   docker compose build --build-arg BASE_IMAGE=<mirror>/library/node:24-bookworm-slim
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-node:24-bookworm-slim}
     image: opencode-desk:local
     restart: unless-stopped
     stop_grace_period: 20s
