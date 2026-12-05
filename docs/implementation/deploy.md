@@ -62,7 +62,7 @@ The privileged entrypoint prepares the container before the supervisor starts th
 1. Read `/etc/opencode-desk/config.json`. Validate the account mappings, numeric IDs, loopback ports, and home mounts before provisioning.
 2. Verify that `desk` and its primary group use the image's fixed IDs (`1000:1000`). For each user, provision the locked Linux account and workspace group described in §3. Apply the permissions in §2.2 and initialize the default Git project if absent. Preserve existing data and stop startup on an identity or ownership conflict.
 3. Generate one random control password per OpenCode server. The privileged supervisor retains the password map in memory for the life of the container. It passes the map only to the backend and sets `OPENCODE_PASSWORD` separately for each server. A service restart reuses its credentials; a container restart generates a new set. Keep passwords out of generated files and logs, including OpenCode startup output.
-4. Start the backend as `desk` and each foreground `opencode serve` as its own user, with the correct supplementary groups, home directory, user-specific XDG paths, and loopback port. Send application and server logs to stdout and stderr for Docker to collect.
+4. Start the backend as `desk` and each foreground `opencode serve` as its own user, with the correct supplementary groups, home directory, user-specific XDG paths, loopback port, and — when it exists — the variables of that user's `~/.config/opencode/opencode-env`. Send application and server logs to stdout and stderr for Docker to collect.
 
 The supervisor runs one program for the backend and one for each user's `opencode serve`. A program restarts on unexpected exit. A failure during startup is retried a limited number of times, then the supervisor marks the program failed and stops trying; a server that starts and then crashes is restarted again, so a persistent crash loop keeps cycling until an operator intervenes. Each server restarts independently, so one user's crash leaves the others running. The container uses Docker's restart policy.
 
@@ -91,7 +91,7 @@ An example deployment, on the host:
 │   └── config.json       # application port, login names, ids, uids/gids, server URLs
 └── data/                 # one whole home per user, bind-mounted at /home/user-<id>
     ├── user-01/
-    │   ├── .config/opencode/       # personal configuration, permissions, providers, skills
+    │   ├── .config/opencode/       # personal configuration, permissions, providers, skills, opencode-env
     │   ├── .local/share/opencode/  # native database, session records, auth store
     │   ├── .local/state/opencode/  # native service state
     │   ├── .cache/opencode/        # native cache, if generated
@@ -135,7 +135,15 @@ Configuration is server-side, through files. The application reads `/etc/opencod
 |---|---|---|
 | `/etc/opencode-desk/config.json` | Application port, login names, internal IDs, password hashes, UIDs, workspace GIDs, OpenCode URLs, upload limits | Entrypoint and backend |
 | `~/.config/opencode/` | Permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills | That user's OpenCode server |
+| `~/.config/opencode/opencode-env` | Provider credentials and model variables, one `KEY=VALUE` per line | The supervisor, at each launch of that user's OpenCode server |
 | `~/.local/share/opencode/` | Native database and credential store | That user's OpenCode server |
+
+The optional `~/.config/opencode/opencode-env` carries the variables that must reach that user's OpenCode server process itself: provider credentials and the model variables a provider setup expects. One `KEY=VALUE` per line; `#` comment lines and blank lines are ignored; an optional leading `export ` and matching surrounding quotes are stripped; no variable expansion. The supervisor reads the file at every launch of that server and adds its variables to the server's environment.
+
+- The supervisor's own variables always win: `HOME`, the four XDG paths, `OPENCODE_PASSWORD`, `OPENCODE_DISABLE_AUTOUPDATE`, `PATH`, and `LANG` in the file are ignored, with one warning that names the variable and the file — never a value.
+- A line that is not `KEY=VALUE` with a valid name, or an unreadable file, counts as that server's startup failure and follows the restart and give-up path.
+- Own the file by the user's uid with mode `0600`, like the rest of `.config/opencode/`.
+- Values from the file are never logged. A value whose name contains `KEY`, `TOKEN`, `SECRET`, or `PASSWORD` and is at least 8 characters long is replaced with `[redacted]` in every line the supervisor prints from that server.
 
 The administrator seeds permission rules and provider, MCP, and plugin settings in each user's OpenCode configuration. The initial release has no shared policy or browser configuration editor. The settings are writable by the Linux account that runs OpenCode, so see the [security boundary](architecture.md#6-security-boundary) for what the rules can enforce.
 
@@ -187,7 +195,7 @@ This example shows the proposed OpenCode Desk format; the password hashes are pl
 
 To add a user, allocate unused identifiers, add the account to `config/config.json`, add its absolute home bind mount to `compose.yaml`, and recreate the container so the entrypoint provisions the account, group, and default project. The Dockerfile is shared across users. Use the same startup path after removing an account to revoke its access and stop its server. Keep the removed user's home for backup until the administrator explicitly deletes it.
 
-Use the planned `templates/` as a starting point for the application configuration and each home. Put personal configuration and skills under the user's `~/.config/opencode/`. Use the native credential store or a referenced private file for provider keys. OpenCode documents [home and project configuration](https://opencode.ai/docs/config); confirm reload behavior for configuration and credentials on the chosen release. Apply OpenCode changes to the affected user's server.
+Use the planned `templates/` as a starting point for the application configuration and each home. Put personal configuration and skills under the user's `~/.config/opencode/`. Use the env file above or the native credential store for provider keys. OpenCode documents [home and project configuration](https://opencode.ai/docs/config); confirm reload behavior for configuration and credentials on the chosen release. Apply OpenCode changes to the affected user's server.
 
 Application accounts are provisioned by the administrator: no public registration, no password reset, no profile editing, and no self-service account changes. Linux accounts are invisible to browser users: no password, no login shell, no SSH, and no sudo.
 

@@ -80,6 +80,22 @@ sudo -n chmod 0750 "$WORK/config"; sudo -n chmod 0640 "$WORK/config/config.json"
 sudo -n chown 1001:1001 "$WORK/data/user-01"
 sudo -n chown 1002:1002 "$WORK/data/user-02"
 
+# The per-user provider env file, written before the first start like
+# deploy.md §3 describes: owned by the account's uid, mode 0600. Every value
+# in it is a throwaway dummy; the OPENCODE_PASSWORD line must lose against
+# the supervisor's own.
+DESK_ENV_DUMMY="dummy-credential-not-real-0001"
+install -d -o 1002 -g 1002 -m 0700 "$WORK/data/user-02/.config/opencode"
+cat > "$WORK/data/user-02/.config/opencode/opencode-env" <<EOF
+# provider credentials and model variables for user-02's server
+DESK_ENV_MARKER=from-env-file
+DESK_ENV_DUMMY_KEY=$DESK_ENV_DUMMY
+OPENCODE_PASSWORD=file-attempt-loses
+export DESK_ENV_QUOTED="value with spaces"
+EOF
+sudo -n chown 1002:1002 "$WORK/data/user-02/.config/opencode/opencode-env"
+sudo -n chmod 0600 "$WORK/data/user-02/.config/opencode/opencode-env"
+
 run_container() { # $1 = extra env assignments (may be empty)
   sudo -n docker run -d --name "$NAME" \
     -p 127.0.0.1::8080 \
@@ -240,6 +256,40 @@ then
   fi
 else
   fail "could not stage the password patterns inside the container"
+fi
+
+# --- 3b. the per-user provider env file ----------------------------------------
+# deploy.md §3: the supervisor reads <home>/.config/opencode/opencode-env at
+# every launch of that server, adds its variables to the child's environment,
+# keeps its own variables, and never logs a file value.
+check "the env file keeps its owner and mode" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %u:%a /home/user-02/.config/opencode/opencode-env)" = 1002:600'
+check "user-02's server carries the env file's marker" sudo -n docker exec "$NAME" sh -c '
+  for p in /proc/[0-9]*; do
+    if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
+      tr "\0" "\n" < "$p/environ" | grep -q "^DESK_ENV_MARKER=from-env-file$"
+      exit $?
+    fi
+  done; exit 1'
+check "user-02's server carries the file's quoted value without quotes" sudo -n docker exec "$NAME" sh -c '
+  for p in /proc/[0-9]*; do
+    if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
+      tr "\0" "\n" < "$p/environ" | grep -q "^DESK_ENV_QUOTED=value with spaces$"
+      exit $?
+    fi
+  done; exit 1'
+SERVER_PW_02="$(sudo -n docker exec "$NAME" sh -c '
+  for p in /proc/[0-9]*; do
+    if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
+      tr "\0" "\n" < "$p/environ" | grep -m1 "^OPENCODE_PASSWORD=" | cut -d= -f2-
+      exit 0
+    fi
+  done; exit 1')" || fail "could not read user-02's server environment"
+check "user-02's server keeps the supervisor's control password" test "$SERVER_PW_02" = "$PW_02"
+check "the reserved-name attempt is named in the log" bash -c "sudo -n docker logs \"$NAME\" 2>&1 | grep -q 'opencode-env sets OPENCODE_PASSWORD'"
+if sudo -n docker logs "$NAME" 2>&1 | grep -qF -- "$DESK_ENV_DUMMY"; then
+  fail "the env file's dummy credential appears in the container log"
+else
+  pass "the env file's dummy credential never reaches the container log"
 fi
 
 # --- 4. the backend API end to end ---------------------------------------------------------
@@ -601,6 +651,34 @@ STATUS="$("$P" --rx /usr --ro-fd 3 -- touch "$T/started" >/dev/null 2>&1; echo $
 [ "$STATUS" = 125 ] || { echo "the grant on a file answered exit $STATUS"; exit 1; }
 [ ! -e "$T/started" ] || { echo "the program was started on a file grant"; exit 1; }'
 check "a descriptor grant on a file is refused" exec_as desk "$FD_FILE"
+sudo -n docker rm -f "$NAME" >/dev/null
+CONTAINER_STARTED=0
+
+# --- 5d. a malformed env file fails that server like a startup failure --------
+# One line names the file and the line number, never the line's text; the
+# existing five-attempt give-up path applies, and the other server is
+# unaffected. The file is removed afterwards so the next start is clean.
+log "checking the malformed env file guard"
+printf 'this line is not an assignment\n' > "$WORK/data/user-02/.config/opencode/opencode-env"
+sudo -n chown 1002:1002 "$WORK/data/user-02/.config/opencode/opencode-env"
+sudo -n chmod 0600 "$WORK/data/user-02/.config/opencode/opencode-env"
+run_container
+for _ in $(seq 1 30); do
+  sudo -n docker logs "$NAME" 2>&1 | grep -q "giving up" && break
+  sleep 1
+done
+check "the malformed env file is named with its line number" bash -c "sudo -n docker logs \"$NAME\" 2>&1 | grep -q 'opencode-env line 1 is not KEY=VALUE'"
+check "user-02's server gave up on the malformed env file" bash -c "sudo -n docker logs \"$NAME\" 2>&1 | grep -q 'opencode-02 failed 5 times within 30s of starting'"
+check "user-01's server is unaffected" sudo -n docker exec "$NAME" sh -c '
+  for p in /proc/[0-9]*; do
+    if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4096"; then exit 0; fi
+  done; exit 1'
+if sudo -n docker logs "$NAME" 2>&1 | grep -qF "this line is not an assignment"; then
+  fail "the malformed line's text appears in the container log"
+else
+  pass "the malformed line's text never reaches the container log"
+fi
+sudo -n rm -f "$WORK/data/user-02/.config/opencode/opencode-env"
 sudo -n docker rm -f "$NAME" >/dev/null
 CONTAINER_STARTED=0
 

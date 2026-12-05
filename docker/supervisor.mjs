@@ -9,13 +9,22 @@
 // passed to exactly one child each. They are never written to a file and are
 // redacted from anything a child prints.
 //
+// Each OpenCode server also reads <home>/.config/opencode/opencode-env at
+// every launch (see docker/opencode-env.mjs) and adds its variables to that
+// child's environment. The supervisor's own variables win over the file, a
+// broken file counts like a startup failure of that program, and file values
+// whose name carries key, token, secret, or password are redacted from
+// anything the child prints.
+//
 // Restart policy: a program that exits within the startup window counts one
 // startup failure; after MAX_STARTUP_FAILURES consecutive startup failures it
 // is marked failed and not started again. A program that exits after the
 // startup window is always restarted. When the backend is marked failed the
 // supervisor exits non-zero so Docker's restart policy restarts the container.
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
+import { credentialValues, mergeEnv, parseEnvFile, redactLine } from "./opencode-env.mjs";
 
 const APP = "/opt/opencode-desk";
 const STARTUP_WINDOW_MS = 30_000;
@@ -90,19 +99,21 @@ function programsFromEnv() {
         OPENCODE_PASSWORD: password,
         OPENCODE_DISABLE_AUTOUPDATE: "1",
       },
+      // Provider credentials and model variables for this server arrive
+      // through this file in the user's own home; read at every launch.
+      envFile: `${home}/.config/opencode/opencode-env`,
     });
   }
   return list;
 }
 
-// Defensive: children should never print their environment, but a stray echo
-// of a password must not reach the container log either.
-const SECRET_PATTERNS = [/OPENCODE_PASSWORD=\S+/g, /DESK_OPENCODE_PASSWORDS=\S+/g];
-function redact(line) {
-  let out = line;
-  for (const pattern of SECRET_PATTERNS)
-    out = out.replace(pattern, (m) => `${m.split("=")[0]}=[redacted]`);
-  return out;
+// One line for an invalid env file, naming the file and the line number and
+// never the line itself.
+function envFileError(file, error) {
+  const where = `line ${error.line}`;
+  return error.kind === "name"
+    ? `${file} ${where} has an invalid variable name`
+    : `${file} ${where} is not KEY=VALUE`;
 }
 
 class Supervisor {
@@ -131,21 +142,45 @@ class Supervisor {
     const state = this.states.get(program.name);
     if (this.stopping || state.failed) return;
     state.timer = null;
+    state.startedAt = Date.now();
+    // The child's environment: the supervisor's own variables, then the
+    // user's env file under them. The file is read at every launch, so a
+    // change applies at that server's next launch.
+    let env = {
+      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+      LANG: "C.UTF-8",
+      ...program.env,
+    };
+    let secrets = [];
+    if (program.envFile) {
+      let text;
+      try {
+        text = readFileSync(program.envFile, "utf8");
+      } catch (error) {
+        this.#onExit(program, null, null, `cannot read ${program.envFile}: ${error.message}`);
+        return;
+      }
+      const parsed = parseEnvFile(text);
+      if (parsed.error) {
+        this.#onExit(program, null, null, envFileError(program.envFile, parsed.error));
+        return;
+      }
+      const merged = mergeEnv(env, parsed.entries);
+      for (const name of merged.reserved)
+        log(`${program.envFile} sets ${name}; the supervisor's own value wins`);
+      env = merged.env;
+      secrets = credentialValues(parsed.entries);
+    }
     log(`starting ${program.name}`);
     const child = spawn(program.command, program.args, {
       stdio: ["ignore", "pipe", "pipe"],
-      env: {
-        PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
-        LANG: "C.UTF-8",
-        ...program.env,
-      },
+      env,
     });
     state.child = child;
-    state.startedAt = Date.now();
     for (const stream of [child.stdout, child.stderr]) {
       createInterface({ input: stream }).on("line", (line) => {
         const out = stream === child.stdout ? process.stdout : process.stderr;
-        out.write(`[${program.name}] ${redact(line)}\n`);
+        out.write(`[${program.name}] ${redactLine(line, secrets)}\n`);
       });
     }
     // A spawn error (for example a missing setpriv) never fires "exit"; count
