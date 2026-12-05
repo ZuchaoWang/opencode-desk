@@ -168,12 +168,30 @@ describe("layerEnv", () => {
       "XDG_DATA_HOME",
       "XDG_STATE_HOME",
       "XDG_CACHE_HOME",
+      "XDG_RUNTIME_DIR",
+      "TMPDIR",
       "OPENCODE_PASSWORD",
       "OPENCODE_DISABLE_AUTOUPDATE",
       "PATH",
       "LANG",
     ])
       expect(RESERVED_NAMES).toContain(name);
+  });
+
+  it("keeps the account's runtime directory over both files and reports each attempt", () => {
+    const { env, reserved } = layerEnv(
+      { ...base, XDG_RUNTIME_DIR: "/run/user/1002", TMPDIR: "/run/user/1002" },
+      [
+        { file: image, entries: [{ name: "TMPDIR", value: "/tmp" }] },
+        { file: user, entries: [{ name: "XDG_RUNTIME_DIR", value: "/elsewhere" }] },
+      ],
+    );
+    expect(env.XDG_RUNTIME_DIR).toBe("/run/user/1002");
+    expect(env.TMPDIR).toBe("/run/user/1002");
+    expect(reserved).toEqual([
+      { file: image, name: "TMPDIR" },
+      { file: user, name: "XDG_RUNTIME_DIR" },
+    ]);
   });
 });
 

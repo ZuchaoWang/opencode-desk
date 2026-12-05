@@ -17,13 +17,18 @@
 // that program, and file values whose name carries key, token, secret, or
 // password are redacted from anything the child prints.
 //
+// Each OpenCode server also runs with a runtime directory of its own,
+// /run/user/<uid>, as XDG_RUNTIME_DIR and TMPDIR: the tools an agent runs keep
+// fixed-name state under the temp directory, and one /tmp shared by two
+// accounts made the second one fail.
+//
 // Restart policy: a program that exits within the startup window counts one
 // startup failure; after MAX_STARTUP_FAILURES consecutive startup failures it
 // is marked failed and not started again. A program that exits after the
 // startup window is always restarted. When the backend is marked failed the
 // supervisor exits non-zero so Docker's restart policy restarts the container.
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { chmodSync, chownSync, mkdirSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { credentialValues, layerEnv, parseEnvFile, redactLine } from "./opencode-env.mjs";
 
@@ -31,12 +36,33 @@ const APP = "/opt/opencode-desk";
 // The image's own variables, layered under each user's env file; both are
 // read at every launch of an OpenCode server.
 const IMAGE_ENV_FILE = `${APP}/docker/runtime.env`;
+// Each account's runtime directory, where the XDG base directory
+// specification puts files that need not outlive a login. It is that
+// server's XDG_RUNTIME_DIR and TMPDIR, and every tool the agent runs inherits
+// both: tools keep fixed-name state under the temp directory (playwright-cli
+// its socket directory and one file per page), and with one /tmp for two
+// accounts the second one met the first one's files and failed with EACCES.
+// The parent is root's, so no account can create or swap an entry there
+// before the supervisor does; nothing below the directory is ever chowned,
+// because the account may replace anything inside it with a link.
+const RUNTIME_ROOT = "/run/user";
 const STARTUP_WINDOW_MS = 30_000;
 const MAX_STARTUP_FAILURES = 5;
 const RESTART_DELAY_MS = 1_000;
 const STOP_GRACE_MS = 10_000;
 
 const log = (message) => process.stdout.write(`[supervisor] ${message}\n`);
+
+// Makes an account's runtime directory: owned by the account and closed to
+// every other. Called at every launch, since a new container starts without
+// it. Throws when the directory cannot be made.
+function ensureRuntimeDir(uid) {
+  const dir = `${RUNTIME_ROOT}/${uid}`;
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  chownSync(dir, uid, uid);
+  chmodSync(dir, 0o700);
+  return dir;
+}
 
 function programsFromEnv() {
   const users = JSON.parse(process.env.DESK_USERS_JSON ?? '{ "users": [] }');
@@ -76,11 +102,13 @@ function programsFromEnv() {
       continue;
     }
     const home = `/home/user-${user.id}`;
+    const runtimeDir = `${RUNTIME_ROOT}/${user.uid}`;
     const url = new URL(user.opencodeUrl);
     const port = url.port || "80";
     list.push({
       name: `opencode-${user.id}`,
       critical: false,
+      runtimeUid: user.uid,
       command: "setpriv",
       args: [
         `--reuid=${user.uid}`,
@@ -100,6 +128,8 @@ function programsFromEnv() {
         XDG_DATA_HOME: `${home}/.local/share`,
         XDG_STATE_HOME: `${home}/.local/state`,
         XDG_CACHE_HOME: `${home}/.cache`,
+        XDG_RUNTIME_DIR: runtimeDir,
+        TMPDIR: runtimeDir,
         OPENCODE_PASSWORD: password,
         OPENCODE_DISABLE_AUTOUPDATE: "1",
       },
@@ -148,6 +178,15 @@ class Supervisor {
     if (this.stopping || state.failed) return;
     state.timer = null;
     state.startedAt = Date.now();
+    // The runtime directory comes first: the environment below names it.
+    if (program.runtimeUid !== undefined) {
+      try {
+        ensureRuntimeDir(program.runtimeUid);
+      } catch (error) {
+        this.#onExit(program, null, null, `cannot prepare the runtime directory: ${error.message}`);
+        return;
+      }
+    }
     // The child's environment: the supervisor's own variables, then the env
     // files under them, the image's runtime.env first and the user's
     // opencode-env over it. Both are read at every launch, so a change

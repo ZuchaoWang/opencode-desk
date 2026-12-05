@@ -137,6 +137,18 @@ exec_as() { # exec_as <user> <shell command> — fails, with the output on stder
 exec_as_out() { # exec_as_out <user> <shell command> — prints the command's stdout
   sudo -n docker exec "$NAME" runuser -u "$1" -- sh -c "$2"
 }
+server_env_exec() { # server_env_exec <user> <port> <command...> — runs the command as the account in the environment of that account's OpenCode server, which only that account can read
+  sudo -n docker exec -i -u "$1" "$NAME" bash -c '
+    p=""
+    for d in /proc/[0-9]*; do
+      if tr "\0" " " 2>/dev/null < "$d/cmdline" | grep -q "^opencode serve.*--port $1"; then p="$d"; break; fi
+    done
+    [ -n "$p" ] || { echo "no OpenCode server listens on port $1" >&2; exit 1; }
+    while IFS= read -r -d "" line; do export "$line"; done < "$p/environ"
+    shift
+    exec "$@"
+  ' bash "$2" "${@:3}"
+}
 api() { # api <method> <path> [curl args...]
   local method="$1" path="$2"; shift 2
   curl -s -X "$method" "http://127.0.0.1:$PORT$path" "$@"
@@ -159,11 +171,11 @@ api GET /api/health | grep -q '"ok"' || fail "backend did not answer /api/health
 
 # --- 1b. the research runtime ----------------------------------------------------
 # The image carries the runtime the document- and data-producing skills call;
-# checked here as user-01, the account every user's commands run under. The
-# browser CLIs themselves (a real headless page load through playwright-cli
-# and chrome-devtools) are verified by hand on the built image, not here: they
-# reach the network and depend on external sites, which is slow and flaky for
-# a packaged-deployment check.
+# checked here as user-01, the account every user's commands run under.
+# playwright-cli opening a page is checked in 3d, on about:blank. A real page
+# load through chrome-devtools is verified by hand on the built image, not
+# here: it reaches the network and depends on external sites, which is slow
+# and flaky for a packaged-deployment check.
 check "the pinned Python packages import as user-01" exec_as user-01 'python3 -c "import numpy, pandas, scipy, matplotlib, statsmodels, pingouin, pymupdf, markitdown, openpyxl, docx, pptx, reportlab, seaborn, plotly"'
 check "the document tools answer as user-01" exec_as user-01 'pandoc --version >/dev/null && pdftoppm -v >/dev/null 2>&1 && qpdf --version >/dev/null && tesseract --version >/dev/null'
 check "the baked browser builds and the puppeteer path exist" sudo -n docker exec "$NAME" sh -c '
@@ -173,8 +185,8 @@ check "the baked browser builds and the puppeteer path exist" sudo -n docker exe
   [ -x /opt/google/chrome/chrome ] || exit 1'
 # The global npm modules are reachable only through NODE_PATH, which nothing
 # sets until the supervisor loads docker/runtime.env; the positive check reads
-# the file the way that loader will.
-check "the npm globals require with NODE_PATH from runtime.env" exec_as user-01 '. /opt/opencode-desk/docker/runtime.env && node -e "require(\"pptxgenjs\"); require(\"docx\")"'
+# the file the way that loader will, with its variables in the environment.
+check "the npm globals require with NODE_PATH from runtime.env" exec_as user-01 'set -a; . /opt/opencode-desk/docker/runtime.env; set +a; node -e "require(\"pptxgenjs\"); require(\"docx\")"'
 check_fails "the npm globals do not resolve without NODE_PATH" exec_as user-01 'unset NODE_PATH; node -e "require(\"pptxgenjs\")"'
 
 # --- 2. accounts, groups, and permissions -----------------------------------------
@@ -372,6 +384,37 @@ if [ -n "$IMAGE_ENV_KEY" ]; then
 else
   fail "no variable name could be read from the image's runtime.env; cannot check the user's override"
 fi
+
+# --- 3d. one runtime directory per account ---------------------------------------
+# The tools an agent runs keep fixed-name state under the temp directory:
+# playwright-cli puts its socket directory and one file per page there. With
+# the container's /tmp shared by both accounts, the second one to run it met
+# the first one's files and failed with EACCES (found on a staging copy with
+# two accounts, 2026-12-05). Each server now runs with a directory of its own
+# as XDG_RUNTIME_DIR and TMPDIR. about:blank needs no network.
+for id in 01 02; do
+  port=$((4095 + 10#$id))
+  check "user-$id opens a browser with playwright-cli in its server's environment" \
+    server_env_exec "user-$id" "$port" playwright-cli open about:blank
+  server_env_exec "user-$id" "$port" playwright-cli close-all >/dev/null
+done
+check "user-01 writes into its temp directory" \
+  server_env_exec user-01 4096 sh -c 'echo "a note of user-01" > "$TMPDIR/desk-private-note"'
+for id in 01 02; do
+  uid=$((1000 + 10#$id))
+  other=$([ "$id" = 01 ] && echo 02 || echo 01)
+  check "user-$id's server runs with /run/user/$uid as its runtime and temp directory" \
+    server_env_exec "user-$id" "$((4095 + 10#$id))" sh -c \
+      '[ "$XDG_RUNTIME_DIR" = "/run/user/$(id -u)" ] && [ "$TMPDIR" = "/run/user/$(id -u)" ]'
+  check "the directory belongs to user-$id alone and is no link" sudo -n docker exec "$NAME" sh -c \
+    "test \"\$(stat -c %u:%g:%a /run/user/$uid)\" = $uid:$uid:700 && test -d /run/user/$uid && test ! -L /run/user/$uid"
+  check_fails "user-$other cannot look into user-$id's runtime directory" \
+    server_env_exec "user-$other" "$((4095 + 10#$other))" ls "/run/user/$uid"
+  check_fails "the backend cannot look into user-$id's runtime directory" exec_as desk "ls /run/user/$uid"
+done
+check_fails "user-02 cannot read what user-01 left in its temp directory" \
+  server_env_exec user-02 4097 cat /run/user/1001/desk-private-note
+server_env_exec user-01 4096 rm -f /run/user/1001/desk-private-note
 
 # --- 4. the backend API end to end ---------------------------------------------------------
 TOKEN_01="$(api POST /api/auth/login -H 'content-type: application/json' -d '{"username":"alice","password":"test-pass-01"}' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
