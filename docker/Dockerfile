@@ -11,7 +11,9 @@
 # PIP_INDEX_URL does the same for the Python package index of the research
 # runtime, for hosts where the default index is slow or blocked:
 #   docker compose build --build-arg PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
-# Both are empty by default: the build then uses the default registries.
+# Compose also reads both from the environment or from a .env file beside
+# compose.yaml. Both are empty by default: the build then uses the default
+# registries.
 ARG BASE_IMAGE=node:24-bookworm-slim
 FROM ${BASE_IMAGE}
 
