@@ -16,7 +16,7 @@ Current stage: **implemented** against the pinned OpenCode 2.4.3. The frontend, 
 
 Ordered; each step may change the docs that follow it.
 
-1. **Acceptance check** of the running deployment on a clean host, using [architecture §7.2](../implementation/architecture.md#72-packaged-deployment-as-verified) as the checklist. Done once, on 2026-12-06, on the host that runs the deployment: the packaged checks, the end-to-end suite, and checks of the live interface over HTTPS passed. Run it again on the next clean host and after a change to the image.
+1. **Acceptance check** of the running deployment on a clean host, using [architecture §7.2](../implementation/architecture.md#72-packaged-deployment-as-verified) as the checklist. The first run, on 2026-12-06 on the host that runs the deployment, passed every technical check: the packaged checks, the end-to-end suite, and checks of the live interface over HTTPS. It returned FAIL on one item outside the product, the provider credentials that the deploying agent had printed into its own session log, so a second run waits for their rotation. Run the check again on the next clean host and after a change to the image.
 2. **Fix or accept the smaller findings in §4** before the first release.
 3. **Track the [compatibility items](../implementation/architecture.md#71-native-integration)** that 2.4.3 left open (retries, credential reload, event replay, queued messages across a crash) and re-verify everything in §7.1 whenever the OpenCode pin changes.
 
