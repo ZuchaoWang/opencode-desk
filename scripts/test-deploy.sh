@@ -188,6 +188,10 @@ check "the baked browser builds and the puppeteer path exist" sudo -n docker exe
 # the file the way that loader will, with its variables in the environment.
 check "the npm globals require with NODE_PATH from runtime.env" exec_as user-01 'set -a; . /opt/opencode-desk/docker/runtime.env; set +a; node -e "require(\"pptxgenjs\"); require(\"docx\")"'
 check_fails "the npm globals do not resolve without NODE_PATH" exec_as user-01 'unset NODE_PATH; node -e "require(\"pptxgenjs\")"'
+# The build checks the pinned release by running it as root, and OpenCode
+# creates its default temp directory, /tmp/opencode, at start: left in the
+# image it is root's, and no account could write into it.
+check "no root-owned OpenCode temp directory is left in the image" sudo -n docker exec "$NAME" test ! -e /tmp/opencode
 
 # --- 2. accounts, groups, and permissions -----------------------------------------
 check "desk is uid 1000 gid 1000" sudo -n docker exec "$NAME" sh -c 'test "$(id -u desk)" = 1000 && test "$(id -g desk)" = 1000'

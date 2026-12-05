@@ -132,7 +132,6 @@ RUN npm ci --omit=dev --workspace @desk/contract --workspace @desk/backend \
 COPY shared/dist shared/dist
 COPY backend/dist backend/dist
 COPY frontend/dist frontend/dist
-COPY docker docker
 
 # The pinned OpenCode release. Its npm package ships the native binary through
 # platform-specific optional dependencies, and its postinstall script selects
@@ -140,10 +139,19 @@ COPY docker docker
 # it runs. npm 11 does not run the install script of a global package unless it
 # is allow-listed, so the script is run explicitly here; without it the
 # package's default binary is used, which fails to start on a host without AVX2.
+# The version check runs the release as root, which leaves its default temp
+# directory, /tmp/opencode, behind in the image: root's, so no account could
+# write into it. It is removed here. At run time each server has a directory
+# of its own (docker/supervisor.mjs).
 RUN npm install -g @opencode/cli@2.4.3 --no-audit --no-fund \
   && node "$(npm root -g)/@opencode/cli/postinstall.mjs" \
   && npm cache clean --force \
-  && opencode --version
+  && opencode --version \
+  && rm -rf /tmp/opencode
+
+# The image's own files come last, below the layers that download: a change to
+# a script or to runtime.env then rebuilds none of them.
+COPY docker docker
 
 # Application configuration is bind-mounted read-only at /etc/opencode-desk
 # (root:desk, 0750 / 0640 on the host). Previews live under /tmp/opencode-desk.
