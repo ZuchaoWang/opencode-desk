@@ -1,5 +1,5 @@
 import { type ConversationSeed, deskEnv, seedLongConversation } from "./fixtures";
-import { control, expect, login, openConversation, sendDraft, test } from "./helpers";
+import { control, expect, login, openConversation, sendDraft, sentPrompt, test } from "./helpers";
 
 // A conversation whose stored history is longer than one page of the pinned
 // OpenCode server (50 messages): Desk reads every page, so the conversation
@@ -40,31 +40,39 @@ test.describe("a long conversation", () => {
     await login(page, env);
     await openConversation(page, env, seed.project, seed.id);
 
+    // Unique in the conversation, so that a repeated run (repeat-each) does
+    // not find the prompt and the tool row of the run before it.
+    const repeat = test.info().repeatEachIndex;
+    const prompt =
+      repeat === 0
+        ? "Does the tool row survive the reload?"
+        : `Does it survive the reload, run ${repeat}?`;
+    const tool = repeat === 0 ? "read" : `read-run-${repeat}`;
+
     // A turn whose tool runs long enough to survive a reload.
     await control(env.mocks.demo, "script", {
       sessionId: seed.id,
       steps: [
         { type: "text", text: "Working on it now." },
-        { type: "tool", name: "read", durationMs: 6_000 },
+        { type: "tool", name: tool, durationMs: 6_000 },
       ],
     });
-    const prompt = "Does the tool row survive the reload?";
     await sendDraft(page, prompt);
-    await expect(page.getByText(prompt)).toBeVisible();
+    await expect(sentPrompt(page, prompt)).toBeVisible();
 
     // One second in, the tool is the turn's present state; the reload reads
     // the conversation whole, prompt and running row included.
     await page.waitForTimeout(1_000);
     await page.reload();
     await expect(page.getByText("Connected").first()).toBeVisible();
-    await expect(page.getByText(prompt)).toBeVisible();
+    await expect(sentPrompt(page, prompt)).toBeVisible();
     const runningRow = page.locator('[data-status="running"]').filter({
-      hasText: "read",
+      hasText: tool,
     });
     await expect(runningRow).toBeVisible();
     // The row is the running state of the same tool: it completes.
-    await expect(page.locator('[data-status="completed"]').filter({ hasText: "read" })).toBeVisible(
-      { timeout: 15_000 },
-    );
+    await expect(page.locator('[data-status="completed"]').filter({ hasText: tool })).toBeVisible({
+      timeout: 15_000,
+    });
   });
 });

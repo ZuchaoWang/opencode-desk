@@ -1,5 +1,5 @@
 import { deskEnv } from "./fixtures";
-import { expect, login, openConversation, sendDraft, test } from "./helpers";
+import { expect, login, openConversation, sendDraft, sentPrompt, test } from "./helpers";
 
 test.describe("the first send from New Chat", () => {
   test("creates the conversation, navigates, and streams the reply", async ({ page }) => {
@@ -12,7 +12,7 @@ test.describe("the first send from New Chat", () => {
     await sendDraft(page, "Summarize the glucose log");
     // The client id becomes the conversation route; the page moves there.
     await expect(page).toHaveURL(/#\/projects\/default\/chats\/ses_[A-Za-z0-9]{8,64}$/);
-    await expect(page.getByText("Summarize the glucose log")).toBeVisible();
+    await expect(sentPrompt(page, "Summarize the glucose log")).toBeVisible();
     // The scripted reply streams in.
     await expect(page.getByText("Mock reply from the scripted turn.")).toBeVisible({
       timeout: 15_000,

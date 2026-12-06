@@ -224,8 +224,22 @@ export function composer(page: Page): ReturnType<Page["getByLabel"]> {
   return page.getByLabel("Message", { exact: true });
 }
 
-/** Sends a draft through the composer and waits for the send to be accepted. */
+/** Types a draft into the composer and presses Enter. The draft stays in the
+ *  composer until the server has accepted the message, so a test that looks
+ *  for the sent text looks with `sentPrompt`, not on the whole page. */
 export async function sendDraft(page: Page, text: string): Promise<void> {
   await composer(page).fill(text);
   await composer(page).press("Enter");
+}
+
+/**
+ * A prompt the user sent, where the transcript shows it. A search of the whole
+ * page for the text matches the composer as well while it still holds the
+ * draft: on a loaded host that was a strict-mode violation in the
+ * long-conversation spec, and with the composer alone it passed without the
+ * transcript showing the prompt.
+ */
+export function sentPrompt(page: Page, text: string): Locator {
+  const pattern = new RegExp(`^${text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`);
+  return page.locator('[class*="userMessage"]').filter({ hasText: pattern });
 }
