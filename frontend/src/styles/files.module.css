@@ -60,7 +60,7 @@
   background: var(--desk-bg-soft);
 }
 
-.tree {
+.treeScroll {
   flex: none;
   margin-bottom: 16px;
 }
@@ -331,7 +331,7 @@
   /* Preview replaces the browser: tree, header, and note step aside; the back
      button appears in the preview header. */
   .files[data-preview-open] .folderTitle,
-  .files[data-preview-open] .tree,
+  .files[data-preview-open] .treeScroll,
   .files[data-preview-open] .previewLabel,
   .files[data-preview-open] .note {
     display: none;
@@ -343,5 +343,38 @@
 
   .files[data-preview-open] .previewBack {
     display: inline-flex;
+  }
+}
+
+@media (min-width: 768px) {
+  /* The panel's body does not scroll as a whole: the tree region fills it
+     without a preview, and with one open it keeps at most half the height
+     (never under 120 px) while the preview section takes the rest. Both
+     regions scroll inside themselves. */
+  .treeScroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+  }
+
+  .files[data-preview-open] .treeScroll {
+    flex: 0 1 auto;
+    max-height: max(50%, 120px);
+  }
+
+  .previewSection {
+    flex: 1 1 0;
+    min-height: 0;
+  }
+
+  .previewSection .previewBox {
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+
+  .previewBody {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
   }
 }

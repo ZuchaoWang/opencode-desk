@@ -50,6 +50,17 @@
   overflow: auto;
 }
 
+@media (min-width: 768px) {
+  /* The body is a column that the Files view fills exactly: the tree and the
+     preview scroll inside themselves, so the body never scrolls for them.
+     The Status list keeps the body's own scroll for its overflow. */
+  .body {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+}
+
 .preview {
   display: flex;
   flex-direction: column;
