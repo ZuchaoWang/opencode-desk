@@ -10,13 +10,45 @@ import { apiGet, control, expect, login, openConversation, sendDraft, test } fro
 const WORDS = Array.from({ length: 130 }, (_, index) => `idea${index + 1}`);
 const FIRST_HUNDRED = WORDS.slice(0, 100).join(" ");
 
-// The spec's own idle conversation: every assertion is about this test's
-// turn alone, and a conversation Desk cannot delete never collects another
-// test's blocks. Ids follow the contract: `ses_` and at least eight
+// The spec's own idle conversation, one per test: every assertion is about
+// this test's turn alone. Ids follow the contract: `ses_` and at least eight
 // characters. The mock accepts a shorter one, and the project's list then
 // fails for it.
+//
+// Desk cannot delete a conversation, so each one is removed from the mock
+// after its test. Left in, they stay in the Diabetes research project, whose
+// conversation count the sidebar specs pin and whose five newest
+// conversations they list. A turn a failed test left running is given time
+// to end first, so that no event of a deleted session follows it.
+let own: string | null = null;
+
+async function awaitQuiet(env: DeskEnv, id: string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const session = await control<{ messages: Array<{ type: string }> } | null>(
+      env.mocks.demo,
+      "session",
+      { id },
+    );
+    if (session === null || session.messages.at(-1)?.type === "idle") return;
+    if (Date.now() > deadline) return;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+test.afterEach(async () => {
+  const id = own;
+  own = null;
+  if (id === null) return;
+  const env = await deskEnv();
+  await awaitQuiet(env, id);
+  const existing = await control<{ id: string } | null>(env.mocks.demo, "session", { id });
+  if (existing !== null) await control(env.mocks.demo, "deleteSession", { id });
+});
+
 async function ownConversation(env: DeskEnv, id: string): Promise<ConversationSeed> {
   const seed = { id, title: "Progress check", project: env.projects.diabetes };
+  own = id;
   const existing = await control<{ id: string } | null>(env.mocks.demo, "session", { id });
   if (existing === null) {
     await control(env.mocks.demo, "seed", {
