@@ -157,7 +157,7 @@ See [file operations](#71-files).
 
 ### 4.8 Status
 
-The execution view for the open conversation: the primary agent, its subagents, and when the conversation was last active. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
+The execution view for the open conversation: the primary agent, its subagents, and the conversation's first and last activity. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
 
 The contents are in §7.2.
 
