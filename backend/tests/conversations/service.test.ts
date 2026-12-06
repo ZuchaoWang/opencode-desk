@@ -205,6 +205,9 @@ describe("ConversationService", () => {
     expect(idle.startedAt).toBeNull();
     expect(idle.messages.map((message) => message.role)).toEqual(["user", "assistant", "notice"]);
     conversationSchema.parse(idle);
+    // The record names when the conversation was created and last updated.
+    expect(idle.createdAt).toBe(session.time.created);
+    expect(idle.updatedAt).toBe(session.time.updated);
 
     // A running turn with a queued second message and a pending form.
     s.mock.control.setBehavior("ses_detail001", () => new Promise(() => {}));

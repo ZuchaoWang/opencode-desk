@@ -56,6 +56,8 @@ describe("turn ends", () => {
         state: "running",
         outcome: null,
         startedAt: 1000,
+        createdAt: 1000,
+        updatedAt: 1000,
         messages: [],
         forms: [],
         subagents: [],

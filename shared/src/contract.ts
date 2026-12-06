@@ -189,6 +189,15 @@ export const conversationsResponseSchema = z.object({
 });
 
 export const textPartSchema = z.object({ type: z.literal("text"), text: z.string() });
+// The model's reasoning as OpenCode stored it, whole once the part ended. It
+// is the one content besides reply text that the contract carries; tool
+// arguments and tool output stay out.
+export const reasoningPartSchema = z.object({
+  type: z.literal("reasoning"),
+  text: z.string(),
+  startedAt: z.number().int().nonnegative(),
+  completedAt: z.number().int().nonnegative().nullable(),
+});
 export const toolPartSchema = z.object({
   type: z.literal("tool"),
   id: z.string().min(1),
@@ -197,7 +206,11 @@ export const toolPartSchema = z.object({
   startedAt: z.number().int().nonnegative(),
   completedAt: z.number().int().nonnegative().nullable(),
 });
-export const messagePartSchema = z.discriminatedUnion("type", [textPartSchema, toolPartSchema]);
+export const messagePartSchema = z.discriminatedUnion("type", [
+  textPartSchema,
+  reasoningPartSchema,
+  toolPartSchema,
+]);
 export type MessagePart = z.infer<typeof messagePartSchema>;
 
 export const userMessageSchema = z.object({
@@ -279,6 +292,10 @@ export const conversationSchema = z.object({
   outcome: turnOutcomeSchema.nullable(),
   // Start of the active turn in epoch milliseconds; null when idle.
   startedAt: z.number().int().nonnegative().nullable(),
+  // When OpenCode created the conversation and when it last changed, in epoch
+  // milliseconds.
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
   messages: z.array(messageSchema),
   forms: z.array(formSchema),
   subagents: z.array(subagentSchema),

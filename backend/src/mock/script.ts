@@ -1,10 +1,11 @@
 // The scripted turn runner. A prompt on an idle session starts an async
 // runner that executes the session's ScriptStep sequence against a running
 // assistant message, emitting the matching native events along the way.
-// Text steps stream deltas, tool steps settle after their duration, form
-// steps pause until a reply arrives, child steps run a nested session, and
-// an "end" step (or the end of the script) writes the idle record the way a
-// native turn ends. Queued inbox items are delivered in order afterwards.
+// Text and reasoning steps stream deltas, tool steps settle after their
+// duration, form steps pause until a reply arrives, child steps run a nested
+// session, and an "end" step (or the end of the script) writes the idle
+// record the way a native turn ends. Queued inbox items are delivered in
+// order afterwards.
 import type { InboxUser, NativeFormField, NativeMessage } from "../opencode/shapes.js";
 import { defaultScript } from "./scenarios.js";
 import {
@@ -22,6 +23,7 @@ export type PromptBehavior = (sessionId: string) => Promise<void> | void;
 
 export type ScriptStep =
   | { type: "text"; text: string; chunkSize?: number; delayMs?: number }
+  | { type: "reasoning"; text: string; chunkSize?: number; delayMs?: number }
   | { type: "tool"; name: string; durationMs?: number; status?: "completed" | "error" }
   | { type: "form"; title: string; fields: NativeFormField[] }
   | { type: "child"; title: string; script: ScriptStep[] }
@@ -29,6 +31,11 @@ export type ScriptStep =
   | { type: "end"; outcome: SessionOutcome; error?: string };
 
 type TextPart = { type: "text"; text: string };
+type ReasoningPart = {
+  type: "reasoning";
+  text: string;
+  time: { created: number; completed?: number };
+};
 type ToolState =
   | { status: "running"; input: Record<string, never>; metadata: Record<string, never> }
   | {
@@ -58,7 +65,7 @@ export type AssistantMessage = {
   time: { created: number; completed?: number };
   agent: string;
   model: { id: string; providerID: string };
-  content: (TextPart | ToolPart)[];
+  content: (TextPart | ReasoningPart | ToolPart)[];
   finish?: "stop" | "error" | "tool-calls";
   cost: number;
   tokens: TokenUsage;
@@ -240,6 +247,10 @@ async function runSteps(
   // the recorded 2.4.3 server counts `ordinal`. A steered delivery starts a
   // new assistant message, so the count restarts with it.
   let ordinal = 0;
+  // Reasoning parts are counted the same way, from 0, by analogy with text:
+  // the recorded schema gives the reasoning events an `ordinal` but not its
+  // rule.
+  let reasoningOrdinal = 0;
   for (const step of steps) {
     if (run.cancelled) return;
     switch (step.type) {
@@ -287,6 +298,47 @@ async function runSteps(
           true,
         );
         ordinal += 1;
+        break;
+      }
+      case "reasoning": {
+        const reasoningID = { sessionID: session.id, assistantMessageID: run.assistant.id };
+        state.emitFor(
+          session,
+          "session.reasoning.started",
+          { ...reasoningID, ordinal: reasoningOrdinal },
+          true,
+        );
+        // Stored like a text part: the part exists from its start with empty
+        // text, and its text is written when the part ends. A turn stopped
+        // in the middle keeps the text so far and no completion time.
+        const part: ReasoningPart = { type: "reasoning", text: "", time: { created: Date.now() } };
+        run.assistant.content.push(part);
+        const chunkSize = Math.max(1, step.chunkSize ?? 12);
+        let buffered = "";
+        for (let offset = 0; offset < step.text.length; offset += chunkSize) {
+          const awake = await sleep(run, step.delayMs ?? 20);
+          if (!awake) {
+            part.text = buffered;
+            return;
+          }
+          const delta = step.text.slice(offset, offset + chunkSize);
+          buffered += delta;
+          state.emitFor(
+            session,
+            "session.reasoning.delta",
+            { ...reasoningID, ordinal: reasoningOrdinal, delta },
+            false,
+          );
+        }
+        part.text = buffered;
+        part.time.completed = Date.now();
+        state.emitFor(
+          session,
+          "session.reasoning.ended",
+          { ...reasoningID, ordinal: reasoningOrdinal, text: buffered },
+          true,
+        );
+        reasoningOrdinal += 1;
         break;
       }
       case "tool": {
@@ -391,8 +443,11 @@ async function runSteps(
     }
     if (run.cancelled) return;
     // Step boundary: steered prompts join before the next model call. The
-    // ordinal restarts with the new assistant message.
-    if (deliverSteerItems(state, session, run) > 0) ordinal = 0;
+    // ordinals restart with the new assistant message.
+    if (deliverSteerItems(state, session, run) > 0) {
+      ordinal = 0;
+      reasoningOrdinal = 0;
+    }
   }
 }
 

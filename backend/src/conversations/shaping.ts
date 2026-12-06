@@ -1,7 +1,8 @@
 // Shaping of native OpenCode records into the browser-facing DTOs of
-// @desk/contract. Pure functions: no I/O, no state. Reasoning text, tool
-// arguments and output, and every field the interface does not show are
-// dropped here, so nothing unexamined crosses to the browser.
+// @desk/contract. Pure functions: no I/O, no state. Tool arguments and
+// output, and every field the interface does not show are dropped here, so
+// nothing unexamined crosses to the browser. The model's reasoning is the
+// one content passed on besides reply text.
 //
 // Ids must already satisfy the contract's patterns and pass through
 // untouched. A non-compliant id is a server fault: the shaper throws so the
@@ -68,6 +69,15 @@ function shapeParts(message: AssistantMessage): MessagePart[] {
   for (const part of message.content) {
     if (part.type === "text") {
       parts.push({ type: "text", text: part.text });
+    } else if (part.type === "reasoning") {
+      // A part that has not ended has no completion time. A part without a
+      // start time of its own begins with its message.
+      parts.push({
+        type: "reasoning",
+        text: part.text ?? "",
+        startedAt: part.time?.created ?? message.time.created,
+        completedAt: part.time?.completed ?? null,
+      });
     } else if (part.type === "tool") {
       const status =
         part.state.status === "completed"
@@ -84,7 +94,6 @@ function shapeParts(message: AssistantMessage): MessagePart[] {
         completedAt: part.time.completed ?? null,
       });
     }
-    // Reasoning parts are recognized and dropped.
   }
   return parts;
 }

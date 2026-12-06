@@ -254,6 +254,24 @@ const EVENT_SHAPES: Record<string, { data: string[]; durable: boolean; location:
     durable: true,
     location: true,
   },
+  // `native` is optional in the recorded schema of reasoning.started and
+  // reasoning.ended. The mock has no provider record to carry, so it emits
+  // the required keys only.
+  "session.reasoning.started": {
+    data: ["assistantMessageID", "ordinal", "sessionID"],
+    durable: true,
+    location: true,
+  },
+  "session.reasoning.delta": {
+    data: ["assistantMessageID", "delta", "ordinal", "sessionID"],
+    durable: false,
+    location: true,
+  },
+  "session.reasoning.ended": {
+    data: ["assistantMessageID", "ordinal", "sessionID", "text"],
+    durable: true,
+    location: true,
+  },
   "session.tool.called": {
     data: ["assistantMessageID", "executed", "id", "input", "sessionID"],
     durable: true,
@@ -490,6 +508,55 @@ test("SIMPLE_REPLY streams deltas into the transcript and ends with a succeeded 
 
   const newestFirst = await api(mock, "GET", "/api/session/ses_chat/message");
   expect(asArray(asRecord(newestFirst.body).data)[0]).toMatchObject({ type: "idle" });
+  checkFrames(events.frames);
+  await events.close();
+});
+
+test("a reasoning step streams reasoning events and stores the part with its times", async () => {
+  const mock = await start();
+  const events = await EventStream.open(mock);
+  await api(mock, "POST", "/api/session", {
+    id: "ses_reason",
+    location: { directory: "/tmp/opencode-mock/reason" },
+  });
+  controlSession(mock, "ses_reason").script([
+    { type: "reasoning", text: "Weigh the options.", chunkSize: 6, delayMs: 5 },
+    { type: "text", text: "Done." },
+  ]);
+  await api(mock, "POST", "/api/session/ses_reason/prompt", { text: "think", delivery: "steer" });
+  await events.waitFor("session.idle", (e) => asRecord(e.data).sessionID === "ses_reason");
+
+  const page = await api(mock, "GET", "/api/session/ses_reason/message?order=asc");
+  const stored = asArray(asRecord(page.body).data)
+    .map(asRecord)
+    .find((message) => message.type === "assistant");
+  nativeMessageSchema.parse(stored);
+  const content = asArray(stored?.content).map(asRecord);
+  expect(content.map((part) => part.type)).toEqual(["reasoning", "text"]);
+  const part = asRecord(content[0]);
+  expect(part.text).toBe("Weigh the options.");
+  const time = asRecord(part.time);
+  expect(typeof time.created).toBe("number");
+  expect(typeof time.completed).toBe("number");
+  expect(time.completed as number).toBeGreaterThanOrEqual(time.created as number);
+
+  const own = (type: string): NativeEvent[] =>
+    events.frames.filter(
+      (e) => e.type === type && asRecord(e.data).assistantMessageID === stored?.id,
+    );
+  expect(own("session.reasoning.started")).toHaveLength(1);
+  expect(own("session.reasoning.ended")).toHaveLength(1);
+  expect(
+    own("session.reasoning.delta")
+      .map((e) => asRecord(e.data).delta)
+      .join(""),
+  ).toBe("Weigh the options.");
+  const ordinals = new Set(
+    ["session.reasoning.started", "session.reasoning.delta", "session.reasoning.ended"].flatMap(
+      (type) => own(type).map((e) => asRecord(e.data).ordinal),
+    ),
+  );
+  expect([...ordinals]).toEqual([0]);
   checkFrames(events.frames);
   await events.close();
 });
@@ -762,6 +829,14 @@ test("every emitted event type matches the recorded 2.4.3 payload shape", async 
   const stopped = await api(mock, "POST", "/api/session/ses_stop/interrupt");
   expect(stopped.body).toEqual({ interrupted: true });
   await events.waitFor("session.execution.interrupted");
+  // session.reasoning.started/delta/ended
+  await api(mock, "POST", "/api/session", { id: "ses_think", location: { directory: dir } });
+  controlSession(mock, "ses_think").script([
+    { type: "reasoning", text: "Weigh the options.", chunkSize: 6, delayMs: 5 },
+    { type: "text", text: "Done." },
+  ]);
+  await api(mock, "POST", "/api/session/ses_think/prompt", { text: "think" });
+  await events.waitFor("session.idle", (e) => asRecord(e.data).sessionID === "ses_think");
   // session.deleted
   mock.control.deleteSession("ses_ok");
   await events.waitFor("session.deleted");

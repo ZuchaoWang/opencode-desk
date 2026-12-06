@@ -43,6 +43,8 @@ function conversation(overrides: Partial<Conversation> = {}): Conversation {
     state: "running",
     outcome: null,
     startedAt: 2000,
+    createdAt: 1000,
+    updatedAt: 2000,
     messages: [userMessage("msg_00000001", "Hello"), assistantMessage("Hi")],
     forms: [],
     subagents: [],

@@ -28,7 +28,7 @@ export function MessageItem({ message }: { message: DeskMessage }) {
             <div key={index} className={styles.markdown}>
               <Markdown>{part.text}</Markdown>
             </div>
-          ) : (
+          ) : part.type === "reasoning" ? null : (
             <ToolRow key={part.id} part={part} />
           ),
         )}

@@ -129,13 +129,21 @@ describe("shapeMessages", () => {
     });
   });
 
-  it("drops reasoning parts and unknown message kinds", () => {
+  it("keeps reasoning parts with their text and times, and drops unknown message kinds", () => {
     const native: NativeMessage[] = [
       user("msg_user0002", "go", 1),
-      assistant("msg_assist02", 2, [{ type: "reasoning" }, { type: "text", text: "answer" }], {
-        completed: 3,
-        finish: "stop",
-      }),
+      assistant(
+        "msg_assist02",
+        2,
+        [
+          { type: "reasoning", text: "Plan.", time: { created: 10, completed: 25 } },
+          { type: "text", text: "answer" },
+        ],
+        {
+          completed: 3,
+          finish: "stop",
+        },
+      ),
       { id: "evt_compact1", type: "compaction" },
     ];
     const { messages } = shapeMessages(native, { running: false });
@@ -143,7 +151,23 @@ describe("shapeMessages", () => {
     const parts = messages.flatMap((message) =>
       message.role === "assistant" ? message.parts : [],
     );
-    expect(parts).toEqual([{ type: "text", text: "answer" }]);
+    expect(parts).toEqual([
+      { type: "reasoning", text: "Plan.", startedAt: 10, completedAt: 25 },
+      { type: "text", text: "answer" },
+    ]);
+    for (const message of messages) messageSchema.parse(message);
+  });
+
+  it("a reasoning part that has not ended starts with its message when it has no time", () => {
+    const native: NativeMessage[] = [
+      user("msg_user0003", "go on", 1),
+      assistant("msg_assist03", 5, [{ type: "reasoning", text: "so far" }]),
+    ];
+    const { messages } = shapeMessages(native, { running: true });
+    const parts = messages.flatMap((message) =>
+      message.role === "assistant" ? message.parts : [],
+    );
+    expect(parts).toEqual([{ type: "reasoning", text: "so far", startedAt: 5, completedAt: null }]);
   });
 
   it("maps tool states and times onto tool parts", () => {

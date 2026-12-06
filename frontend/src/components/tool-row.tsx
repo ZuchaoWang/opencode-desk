@@ -7,8 +7,8 @@ import { formatDuration, formatElapsed } from "../utils/duration";
 
 type ToolPart = Extract<MessagePart, { type: "tool" }>;
 
-// A tool call shows its name, status, and elapsed time. Arguments, output, and
-// reasoning are not part of the contract and have no way to appear here.
+// A tool call shows its name, status, and elapsed time. Arguments and output
+// are not part of the contract and have no way to appear here.
 export function ToolRow({ part }: { part: ToolPart }) {
   const { t } = useTranslation();
   const running = part.status === "running";

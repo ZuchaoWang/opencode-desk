@@ -44,6 +44,8 @@ function conversation(
     state: "running",
     outcome: null,
     startedAt: 2000,
+    createdAt: 1000,
+    updatedAt: 2000,
     messages: [{ id: "msg_hold0001", role: "user", text: "go", createdAt: 1000 }, ...messages],
     forms: [],
     subagents: [],

@@ -60,8 +60,15 @@ const assistantTextPart = z.looseObject({
   type: z.literal("text"),
   text: z.string(),
 });
-// Reasoning is parsed so it can be recognized and dropped; Desk never shows it.
-const assistantReasoningPart = z.looseObject({ type: z.literal("reasoning") });
+// A reasoning part carries its text and its times. Every field but `type` is
+// optional: a part that has just started may hold neither yet, and a part
+// that fails this schema would send its whole message to the catch-all kind
+// below, which drops the message from the transcript.
+const assistantReasoningPart = z.looseObject({
+  type: z.literal("reasoning"),
+  text: z.string().optional(),
+  time: z.looseObject({ created: ms.optional(), completed: ms.optional() }).optional(),
+});
 const toolStateRunning = z.looseObject({ status: z.literal("running") });
 const toolStateStreaming = z.looseObject({ status: z.literal("streaming") });
 const toolStateCompleted = z.looseObject({ status: z.literal("completed") });

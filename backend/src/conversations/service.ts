@@ -251,6 +251,8 @@ export function createConversationService(options: {
           state: running ? "running" : "idle",
           outcome: session.outcome ?? null,
           startedAt: running && lastUser !== undefined ? lastUser.time.created : null,
+          createdAt: session.time.created,
+          updatedAt: session.time.updated,
           messages,
           forms: shapeForms(forms),
           subagents: shapeSubagents(children, active),

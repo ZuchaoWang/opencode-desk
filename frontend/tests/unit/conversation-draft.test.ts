@@ -130,6 +130,8 @@ describe("draft lifecycle with the session", () => {
         state: "idle",
         outcome: null,
         startedAt: 2000,
+        createdAt: 1000,
+        updatedAt: 2000,
         messages: [],
         forms: [],
         subagents: [],
