@@ -541,6 +541,57 @@ async function prepare(): Promise<DeskEnv> {
   return env;
 }
 
+/**
+ * Seeds a conversation whose stored history is longer than one page of the
+ * pinned server (50): 120 messages, 60 user and 60 assistant, every text
+ * unique. It lives in a project of its own, so the canonical projects' seeded
+ * counts stay untouched. Returns the seed the spec opens. Idempotent.
+ */
+export async function seedLongConversation(env: DeskEnv): Promise<ConversationSeed> {
+  const project = "Long history";
+  const response = await fetch(`${env.baseUrl}api/projects`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${env.tokens.demo}` },
+    body: JSON.stringify({ name: project }),
+  });
+  if (!response.ok && response.status !== 409) {
+    throw new Error(`creating the long-history project failed: ${response.status}`);
+  }
+  const seed: ConversationSeed = {
+    id: "ses_longh001",
+    title: "A long conversation",
+    project,
+  };
+  const existing = await control<{ id: string } | null>(env.mocks.demo, "session", {
+    id: seed.id,
+  });
+  if (existing !== null) return seed;
+  await control(env.mocks.demo, "seed", {
+    id: seed.id,
+    directory: env.dirOf("demo", project),
+    title: seed.title,
+  });
+  const messages: unknown[] = [];
+  for (let n = 1; n <= 120; n += 1) {
+    const id = `msg_hist${String(n).padStart(4, "0")}`;
+    const text =
+      n % 2 === 1 ? `question ${n} of one hundred twenty` : `answer ${n} of one hundred twenty`;
+    messages.push(
+      n % 2 === 1
+        ? { id, type: "user", time: { created: 1_000_000 + n }, text }
+        : {
+            id,
+            type: "assistant",
+            time: { created: 1_000_000 + n, completed: 1_000_100 + n },
+            content: [{ type: "text", text }],
+            finish: "stop",
+          },
+    );
+  }
+  await control(env.mocks.demo, "seedMessages", { sessionId: seed.id, messages });
+  return seed;
+}
+
 let prepared: Promise<DeskEnv> | null = null;
 
 /** The canonical dataset, seeded once per suite run. */

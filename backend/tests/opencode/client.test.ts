@@ -2,7 +2,7 @@ import { Buffer } from "node:buffer";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { OpenCodeClient } from "../../src/opencode/client.js";
+import { MAX_MESSAGE_PAGES, OpenCodeClient } from "../../src/opencode/client.js";
 
 interface RecordedRequest {
   method: string;
@@ -64,6 +64,39 @@ const json = (res: import("node:http").ServerResponse, status: number, body: unk
   res.end(JSON.stringify(body));
 };
 
+// --- message paging -------------------------------------------------------------
+
+// A stored user message, the way the native list carries one.
+const storedMessage = (n: number): unknown => ({
+  id: `msg_${String(n).padStart(8, "0")}`,
+  type: "user",
+  time: { created: n },
+  text: `stored ${n}`,
+});
+
+const storedRange = (from: number, to: number): unknown[] =>
+  Array.from({ length: to - from + 1 }, (_, index) => storedMessage(from + index));
+
+type StubPage = { data?: unknown[]; next?: string | null; status?: number };
+
+// A responder that answers one canned page per request in order; the last
+// entry repeats, so a conversation that never ends can outlast the page cap.
+function pageResponder(pages: StubPage[]): void {
+  let at = 0;
+  respond = (_req, res) => {
+    const page = pages[Math.min(at, pages.length - 1)];
+    at += 1;
+    if (page === undefined) throw new Error("no canned page");
+    if (page.status !== undefined) {
+      return json(res, page.status, { _tag: "InjectedError", message: "page failed" });
+    }
+    json(res, 200, { data: page.data ?? [], cursor: { previous: null, next: page.next ?? null } });
+  };
+}
+
+const queryOf = (recorded: RecordedRequest): URLSearchParams =>
+  new URLSearchParams(recorded.url.split("?")[1] ?? "");
+
 beforeEach(() => {
   requests = [];
   respond = (_req, res) => json(res, 404, { _tag: "NotFoundError", message: "unmatched" });
@@ -86,7 +119,7 @@ describe("OpenCodeClient", () => {
         ],
         ["/api/session/ses_abcdefgh", { data: session }],
         [
-          "/api/session/ses_abcdefgh/message?order=asc",
+          "/api/session/ses_abcdefgh/message?order=asc&limit=200",
           { data: [], cursor: { previous: null, next: null } },
         ],
         [
@@ -120,7 +153,7 @@ describe("OpenCodeClient", () => {
     });
     expect(filtered.cursor.next).toBe("c2");
     expect((await c.getSession("ses_abcdefgh")).title).toBe("Research plan");
-    expect((await c.listMessages("ses_abcdefgh", "asc")).data).toEqual([]);
+    expect(await c.listMessages("ses_abcdefgh", "asc")).toEqual([]);
     expect(await c.getMessage("ses_abcdefgh", "msg_abcdefgh")).toMatchObject({
       id: "msg_abcdefgh",
     });
@@ -135,7 +168,7 @@ describe("OpenCodeClient", () => {
       "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null",
       "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null&search=plan&limit=20&order=asc&cursor=c1",
       "/api/session/ses_abcdefgh",
-      "/api/session/ses_abcdefgh/message?order=asc",
+      "/api/session/ses_abcdefgh/message?order=asc&limit=200",
       "/api/session/ses_abcdefgh/message/msg_abcdefgh",
       "/api/session/ses_abcdefgh/form",
       "/api/session/ses_abcdefgh/inbox",
@@ -273,5 +306,59 @@ describe("OpenCodeClient", () => {
     expect(first.done).toBe(false);
     await stream.return(undefined);
     expect(requests[0]?.url).toBe("/api/event?types=session.updated&types=session.idle");
+  });
+
+  it("listMessages reads every page of a conversation, oldest first", async () => {
+    pageResponder([
+      { data: storedRange(1, 200), next: "c2+/==" },
+      { data: storedRange(201, 400), next: "c3End=" },
+      { data: storedRange(401, 450), next: "tail" },
+    ]);
+    const messages = await client().listMessages("ses_1", "asc");
+    expect(messages).toHaveLength(450);
+    expect(messages[0]?.id).toBe("msg_00000001");
+    expect(messages.at(-1)?.id).toBe("msg_00000450");
+    // The first page carries order and limit; the rest carry the server's own
+    // cursor (base64 can hold `=`, `+`, `/`) and the limit, never order.
+    const queries = requests.map(queryOf);
+    expect(queries.map((query) => query.get("order"))).toEqual(["asc", null, null]);
+    expect(queries.map((query) => query.get("limit"))).toEqual(["200", "200", "200"]);
+    expect(queries[1]?.get("cursor")).toBe("c2+/==");
+    expect(queries[2]?.get("cursor")).toBe("c3End=");
+  });
+
+  it("listMessages ends on a page that is not full and on a missing cursor", async () => {
+    // One full page whose next page is empty: the read asks once more, sees
+    // the empty page, and returns the 200 messages.
+    pageResponder([
+      { data: storedRange(1, 200), next: "p2" },
+      { data: [], next: null },
+    ]);
+    expect(await client().listMessages("ses_1", "asc")).toHaveLength(200);
+    expect(requests).toHaveLength(2);
+
+    // A first page without a next cursor ends the read at once.
+    requests = [];
+    pageResponder([{ data: storedRange(1, 200), next: null }]);
+    expect(await client().listMessages("ses_1", "desc")).toHaveLength(200);
+    expect(requests).toHaveLength(1);
+  });
+
+  it("listMessages fails when a conversation is longer than the page cap", async () => {
+    pageResponder([{ data: storedRange(1, 200), next: "more" }]);
+    await expect(client().listMessages("ses_1", "asc")).rejects.toThrow(
+      /more messages than Desk reads/,
+    );
+    expect(requests).toHaveLength(MAX_MESSAGE_PAGES);
+  });
+
+  it("listMessages fails as a whole when a later page fails", async () => {
+    pageResponder([{ data: storedRange(1, 200), next: "p2" }, { status: 500 }]);
+    await expect(client().listMessages("ses_1", "asc")).rejects.toMatchObject({
+      name: "OpenCodeError",
+      status: 500,
+    });
+    // The caller receives no list: the failure propagates.
+    expect(requests).toHaveLength(2);
   });
 });

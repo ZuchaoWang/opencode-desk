@@ -10,7 +10,6 @@ import {
   type InboxUser,
   inboxItemSchema,
   inboxUserSchema,
-  type MessagesPage,
   messagesPageSchema,
   modelListSchema,
   type NativeEvent,
@@ -29,6 +28,11 @@ import {
 import { parseSseStream } from "./sse.js";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+// Messages per page the client asks for: the pinned server's page maximum.
+const MESSAGES_PER_PAGE = 200;
+// A conversation longer than 500 full pages fails the read instead of
+// opening incomplete: a partial history is the fault this cap removes.
+export const MAX_MESSAGE_PAGES = 500;
 
 const interruptedSchema = z.looseObject({ interrupted: z.boolean() });
 const envelope = <T>(schema: ZodType<T>) => z.looseObject({ data: schema });
@@ -93,14 +97,33 @@ export class OpenCodeClient {
     return (await this.parsed(envelope(sessionInfoSchema), await this.readJson(response))).data;
   }
 
-  async listMessages(id: string, order: "asc" | "desc" = "asc"): Promise<MessagesPage> {
-    const params = new URLSearchParams({ order });
-    return this.parsed(
-      messagesPageSchema,
-      await this.readJson(
-        await this.request(`/api/session/${encodeURIComponent(id)}/message?${params}`),
-      ),
-    );
+  // Every stored message of the session, in `order`. The pinned server
+  // answers in pages: the first is asked with `order` and the limit, the rest
+  // with the server's own opaque cursor, which cannot carry `order` too. A
+  // page with fewer messages than the limit, or without a next cursor, ends
+  // the read — the pinned server keeps `cursor.next` a non-empty string even
+  // past the last message, so only the page size can end it there.
+  async listMessages(id: string, order: "asc" | "desc" = "asc"): Promise<NativeMessage[]> {
+    const messages: NativeMessage[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < MAX_MESSAGE_PAGES; page += 1) {
+      const params = new URLSearchParams();
+      if (cursor === undefined) params.set("order", order);
+      else params.set("cursor", cursor);
+      params.set("limit", String(MESSAGES_PER_PAGE));
+      const answer = await this.parsed(
+        messagesPageSchema,
+        await this.readJson(
+          await this.request(`/api/session/${encodeURIComponent(id)}/message?${params.toString()}`),
+        ),
+      );
+      messages.push(...answer.data);
+      if (answer.data.length < MESSAGES_PER_PAGE) return messages;
+      const next = answer.cursor.next;
+      if (next === null || next.length === 0) return messages;
+      cursor = next;
+    }
+    throw new Error("a conversation holds more messages than Desk reads");
   }
 
   // Child sessions of one parent (`parentID = chatId`); root listings always

@@ -682,14 +682,17 @@ export class EventsHub {
     // from the entry alone, as the streaming reply it is.
     let listed: NativeMessage[] = [];
     try {
-      listed = (await stream.client.listMessages(nativeSessionID, "asc")).data;
+      // Newest first: the first user message and the first assistant message
+      // of the read are the conversation's last ones, on any length of
+      // history — an oldest-first page would name the oldest ones.
+      listed = await stream.client.listMessages(nativeSessionID, "desc");
     } catch {
       listed = [];
     }
     if (this.closed) return;
     const running = stream.running.has(nativeSessionID);
     const conversationId = sessionId(nativeSessionID);
-    const lastUser = listed.findLast((message) => message.type === "user");
+    const lastUser = listed.find((message) => message.type === "user");
     if (lastUser !== undefined) {
       const shaped = shapeMessages([lastUser], { running });
       const message = shaped.messages[0];
@@ -697,7 +700,7 @@ export class EventsHub {
         this.emit(stream, { type: "message.updated", conversationId, message });
       }
     }
-    const lastAssistant = listed.findLast((message) => message.type === "assistant");
+    const lastAssistant = listed.find((message) => message.type === "assistant");
     if (lastAssistant !== undefined) {
       const shaped = shapeMessages([lastAssistant], { running });
       const message = shaped.messages[0];

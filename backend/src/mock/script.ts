@@ -210,10 +210,13 @@ function deliverSteerItems(state: MockState, session: MockSession, run: TurnRun)
     const finished = run.assistant;
     finished.time.completed = Date.now();
     finished.finish = "tool-calls";
+    // Stored with the delivery time: the transcript joins a message when it
+    // is delivered, so the stored times keep the transcript's order (the
+    // message list endpoint answers ordered by `time.created`).
     session.messages.push({
       id: item.id,
       type: "user",
-      time: { created: item.time.created },
+      time: { created: Date.now() },
       text: item.payload.text,
     });
     session.time.updated = Date.now();
@@ -565,10 +568,12 @@ export function deliverNext(state: MockState, session: MockSession): void {
     { sessionID: session.id, inboxID: item.id },
     true,
   );
+  // Stored with the delivery time, like the steered delivery above, so the
+  // stored times keep the transcript's order.
   session.messages.push({
     id: item.id,
     type: "user",
-    time: { created: item.time.created },
+    time: { created: Date.now() },
     text: item.payload.text,
   });
   session.time.updated = Date.now();

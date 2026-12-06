@@ -278,6 +278,54 @@ describe("ConversationService", () => {
     });
   });
 
+  it("a conversation longer than one page returns every message", async () => {
+    const s = await setup();
+    const dir = s.aliceCtx.projectDir("Lab");
+    s.mock.control.seed({ id: "ses_long0001", directory: dir, title: "Long" });
+    const session = mockSession(s.mock, "ses_long0001");
+    // 120 stored messages, alternating user and assistant, all older than
+    // the turn below: one page of the pinned server holds 50.
+    for (let n = 1; n <= 120; n += 1) {
+      const id = `msg_long${String(n).padStart(4, "0")}`;
+      if (n % 2 === 1) {
+        session.addMessage({
+          id,
+          type: "user",
+          time: { created: 1_000 + n },
+          text: `question ${n}`,
+        });
+      } else {
+        session.addMessage({
+          id,
+          type: "assistant",
+          time: { created: 1_000 + n, completed: 1_100 + n },
+          content: [{ type: "text", text: `answer ${n}` }],
+          finish: "stop",
+        });
+      }
+    }
+    // A hanging turn makes the conversation run on top of the long history.
+    s.mock.control.setBehavior("ses_long0001", () => new Promise(() => {}));
+    await awaitReady(s.conversations, s.aliceCtx);
+    await s.conversations.send(s.aliceCtx, "Lab", "ses_long0001", {
+      text: "the newest question",
+      clientMessageId: "msg_latenew1",
+    });
+
+    const conversation = await s.conversations.get(s.aliceCtx, "Lab", "ses_long0001");
+    // The whole stored history plus the live user message and the running reply.
+    expect(conversation.messages).toHaveLength(122);
+    expect(conversation.messages[0]).toMatchObject({ role: "user", text: "question 1" });
+    expect(conversation.messages[119]).toMatchObject({ role: "assistant", id: "msg_long0120" });
+    const lastUser = conversation.messages.findLast((message) => message.role === "user");
+    expect(lastUser).toMatchObject({ id: "msg_latenew1" });
+    const live = session.messages.find((message) => message.id === "msg_latenew1");
+    // startedAt names the newest user message while the turn runs.
+    expect(live?.type).toBe("user");
+    expect(conversation.startedAt).toBe(live?.type === "user" ? live.time.created : undefined);
+    conversationSchema.parse(conversation);
+  });
+
   it("sendFirst creates the session in the project, is idempotent, and invalidates the list cache", async () => {
     const s = await setup();
     await awaitReady(s.conversations, s.aliceCtx);
