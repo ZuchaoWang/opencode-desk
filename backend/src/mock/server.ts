@@ -272,9 +272,10 @@ async function handleSessionRoutes(
 // Paged the way the pinned 2.4.3 server answers: 50 stored messages per page
 // by default, 200 at most, the next page asked for with the server's own
 // opaque cursor, which cannot be combined with `order`. A page holds every
-// stored kind, the kinds Desk drops included, ordered by `time.created` with
-// ties by id. A read ends on a page with fewer messages than the limit, and
-// both cursors stay strings even past the last message.
+// stored kind, the kinds Desk drops included. The mock orders them by
+// `time.created`; ties keep storage order, which is the transcript's order. A
+// read ends on a page with fewer messages than the limit, and both cursors
+// stay strings even past the last message.
 
 const MESSAGE_PAGE_DEFAULT = 50;
 const MESSAGE_PAGE_MAX = 200;
