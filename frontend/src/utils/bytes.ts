@@ -3,8 +3,7 @@
 
 export function formatBytes(size: number | null): string {
   if (size === null) return "";
-  if (size < 1024) return `${size} B`;
-  const units = ["KB", "MB", "GB", "TB"] as const;
+  const units = ["B", "KB", "MB", "GB", "TB"] as const;
   let value = size;
   let unit = 0;
   while (value >= 1024 && unit < units.length - 1) {

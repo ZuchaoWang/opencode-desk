@@ -55,6 +55,20 @@ test.describe("the file browser", () => {
     await expect(fileRow(page, "uploaded.txt")).toHaveCount(1);
   });
 
+  test("a row shows the size in the unit that matches the file", async ({ page }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    // 12 KiB, as the mockup's row shows it. A label one unit too high would
+    // read "12 MB", a size a user on mobile data would not download.
+    await page
+      .locator('input[type="file"]')
+      .setInputFiles([
+        { name: "twelve-kb.txt", mimeType: "text/plain", buffer: Buffer.alloc(12 * 1024, "a") },
+      ]);
+    await expect(fileRow(page, "twelve-kb.txt")).toContainText("12 KB");
+  });
+
   test("the new-folder dialog takes focus, Escape creates nothing, and Create gives focus back", async ({
     page,
   }) => {
