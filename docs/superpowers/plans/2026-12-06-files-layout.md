@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Note of 2026-12-07, after the plan was carried out.** The plan is kept as it was written; two of its statements were corrected afterwards, and [UI design](../../project/ui_design.md#47-files) and the decision of that day in [Status](../../project/status.md#3-decisions) hold the rule. The file browser has no minimum height: the "120 px" below was a cap, written in the style sheet as `max-height: max(50%, 120px)`, never a minimum, and the sixth acceptance run looked for it in vain. Where the height runs out the browser gives way first. And the browser and the open file share the panel only in a window at least 768 px wide and 560 px high; in every other window the open file has the panel to itself, with **Back**, because in a window 375 px high the split left it 24 px and put a PDF's page buttons below the window.
+
 **Goal:** The Files view shows more files in the same space, keeps the open file in a fixed area beside the browser, and keeps the PDF page buttons in view.
 
 **Architecture:** Layout only, in the Files view's components and their CSS modules. The side panel's body stops scrolling as a whole on desktop: the file browser and the preview become two regions that each scroll inside themselves. The PDF pager sticks to the bottom of the preview's scroll area. Mobile keeps its behaviour, where a preview replaces the browser.
