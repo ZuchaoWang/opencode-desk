@@ -290,8 +290,8 @@ PRIMARY AGENT
 ● Idle
 
 ACTIVITY
-First activity        26 Nov 2026, 15:06
-Last activity          6 Dec 2026, 23:11
+First activity        3 Dec 2026, 14:02
+Last activity         3 Dec 2026, 14:25
 ```
 
 While a turn runs, the last activity follows what the page shows; when the turn ends, the time is OpenCode's.

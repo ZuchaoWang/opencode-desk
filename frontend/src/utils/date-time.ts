@@ -1,7 +1,7 @@
 import type { Language } from "../i18n";
 
-// A moment of a conversation in the browser's time zone: "6 Dec 2026, 23:11"
-// in English and "2026年12月6日 23:11" in Chinese.
+// A moment of a conversation in the browser's time zone: "3 Dec 2026, 14:25"
+// in English and "2026年12月3日 14:25" in Chinese.
 const options: Intl.DateTimeFormatOptions = {
   day: "numeric",
   month: "short",
