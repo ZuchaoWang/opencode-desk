@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { deskEnv } from "./fixtures";
+import { type DeskEnv, deskEnv } from "./fixtures";
 import {
   CONSOLE_RESOURCE,
   control,
@@ -385,10 +385,10 @@ test.describe("a file that has no preview kind", () => {
 // set or conversation list is touched: the tree needs more rows than the
 // capped region can show.
 test.describe("a preview and the browser share the panel", () => {
-  test("with a preview open the browser takes at most half the panel and the two scroll on their own", async ({
-    page,
-  }) => {
-    const env = await deskEnv();
+  // Seeds the shared-panel project and session, then opens the preview of
+  // `open-me.txt` at the current viewport. Idempotent: the session check and
+  // the identical rewrite make a second call a no-op.
+  async function openSharedPreview(page: Page, env: DeskEnv): Promise<void> {
     const project = "Shared panel";
     const created = await page.request.post(`${env.baseUrl}api/projects`, {
       headers: { "content-type": "application/json", authorization: `Bearer ${env.tokens.demo}` },
@@ -426,6 +426,13 @@ test.describe("a preview and the browser share the panel", () => {
 
     await openFile(page, "open-me.txt");
     await expect(page.getByText("The file whose preview stays in view.")).toBeVisible();
+  }
+
+  test("with a preview open the browser takes at most half the panel and the two scroll on their own", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await openSharedPreview(page, env);
 
     const tree = page.locator('[class*="treeScroll"]');
     const preview = page.locator('[class*="previewBody"]');
@@ -456,5 +463,21 @@ test.describe("a preview and the browser share the panel", () => {
     const panelBox = await panel.boundingBox();
     if (treeBox === null || panelBox === null) throw new Error("a region had no box");
     expect(treeBox.height).toBeGreaterThan(panelBox.height * 0.5);
+  });
+
+  test("at a short desktop viewport the tree keeps a usable minimum and the preview the rest", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await openSharedPreview(page, env);
+
+    const tree = page.locator('[class*="treeScroll"]');
+    const panel = page.locator("#side-panel-body");
+    const [t, b] = await Promise.all([tree.boundingBox(), panel.boundingBox()]);
+    if (t === null || b === null) throw new Error("a region had no box");
+    // At most half the body, and never squeezed below the usable minimum.
+    expect(t.height).toBeLessThanOrEqual(b.height * 0.5 + 1);
+    expect(t.height).toBeGreaterThanOrEqual(120);
   });
 });
