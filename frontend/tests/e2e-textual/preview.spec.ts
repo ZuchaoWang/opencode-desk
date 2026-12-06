@@ -1,9 +1,10 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { deskEnv } from "./fixtures";
+import { type DeskEnv, deskEnv } from "./fixtures";
 import {
   CONSOLE_RESOURCE,
+  control,
   expect,
   fileRow,
   fixtureBytes,
@@ -107,6 +108,44 @@ test.describe("the file preview", () => {
     await expect(page.getByText("Page 3 of 3")).toBeVisible();
     await expect(page.getByRole("button", { name: "Next page" })).toBeDisabled();
     await page.getByRole("button", { name: "Previous page" }).click();
+    await expect(page.getByText("Page 2 of 3")).toBeVisible();
+  });
+
+  test("the PDF page buttons stay in view while a tall page scrolls", async ({ page }) => {
+    const env = await deskEnv();
+    await openFile(page, env.files.pdf);
+    const body = page.locator('[class*="previewBody"]');
+    const next = page.getByRole("button", { name: "Next page" });
+    // The page must be taller than the preview body, or there is nothing to
+    // scroll and the rule holds trivially.
+    const canvas = page.locator('[class*="previewCanvas"]');
+    await expect(canvas).toBeVisible({ timeout: 20_000 });
+    // pdf.js sizes the canvas when it renders the page; the empty element is
+    // visible before that at its default 300×150.
+    await expect
+      .poll(
+        async () => {
+          const [canvasBox, bodyBox] = await Promise.all([
+            canvas.boundingBox(),
+            body.boundingBox(),
+          ]);
+          if (canvasBox === null || bodyBox === null) return -1;
+          return canvasBox.height - bodyBox.height;
+        },
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThan(0);
+    const visible = async (): Promise<boolean> => {
+      const [b, n] = await Promise.all([body.boundingBox(), next.boundingBox()]);
+      if (b === null || n === null) throw new Error("a region had no box");
+      return n.y >= b.y - 1 && n.y + n.height <= b.y + b.height + 1;
+    };
+    expect(await visible()).toBe(true);
+    await body.evaluate((el) => {
+      el.scrollTop = el.scrollHeight / 2;
+    });
+    expect(await visible()).toBe(true);
+    await next.click();
     await expect(page.getByText("Page 2 of 3")).toBeVisible();
   });
 
@@ -339,5 +378,106 @@ test.describe("a file that has no preview kind", () => {
     await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
     await expect(bodyLoader).toHaveCount(0);
     await expect(download).toBeVisible();
+  });
+});
+
+// A project and a session of this spec's own, so no fixture project's file
+// set or conversation list is touched: the tree needs more rows than the
+// capped region can show.
+test.describe("a preview and the browser share the panel", () => {
+  // Seeds the shared-panel project and session, then opens the preview of
+  // `open-me.txt` at the current viewport. Idempotent: the session check and
+  // the identical rewrite make a second call a no-op.
+  async function openSharedPreview(page: Page, env: DeskEnv): Promise<void> {
+    const project = "Shared panel";
+    const created = await page.request.post(`${env.baseUrl}api/projects`, {
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.tokens.demo}` },
+      data: { name: project },
+    });
+    if (!created.ok() && created.status() !== 409) {
+      throw new Error(`creating the project failed: ${created.status()}`);
+    }
+    const chatId = "ses_sharep01";
+    const dir = env.dirOf("demo", project);
+    const seeded = await control<{ id: string } | null>(env.mocks.demo, "session", {
+      id: chatId,
+    });
+    if (seeded === null) {
+      await control(env.mocks.demo, "seed", { id: chatId, directory: dir, title: "Shared panel" });
+    }
+    const names = Array.from(
+      { length: 40 },
+      (_, index) => `tree-file-${String(index + 1).padStart(2, "0")}.txt`,
+    );
+    names.push("open-me.txt");
+    await Promise.all(
+      names.map((name, index) =>
+        writeFile(
+          join(dir, name),
+          index === names.length - 1 ? "The file whose preview stays in view.\n" : "Tree filler.\n",
+          "utf8",
+        ),
+      ),
+    );
+
+    await login(page, env);
+    await openConversation(page, env, project, chatId);
+    await expect(fileRow(page, "tree-file-01.txt")).toBeVisible();
+
+    await openFile(page, "open-me.txt");
+    await expect(page.getByText("The file whose preview stays in view.")).toBeVisible();
+  }
+
+  test("with a preview open the browser takes at most half the panel and the two scroll on their own", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await openSharedPreview(page, env);
+
+    const tree = page.locator('[class*="treeScroll"]');
+    const preview = page.locator('[class*="previewBody"]');
+    // The panel's body carries a stable id: `[class*="body"]` would also
+    // match the transcript's own body beside the panel on desktop.
+    const panel = page.locator("#side-panel-body");
+    const [t, p, b] = await Promise.all([
+      tree.boundingBox(),
+      preview.boundingBox(),
+      panel.boundingBox(),
+    ]);
+    if (t === null || p === null || b === null) throw new Error("a region had no box");
+    expect(t.height).toBeLessThanOrEqual(b.height * 0.5 + 1);
+    expect(p.y).toBeGreaterThanOrEqual(t.y + t.height - 1);
+    expect(p.y + p.height).toBeLessThanOrEqual(b.y + b.height + 1);
+    // 41 rows cannot fit the capped region: the tree scrolls inside itself.
+    expect(await tree.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+    // Scrolling the tree to its end does not move the preview.
+    await tree.evaluate((el) => {
+      el.scrollTop = el.scrollHeight;
+    });
+    expect((await preview.boundingBox())?.y).toBe(p.y);
+
+    // Back to the plain files view: the tree takes the panel again.
+    await page.getByRole("tab", { name: "Files" }).click();
+    await expect(page.locator('[class*="previewBox"]')).toHaveCount(0);
+    const treeBox = await tree.boundingBox();
+    const panelBox = await panel.boundingBox();
+    if (treeBox === null || panelBox === null) throw new Error("a region had no box");
+    expect(treeBox.height).toBeGreaterThan(panelBox.height * 0.5);
+  });
+
+  test("at a short desktop viewport the tree keeps a usable minimum and the preview the rest", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await page.setViewportSize({ width: 1280, height: 600 });
+    await openSharedPreview(page, env);
+
+    const tree = page.locator('[class*="treeScroll"]');
+    const panel = page.locator("#side-panel-body");
+    const [t, b] = await Promise.all([tree.boundingBox(), panel.boundingBox()]);
+    if (t === null || b === null) throw new Error("a region had no box");
+    // At most half the body, and never squeezed below the usable minimum.
+    expect(t.height).toBeLessThanOrEqual(b.height * 0.5 + 1);
+    expect(t.height).toBeGreaterThanOrEqual(120);
   });
 });

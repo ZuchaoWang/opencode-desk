@@ -56,6 +56,30 @@ test.describe("mobile", () => {
     await expect(fileRow(page, env.files.csv)).toBeVisible();
   });
 
+  test("the PDF pager is visible without scrolling and Back stays reachable", async ({ page }) => {
+    const env = await deskEnv();
+    const seed = env.conversations.survey;
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+    const nav = page.getByRole("navigation", { name: "Conversation views" });
+    await nav.getByRole("link", { name: "Files" }).click();
+
+    await openFile(page, env.files.pdf);
+    await expect(page.getByText("Page 1 of 3")).toBeVisible({ timeout: 20_000 });
+    const body = page.locator('[class*="previewBody"]');
+    const next = page.getByRole("button", { name: "Next page" });
+    const [b, n] = await Promise.all([body.boundingBox(), next.boundingBox()]);
+    if (b === null || n === null) throw new Error("a region had no box");
+    expect(n.y).toBeGreaterThanOrEqual(b.y - 1);
+    expect(n.y + n.height).toBeLessThanOrEqual(b.y + b.height + 1);
+
+    await next.click();
+    await expect(page.getByText("Page 2 of 3")).toBeVisible();
+    await page.getByRole("button", { name: "Back to files" }).click();
+    await expect(page).toHaveURL(new RegExp(`chats/${seed.id}/files$`));
+    await expect(fileRow(page, env.files.csv)).toBeVisible();
+  });
+
   test("the header's back action returns Home", async ({ page }) => {
     const env = await deskEnv();
     const seed = env.conversations.survey;

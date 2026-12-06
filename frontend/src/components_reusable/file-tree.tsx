@@ -208,7 +208,7 @@ export function FileTree({ projectId, selectedPath, onOpen, onPreviewPathChanged
   };
 
   return (
-    <div className={styles.tree}>
+    <div className={styles.treeScroll}>
       <DirNode
         projectId={projectId}
         path=""
