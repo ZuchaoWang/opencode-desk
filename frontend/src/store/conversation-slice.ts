@@ -7,6 +7,7 @@ import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import { signOut } from "./auth-slice";
 import { handleEvent } from "./connection-slice";
 import { sessionExpired } from "./session";
+import { changeTimeOf } from "./thinking";
 
 export interface ConversationState {
   byId: Record<string, Conversation>;
@@ -31,6 +32,10 @@ export interface ConversationState {
   // removal, or the slice's reset — never by time; the value records the
   // hold's begin and is not read for an expiry.
   holdsPieces: Record<string, number>;
+  // When the page last applied a change to a conversation, by id: a message
+  // snapshot, a text piece, or a read. The thinking line counts from it while
+  // a turn runs and shows nothing new.
+  lastChangeAt: Record<string, number>;
 }
 
 export const initialConversationState: ConversationState = {
@@ -41,6 +46,7 @@ export const initialConversationState: ConversationState = {
   filesVersions: {},
   turnEnds: 0,
   holdsPieces: {},
+  lastChangeAt: {},
 };
 
 // Where an unsent draft lives: with the conversation it was typed in, or with
@@ -126,6 +132,7 @@ function applyMessage(
 ): void {
   const conversation = state.byId[update.conversationId];
   if (conversation === undefined) return;
+  state.lastChangeAt[update.conversationId] = Date.now();
   // The first assistant snapshot the page applies ends the hold: every such
   // snapshot carries the hub's text, so the pieces held while it travelled
   // are in it.
@@ -192,6 +199,7 @@ function applyTextDelta(
       state: "streaming",
       error: null,
     });
+    state.lastChangeAt[update.conversationId] = Date.now();
     return;
   }
   if (message.role !== "assistant") return;
@@ -202,12 +210,14 @@ function applyTextDelta(
   const lastPart = message.parts.at(-1);
   if (lastPart !== undefined && lastPart.type === "text") lastPart.text += update.delta;
   else message.parts.push({ type: "text", text: update.delta });
+  state.lastChangeAt[update.conversationId] = Date.now();
 }
 
 function removeConversation(state: ConversationState, id: string): void {
   delete state.byId[id];
   delete state.summaries[id];
   delete state.holdsPieces[id];
+  delete state.lastChangeAt[id];
   if (state.openId === id) state.openId = null;
 }
 
@@ -290,6 +300,7 @@ const conversationSlice = createSlice({
       const stored = joinLoaded(state.byId[action.payload.id], action.payload);
       state.byId[action.payload.id] = stored;
       state.summaries[action.payload.id] = summaryOf(stored);
+      state.lastChangeAt[action.payload.id] = changeTimeOf(stored, Date.now());
       // A running answer whose record the page did not move past begins the
       // piece hold: its streaming part is stored empty or behind the stream,
       // and a piece would show a middle of the reply until the copy's
