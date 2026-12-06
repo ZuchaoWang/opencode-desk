@@ -33,8 +33,8 @@ export interface ConversationState {
   // hold's begin and is not read for an expiry.
   holdsPieces: Record<string, number>;
   // When the page last applied a change to a conversation, by id: a message
-  // snapshot, a text piece, or a read. The thinking line counts from it while
-  // a turn runs and shows nothing new.
+  // snapshot, a text piece (markChanged), or a read (changeTimeOf). The
+  // thinking line counts from it while a turn runs and shows nothing new.
   lastChangeAt: Record<string, number>;
 }
 
@@ -126,13 +126,23 @@ function applySummary(state: ConversationState, summary: ConversationSummary): v
   }
 }
 
+// A change the page applied: it dates the thinking line, and it moves the
+// record's last activity until the next read brings the server's. The
+// browser's clock can be behind the server's, so the time never moves
+// backwards.
+function markChanged(state: ConversationState, conversation: Conversation): void {
+  const now = Date.now();
+  state.lastChangeAt[conversation.id] = now;
+  conversation.updatedAt = Math.max(conversation.updatedAt, now);
+}
+
 function applyMessage(
   state: ConversationState,
   update: { conversationId: string; message: Conversation["messages"][number] },
 ): void {
   const conversation = state.byId[update.conversationId];
   if (conversation === undefined) return;
-  state.lastChangeAt[update.conversationId] = Date.now();
+  markChanged(state, conversation);
   // The first assistant snapshot the page applies ends the hold: every such
   // snapshot carries the hub's text, so the pieces held while it travelled
   // are in it.
@@ -199,7 +209,7 @@ function applyTextDelta(
       state: "streaming",
       error: null,
     });
-    state.lastChangeAt[update.conversationId] = Date.now();
+    markChanged(state, conversation);
     return;
   }
   if (message.role !== "assistant") return;
@@ -210,7 +220,7 @@ function applyTextDelta(
   const lastPart = message.parts.at(-1);
   if (lastPart !== undefined && lastPart.type === "text") lastPart.text += update.delta;
   else message.parts.push({ type: "text", text: update.delta });
-  state.lastChangeAt[update.conversationId] = Date.now();
+  markChanged(state, conversation);
 }
 
 function removeConversation(state: ConversationState, id: string): void {

@@ -51,6 +51,7 @@ export function ChatView({ projectId, chatId }: ChatViewProps) {
     <div className={styles.body}>
       <Transcript
         key={current?.id ?? "new-chat"}
+        chatId={current?.id ?? null}
         messages={current?.messages ?? []}
         forms={current?.forms ?? []}
         onReply={conversation.replyForm}

@@ -8,11 +8,14 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type BrowserContext, chromium, type Page } from "@playwright/test";
 import { type DeskEnv, deskEnv } from "../e2e-textual/fixtures";
+import { control } from "../e2e-textual/helpers";
 
 interface Capture {
   state: string;
   file: string;
   run: (page: Page, env: DeskEnv, mobile: boolean) => Promise<void>;
+  // Runs after the screenshot: undoes what the capture changed in the dataset.
+  after?: (page: Page, env: DeskEnv) => Promise<void>;
 }
 
 /** On mobile the files list lives behind the bottom navigation, not a side panel. */
@@ -49,6 +52,60 @@ async function settle(page: Page): Promise<void> {
     document.fonts.ready.then(() => new Promise((resolve) => setTimeout(resolve, 400))),
   );
 }
+
+/** The progress captures' own conversation; removed again after the last of them. */
+async function progressConversation(env: DeskEnv): Promise<{ id: string; project: string }> {
+  const seed = { id: "ses_progress1", project: env.projects.diabetes };
+  const existing = await control<{ id: string } | null>(env.mocks.demo, "session", { id: seed.id });
+  if (existing === null) {
+    await control(env.mocks.demo, "seed", {
+      id: seed.id,
+      directory: env.dirOf("demo", seed.project),
+      title: "What the survey supports",
+    });
+  }
+  return seed;
+}
+
+/** Starts a turn through the Desk API, the way the textual fixtures do. */
+async function promptViaApi(
+  env: DeskEnv,
+  seed: { id: string; project: string },
+  text: string,
+  clientMessageId: string,
+): Promise<void> {
+  const response = await fetch(
+    `${env.baseUrl}api/projects/${encodeURIComponent(seed.project)}/conversations/${seed.id}/messages`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.tokens.demo}` },
+      body: JSON.stringify({ text, clientMessageId }),
+    },
+  );
+  if (!response.ok) throw new Error(`prompt for ${seed.id} failed: ${response.status}`);
+}
+
+/** Waits until `turns` turns of the conversation have ended in the mock. */
+async function waitForTurnsEnded(env: DeskEnv, id: string, turns: number): Promise<void> {
+  const deadline = Date.now() + 20_000;
+  for (;;) {
+    const session = await control<{ messages: Array<{ type: string }> } | null>(
+      env.mocks.demo,
+      "session",
+      { id },
+    );
+    const messages = session?.messages ?? [];
+    const ended = messages.filter((message) => message.type === "idle").length;
+    if (messages.at(-1)?.type === "idle" && ended >= turns) return;
+    if (Date.now() > deadline) throw new Error(`the turns of ${id} did not end`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+// Long enough that the transcript shows the first hundred words, the
+// ellipsis, and the link to the whole text.
+const REASONING_SHOWN =
+  "The user wants to know what the survey data can support. Before writing a word I should look at the table itself: how many visits it holds, which columns are complete, and whether the units are stated anywhere. It lists site, visit, subject, arm, glucose, weight, blood pressure, steps and sleep for a few visits at two sites, with two subjects in the drug arm and one in the placebo arm. Counts that small cannot carry an inferential claim, however tidy the numbers look, so the honest answer describes the columns and names the two comparisons that a reader could check by eye. I will read the file first to confirm its shape, then write the description and say plainly which questions the data cannot answer: anything about adherence over time, and anything about differences between arms.";
 
 const captures: Capture[] = [
   {
@@ -198,6 +255,75 @@ const captures: Capture[] = [
       await page.locator('h1[class*="title"]').waitFor();
     },
   },
+  // The three progress captures share one conversation and run in this order.
+  {
+    state: "conversation-thinking",
+    file: "13-conversation-thinking.png",
+    run: async (page, env) => {
+      const seed = await progressConversation(env);
+      await openConversation(page, env, seed.id, seed.project);
+      // A turn that shows nothing of its own for a while.
+      await control(env.mocks.demo, "script", {
+        sessionId: seed.id,
+        steps: [
+          { type: "wait", ms: 2500 },
+          {
+            type: "text",
+            text: "The table is small; I will describe it before I compare anything.",
+          },
+        ],
+      });
+      await promptViaApi(env, seed, "What can the survey data support?", "msg_progress1");
+      await page.locator("[data-thinking]").waitFor({ timeout: 15_000 });
+    },
+  },
+  {
+    state: "conversation-reasoning",
+    file: "14-conversation-reasoning.png",
+    run: async (page, env) => {
+      // The page is still on the conversation; let the first turn end there.
+      await page
+        .getByText("The table is small; I will describe it before I compare anything.")
+        .waitFor({ timeout: 20_000 });
+      const seed = { id: "ses_progress1", project: env.projects.diabetes };
+      await control(env.mocks.demo, "script", {
+        sessionId: seed.id,
+        steps: [
+          { type: "reasoning", text: REASONING_SHOWN, chunkSize: 24, delayMs: 2 },
+          { type: "tool", name: "read", durationMs: 200 },
+          { type: "tool", name: "bash", durationMs: 200 },
+          {
+            type: "text",
+            text: "The table holds four visits at two sites. It can support a description of the columns and the two by-eye comparisons below; it cannot support a claim about adherence over time or about differences between arms.",
+          },
+        ],
+      });
+      await promptViaApi(env, seed, "Go ahead.", "msg_progress2");
+      await waitForTurnsEnded(env, seed.id, 2);
+      await page
+        .getByText("The table holds four visits at two sites.")
+        .waitFor({ timeout: 20_000 });
+    },
+  },
+  {
+    state: "status",
+    file: "15-status.png",
+    run: async (page, _env, mobile) => {
+      if (mobile) {
+        await page
+          .getByRole("navigation", { name: "Conversation views" })
+          .getByRole("link", { name: "Status" })
+          .click();
+      } else {
+        await page.getByRole("tab", { name: "Status" }).click();
+      }
+      await page.getByText("First activity").waitFor();
+    },
+    // The dataset is canonical again for the next viewport.
+    after: async (_page, env) => {
+      await control(env.mocks.demo, "deleteSession", { id: "ses_progress1" });
+    },
+  },
 ];
 
 async function captureViewport(
@@ -219,6 +345,7 @@ async function captureViewport(
       const file = `${name}-${capture.file}`;
       await page.screenshot({ path: join(outDir, file), fullPage: false });
       manifest.push({ state: capture.state, viewport: name, file });
+      if (capture.after !== undefined) await capture.after(page, env);
     }
   } finally {
     await context.close();

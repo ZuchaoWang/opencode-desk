@@ -3,13 +3,15 @@ import { useTranslation } from "../hooks/use-language";
 import { useNow } from "../hooks/use-now";
 import { useAppSelector } from "../store";
 import styles from "../styles/conversation.module.css";
+import { formatDateTime } from "../utils/date-time";
 import { formatDuration, formatElapsed } from "../utils/duration";
 
 // The execution view for the open conversation: the primary agent and its
-// subagents, each with a state and an elapsed time. No reasons, prompts, or
-// output — the contract does not carry them.
+// subagents, each with a state and an elapsed time, and when the conversation
+// started and was last active. No reasons, prompts, or output: the contract
+// does not carry them.
 export function StatusPanel({ chatId }: { chatId: string | null }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const conversation = useAppSelector((state) =>
     chatId === null ? undefined : state.conversation.byId[chatId],
   );
@@ -75,6 +77,28 @@ export function StatusPanel({ chatId }: { chatId: string | null }) {
               </div>
             );
           })}
+        </section>
+      )}
+
+      {conversation === undefined ? null : (
+        <section className={styles.statusBox}>
+          <h4 className={styles.statusHeading}>{t("Activity")}</h4>
+          <div className={styles.statusItem}>
+            <div className={styles.statusBody}>
+              <strong>{t("First activity")}</strong>
+            </div>
+            <span className={styles.statusTime}>
+              {formatDateTime(conversation.createdAt, language)}
+            </span>
+          </div>
+          <div className={styles.statusItem}>
+            <div className={styles.statusBody}>
+              <strong>{t("Last activity")}</strong>
+            </div>
+            <span className={styles.statusTime}>
+              {formatDateTime(conversation.updatedAt, language)}
+            </span>
+          </div>
         </section>
       )}
     </div>

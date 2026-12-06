@@ -153,6 +153,46 @@ describe("the time of a conversation's last change", () => {
     expect(state.lastChangeAt[chatId]).toBe(14_000);
   });
 
+  it("moves the record's last activity with each applied change", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    let state = conversationReducer(initialConversationState, loaded(conversation()));
+    expect(state.byId[chatId]?.updatedAt).toBe(2000);
+    vi.setSystemTime(11_000);
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: assistantMessage([{ type: "text", text: "Hi" }]),
+      }),
+    );
+    expect(state.byId[chatId]?.updatedAt).toBe(11_000);
+    vi.setSystemTime(12_000);
+    state = conversationReducer(
+      state,
+      textDelta({ conversationId: chatId, messageId: assistantId, delta: " there" }),
+    );
+    expect(state.byId[chatId]?.updatedAt).toBe(12_000);
+  });
+
+  it("never moves the record's last activity backwards", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    // The server's clock is ahead of the browser's.
+    let state = conversationReducer(
+      initialConversationState,
+      loaded(conversation({ updatedAt: 20_000 })),
+    );
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: assistantMessage([{ type: "text", text: "Hi" }]),
+      }),
+    );
+    expect(state.byId[chatId]?.updatedAt).toBe(20_000);
+  });
+
   it("is forgotten with the conversation and by a reset", () => {
     vi.useFakeTimers();
     vi.setSystemTime(10_000);

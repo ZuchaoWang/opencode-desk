@@ -1,9 +1,14 @@
 import type { DeskForm, DeskMessage } from "@desk/contract";
 import { Text, Title } from "@mantine/core";
-import { useLayoutEffect, useRef } from "react";
+import { IconLoader2 } from "@tabler/icons-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormAnswer } from "../hooks/use-conversation";
 import { useTranslation } from "../hooks/use-language";
+import { useNow } from "../hooks/use-now";
+import { useAppSelector } from "../store";
+import { THINKING_DELAY_MS, thinkingSince } from "../store/thinking";
 import styles from "../styles/conversation.module.css";
+import { formatDuration } from "../utils/duration";
 import { MessageItem } from "./message-item";
 import { QuestionForm } from "./question-form";
 
@@ -11,17 +16,58 @@ import { QuestionForm } from "./question-form";
 const STICK_THRESHOLD_PX = 48;
 
 export interface TranscriptProps {
+  // The conversation on screen; `null` for New Chat until the first send.
+  chatId: string | null;
   messages: readonly DeskMessage[];
   forms: readonly DeskForm[];
   onReply: (formId: string, answer: FormAnswer) => Promise<{ ok: boolean; message: string }>;
 }
 
+// True once the phase that began at `since` is older than the delay. The
+// transcript re-renders when it turns true, so the view follows the line that
+// appears at its end.
+function useAfterDelay(since: number | null): boolean {
+  const [shownFor, setShownFor] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (since === null) return;
+    const wait = Math.max(0, THINKING_DELAY_MS - (Date.now() - since));
+    const timer = setTimeout(() => setShownFor(since), wait);
+    return () => clearTimeout(timer);
+  }, [since]);
+
+  return since !== null && shownFor === since;
+}
+
+// "Thinking… 23.0s": what the turn shows while nothing else reports its
+// progress. It ticks ten times a second, and only this line re-renders.
+function ThinkingLine({ since }: { since: number }) {
+  const { t } = useTranslation();
+  const now = useNow(true, 100);
+  return (
+    <div className={styles.thinking} data-thinking>
+      <IconLoader2 size={15} className={styles.toolSpin} aria-hidden="true" />
+      {t("Thinking… {duration}", { duration: formatDuration(Math.max(0, now - since)) })}
+    </div>
+  );
+}
+
 // The scrollable transcript. New content scrolls into view only when the user
 // was already at the bottom, so reading an earlier reply is never interrupted.
-export function Transcript({ messages, forms, onReply }: TranscriptProps) {
+export function Transcript({ chatId, messages, forms, onReply }: TranscriptProps) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const conversation = useAppSelector((state) =>
+    chatId === null ? undefined : state.conversation.byId[chatId],
+  );
+  const lastChangeAt = useAppSelector((state) =>
+    chatId === null ? undefined : state.conversation.lastChangeAt[chatId],
+  );
+  const since = conversation === undefined ? null : thinkingSince(conversation, lastChangeAt);
+  const afterDelay = useAfterDelay(since);
+  // A pending question is the turn's progress; the line would contradict it.
+  const thinking = afterDelay && forms.length === 0;
 
   useLayoutEffect(() => {
     const element = scrollRef.current;
@@ -53,6 +99,7 @@ export function Transcript({ messages, forms, onReply }: TranscriptProps) {
         {messages.map((message) => (
           <MessageItem key={message.id} message={message} />
         ))}
+        {thinking && since !== null ? <ThinkingLine since={since} /> : null}
         {forms.map((form) => (
           <QuestionForm key={form.id} form={form} onReply={onReply} />
         ))}

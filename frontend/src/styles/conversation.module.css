@@ -228,6 +228,54 @@
   }
 }
 
+/* --- reasoning blocks and the thinking line --- */
+
+/* The agent's replies start after its avatar; the thinking line lines up
+   with them. */
+.thread {
+  --response-indent: 41px;
+}
+
+.reasoning {
+  margin: 4px 0;
+  padding: 4px 0 4px 14px;
+  border-left: 2px solid var(--desk-line-soft);
+  color: var(--desk-muted);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.reasoningHeading {
+  margin-bottom: 2px;
+  color: var(--desk-faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.reasoningText {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reasoningToggle {
+  height: auto;
+  margin-top: 4px;
+  padding: 0;
+  font-size: 12px;
+}
+
+.thinking {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 2px 0 26px var(--response-indent);
+  padding: 6px 0 6px 14px;
+  border-left: 2px solid var(--desk-line);
+  color: var(--desk-ink-soft);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
 /* --- turn notices --- */
 
 .turnNotice {
@@ -486,6 +534,10 @@
   .avatar {
     width: 26px;
     height: 26px;
+  }
+
+  .thread {
+    --response-indent: 34px;
   }
 
   .composerWrap {
