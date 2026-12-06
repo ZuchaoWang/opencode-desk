@@ -67,7 +67,14 @@
     'Conversations': '对话',
     'conversations': '个对话',
     'Preview': '预览',
-    'Working': '正在工作',
+    'Thinking': '思考',
+    'Show all': '全部显示',
+    'Show less': '收起',
+    'Activity': '活动',
+    'First activity': '首次活动',
+    'Last activity': '最近活动',
+    '26 Nov 2026, 15:06': '2026年11月26日 15:06',
+    '6 Dec 2026, 23:11': '2026年12月6日 23:11',
     'Today, 10:24 AM': '今天 10:24',
     '12 slides': '12 张幻灯片',
     'Message': '消息',
@@ -335,6 +342,103 @@
     return el('div', 'user', text);
   }
 
+  // --- reasoning blocks ---
+
+  const REASONING_WORDS = 100;
+  const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
+
+  // The first hundred words of a block, with what closes the last one; the
+  // second element says whether words were left out.
+  function previewWords(text) {
+    const segments = [...segmenter.segment(text)];
+    let seen = 0;
+    let stop = -1;
+    for (const [index, entry] of segments.entries()) {
+      if (entry.isWordLike !== true) continue;
+      seen += 1;
+      if (seen === REASONING_WORDS) {
+        stop = index + 1;
+        break;
+      }
+    }
+    if (stop === -1) return [text.trimEnd(), false];
+    let end = segments[stop - 1].index + segments[stop - 1].segment.length;
+    for (const entry of segments.slice(stop)) {
+      if (entry.isWordLike === true || entry.segment.trim() === '') break;
+      end = entry.index + entry.segment.length;
+    }
+    return [text.slice(0, end), /\S/.test(text.slice(end))];
+  }
+
+  // Shows each block of reasoning cut to its first hundred words, or whole
+  // once its link expanded it. The whole text is kept with the element.
+  function applyReasoning(root) {
+    root.querySelectorAll('[data-reasoning-text]').forEach((node) => {
+      if (!node.dataset.full) node.dataset.full = node.textContent;
+      const block = node.closest('[data-reasoning]');
+      const expanded = block.getAttribute('data-expanded') === 'true';
+      const [preview, cut] = previewWords(node.dataset.full);
+      node.textContent = cut && !expanded ? `${preview} …` : node.dataset.full;
+
+      const toggle = block.querySelector('.reasoningtoggle');
+      toggle.dataset.i18n = expanded ? 'Show less' : 'Show all';
+      toggle.textContent = t(toggle.dataset.i18n);
+      toggle.setAttribute('aria-expanded', String(expanded));
+      toggle.classList.toggle('hidden', !cut);
+    });
+  }
+
+  // --- the thinking line ---
+
+  // The line waits this long, so that the pause between two visible steps
+  // does not make it flicker.
+  const THINKING_DELAY = 1000;
+
+  // When the turn on screen began to show nothing, or null when no such turn
+  // runs. The prototype has no replies: such a turn lasts until Stop or until
+  // the user leaves the conversation.
+  let thinkingSince = null;
+  let thinkingTimer = null;
+  // Set by a first send, so that the turn starts once its conversation renders.
+  let startThinking = false;
+
+  function formatThinking(milliseconds) {
+    if (milliseconds < 60000) return `${(milliseconds / 1000).toFixed(1)}s`;
+    const total = Math.floor(milliseconds / 1000);
+    return `${Math.floor(total / 60)}m ${String(total % 60).padStart(2, '0')}s`;
+  }
+
+  // Draws the line at the end of the transcript; true when it was just added.
+  function drawThinking() {
+    if (thinkingSince === null || !inConversation()) return false;
+    const thread = $('#thread');
+    let added = false;
+    if (!thread.querySelector('[data-thinking]')) {
+      if (Date.now() - thinkingSince < THINKING_DELAY) return false;
+      thread.append(template('tpl-thinking'));
+      added = true;
+    }
+    const duration = formatThinking(Math.max(0, Date.now() - thinkingSince));
+    const node = thread.querySelector('[data-thinking-text]');
+    node.textContent = lang === 'zh' ? `思考中… ${duration}` : `Thinking… ${duration}`;
+    return added;
+  }
+
+  function tickThinking() {
+    clearInterval(thinkingTimer);
+    thinkingTimer = null;
+    if (thinkingSince === null || !inConversation()) return;
+    const draw = () => {
+      if (thinkingSince === null || !inConversation()) {
+        clearInterval(thinkingTimer);
+        return;
+      }
+      if (drawThinking()) $('#scroll').scrollTop = $('#scroll').scrollHeight;
+    };
+    draw();
+    thinkingTimer = setInterval(draw, 100);
+  }
+
   function renderThread() {
     const thread = $('#thread');
     thread.replaceChildren();
@@ -354,19 +458,18 @@
     if (view.chat.sample) {
       thread.append(template('tpl-thread-sample'));
       const sample = thread;
-      sample.querySelector('[data-runtime]').textContent = view.chat.stopped
+      thread.querySelector('[data-runtime]').textContent = view.chat.stopped
         ? t('Stopped')
         : `${t('Running')} · 8s`;
-      sample.querySelector('[data-working]').textContent = view.chat.stopped
-        ? t('Stopped')
-        : `◌  ${t('Working')} · 1m 24s`;
     }
 
     for (const message of view.chat.messages) thread.append(userBubble(message));
 
     if (!thread.childElementCount) thread.append(template('tpl-draft'));
     applyLanguage(thread);
+    applyReasoning(thread);
     updateComposerState();
+    tickThinking();
 
     const scroll = $('#scroll');
     scroll.scrollTop = scroll.scrollHeight;
@@ -377,7 +480,8 @@
   }
 
   function isRunning() {
-    return inConversation() && view.chat.sample && !view.chat.stopped;
+    if (!inConversation()) return false;
+    return thinkingSince !== null || (view.chat.sample && !view.chat.stopped);
   }
 
   function updateComposerState() {
@@ -405,6 +509,18 @@
     if (view.project && view.project.id === SAMPLE_PROJECT_ID) {
       files.append(template('tpl-files-sample'));
       applyLanguage(files);
+      // A file's name stays on one line and is cut off with an ellipsis, so
+      // that a long name does not make its row taller.
+      files.querySelectorAll('.filerow[data-path]').forEach((row) => {
+        const text = [...row.childNodes].find(
+          (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
+        );
+        if (!text) return;
+        const [icon, ...name] = text.textContent.split('\u00a0 ');
+        const holder = document.createDocumentFragment();
+        holder.append(`${icon}\u00a0 `, el('span', 'filename', name.join('\u00a0 ').trim()));
+        text.replaceWith(holder);
+      });
       slide = 1;
       const label = files.querySelector('[data-slide]');
       if (label) label.textContent = slideLabel();
@@ -644,6 +760,8 @@
       view.project.expanded = true;
       saveProjects();
       clearDraft();
+      // The route change renders the new conversation: the turn starts there.
+      startThinking = true;
       go(chatPath(view.project, chat));
       return;
     }
@@ -651,6 +769,10 @@
     if (!inConversation()) return;
 
     view.chat.messages.push(text);
+    // The new turn shows nothing until Stop, and the thinking line stands for
+    // it. In the sample conversation a tool call still runs, and its row
+    // reports the turn.
+    if (!(view.chat.sample && !view.chat.stopped)) thinkingSince = Date.now();
     saveProjects();
     clearDraft();
     renderThread();
@@ -660,6 +782,7 @@
 
   function stopRun() {
     if (!inConversation()) return;
+    thinkingSince = null;
     view.chat.stopped = true;
     saveProjects();
     renderThread();
@@ -684,6 +807,11 @@
     'preview-file': (node) => openSelected(node.dataset.path ?? currentPath),
     'open-file': (node) => openSelected(node.dataset.path),
     'toggle-folder': (node) => toggleFolder(node.dataset.folder, node),
+    'toggle-reasoning': (node) => {
+      const block = node.closest('[data-reasoning]');
+      block.setAttribute('data-expanded', String(block.getAttribute('data-expanded') !== 'true'));
+      applyReasoning(block.parentNode);
+    },
     'slide-prev': () => moveSlide(-1),
     'slide-next': () => moveSlide(1),
     'copy-path': () => copyPath(currentPath),
@@ -808,8 +936,15 @@
     const routeKey = route.chat
       ? `${route.project.id}:${route.chat.id}`
       : `${route.kind}:${route.project?.id ?? ''}`;
-    if (lastRouteKey !== null && routeKey !== lastRouteKey) clearDraft();
+    if (lastRouteKey !== null && routeKey !== lastRouteKey) {
+      clearDraft();
+      thinkingSince = null;
+    }
     lastRouteKey = routeKey;
+    if (startThinking) {
+      startThinking = false;
+      thinkingSince = Date.now();
+    }
 
     view = route;
     const app = $('#app');

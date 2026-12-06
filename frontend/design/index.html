@@ -114,7 +114,9 @@
     <section class="route-page" id="routePage" data-testid="app-page"></section>
   </div>
 
-  <!-- Sample conversation, shown for the seeded "Prepare presentation" chat. -->
+  <!-- Sample conversation, shown for the seeded "Prepare presentation" chat:
+       a finished block of reasoning before the tool calls it led to, and a
+       running tool call, which shows its own time. -->
   <template id="tpl-thread-sample">
     <div class="date" data-i18n="Today, 10:24 AM">Today, 10:24 AM</div>
     <div class="user">Create a presentation summarizing recent advances in diabetes treatment, based on the papers in the references folder.</div>
@@ -123,6 +125,11 @@
       <div class="response">
         <div class="who">OpenCode</div>
         <p>I'll review the papers, identify the most important clinical findings, and prepare a concise presentation for a research audience.</p>
+        <div class="reasoning" data-reasoning>
+          <div class="reasoninghead"><span data-i18n="Thinking">Thinking</span> · 33.5s</div>
+          <div class="reasoningtext" data-reasoning-text>The user wants a presentation for a research audience, not a review article, so each slide should carry one finding and the evidence behind it. The references folder holds the papers, so I read them first and pull out the results that changed practice in the last two years. I should separate what the trials showed from what the reviews argue, because the two are easy to mix on a slide. The deck then needs a short method note, so a reader can tell how the studies were chosen. I will also check the journal and the year of each result before it goes on a slide, since an older result stated as new would mislead the room.</div>
+          <button type="button" class="reasoningtoggle" data-action="toggle-reasoning" data-i18n="Show all">Show all</button>
+        </div>
         <div class="activity">
           <div class="tool"><span class="ok">✓</span> Read files <span>1.4s</span></div>
           <div class="tool"><span class="ok">✓</span> Web search <span>4.2s</span></div>
@@ -137,9 +144,14 @@
         <div class="activity">
           <div class="tool"><span class="spin">◌</span> Shell <span data-runtime>Running · 8s</span></div>
         </div>
-        <div class="working" data-working>◌ &nbsp; Working · 1m 24s</div>
       </div>
     </div>
+  </template>
+
+  <!-- The line at the end of the transcript while a turn runs and shows
+       nothing else. The time is filled in as it runs. -->
+  <template id="tpl-thinking">
+    <div class="thinking" data-thinking><span class="spin" aria-hidden="true">◌</span> <span data-thinking-text>Thinking… 0.0s</span></div>
   </template>
 
   <!-- Sample file tree and preview for the seeded project. -->
@@ -149,15 +161,31 @@
       <button type="button" class="upload" data-action="upload">↑ <span data-i18n="Upload">Upload</span></button>
       <input type="file" id="upload" multiple hidden>
     </div>
+    <!-- The tree is capped at half the panel and scrolls on its own; the
+         opened file keeps the area below it, and the page controls of a
+         document stay at the bottom of that area. -->
     <div class="tree">
       <button type="button" class="filerow" data-action="toggle-folder" data-folder="references" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
       <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/clinical-studies.pdf">▤ &nbsp; clinical-studies.pdf <span class="size">2.4 MB</span></button>
       <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/evidence.csv">▤ &nbsp; evidence.csv <span class="size">48 KB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/glp1-outcomes.pdf">▤ &nbsp; glp1-outcomes.pdf <span class="size">1.9 MB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/sglt2-meta-analysis.pdf">▤ &nbsp; sglt2-meta-analysis.pdf <span class="size">3.1 MB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/closed-loop-trials.pdf">▤ &nbsp; closed-loop-trials.pdf <span class="size">2.7 MB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/islet-transplantation.pdf">▤ &nbsp; islet-transplantation.pdf <span class="size">1.2 MB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/incretin-review.md">▤ &nbsp; incretin-review.md <span class="size">36 KB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/study-register.csv">▤ &nbsp; study-register.csv <span class="size">22 KB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/search-log.md">▤ &nbsp; search-log.md <span class="size">9 KB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/multi-centre-randomised-trial-of-continuous-glucose-monitoring-in-adults-with-type-2-diabetes.pdf">▤ &nbsp; multi-centre-randomised-trial-of-continuous-glucose-monitoring-in-adults-with-type-2-diabetes.pdf <span class="size">4.6 MB</span></button>
       <button type="button" class="filerow" data-action="toggle-folder" data-folder="output" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; output</button>
       <button type="button" class="filerow indent selected" data-action="open-file" data-parent="output" data-path="output/diabetes_review.pptx">▧ &nbsp; diabetes_review.pptx <span class="size">1.8 MB</span></button>
       <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/references.md">▤ &nbsp; references.md <span class="size">12 KB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/slides-outline.md">▤ &nbsp; slides-outline.md <span class="size">7 KB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/speaker-notes.md">▤ &nbsp; speaker-notes.md <span class="size">18 KB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/figure-1.png">▧ &nbsp; figure-1.png <span class="size">240 KB</span></button>
+      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/data-summary.csv">▤ &nbsp; data-summary.csv <span class="size">31 KB</span></button>
       <button type="button" class="filerow" data-action="open-file" data-path="research-notes.md">▤ &nbsp; research-notes.md <span class="size">8 KB</span></button>
     </div>
+    <div class="previewarea">
     <div class="small tight" data-i18n="File preview">File preview</div>
     <div class="preview">
       <div class="previewhead">
@@ -183,6 +211,7 @@
       <button type="button" data-action="download">↓ <span data-i18n="Download">Download</span></button>
     </div>
     <p class="muted spaced" data-i18n="Local version history is saved automatically.">Local version history is saved automatically.</p>
+    </div>
   </template>
 
   <!-- Sample status for the seeded conversation. -->
@@ -208,12 +237,34 @@
         <span class="time">12s</span>
       </div>
     </div>
+    <div class="statusbox">
+      <h4 data-i18n="Activity">Activity</h4>
+      <div class="statusitem">
+        <div><strong data-i18n="First activity">First activity</strong></div>
+        <span class="time" data-i18n="26 Nov 2026, 15:06">26 Nov 2026, 15:06</span>
+      </div>
+      <div class="statusitem">
+        <div><strong data-i18n="Last activity">Last activity</strong></div>
+        <span class="time" data-i18n="6 Dec 2026, 23:11">6 Dec 2026, 23:11</span>
+      </div>
+    </div>
   </template>
 
   <template id="tpl-status-idle">
     <div class="statusbox">
       <h4 data-i18n="Primary agent">Primary agent</h4>
       <div class="statusitem"><span class="dot"></span><div><strong data-agent-state data-i18n="Idle">Idle</strong></div></div>
+    </div>
+    <div class="statusbox">
+      <h4 data-i18n="Activity">Activity</h4>
+      <div class="statusitem">
+        <div><strong data-i18n="First activity">First activity</strong></div>
+        <span class="time" data-i18n="26 Nov 2026, 15:06">26 Nov 2026, 15:06</span>
+      </div>
+      <div class="statusitem">
+        <div><strong data-i18n="Last activity">Last activity</strong></div>
+        <span class="time" data-i18n="6 Dec 2026, 23:11">6 Dec 2026, 23:11</span>
+      </div>
     </div>
   </template>
 
