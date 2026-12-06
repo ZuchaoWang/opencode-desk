@@ -84,6 +84,8 @@
     'Conversation views': '对话视图',
     'Previous slide': '上一页',
     'Next slide': '下一页',
+    'Previous page': '上一页',
+    'Next page': '下一页',
     'Search conversations': '搜索对话',
     'Stopped': '已停止',
     'Message sent': '消息已发送',
@@ -524,6 +526,9 @@
       slide = 1;
       const label = files.querySelector('[data-slide]');
       if (label) label.textContent = slideLabel();
+      page = 1;
+      const pageNode = files.querySelector('[data-page]');
+      if (pageNode) pageNode.textContent = pageLabel();
       if (view.kind === 'preview') {
         openFile(view.path);
       } else {
@@ -814,6 +819,8 @@
     },
     'slide-prev': () => moveSlide(-1),
     'slide-next': () => moveSlide(1),
+    'page-prev': () => movePage(-1),
+    'page-next': () => movePage(1),
     'copy-path': () => copyPath(currentPath),
   };
 
@@ -839,11 +846,14 @@
     if (label) label.textContent = path.split('/').pop();
 
     const deck = /\.pptx?$/i.test(path);
+    const pdf = /\.pdf$/i.test(path);
     panel.querySelector('[data-preview-slide]')?.classList.toggle('hidden', !deck);
+    panel.querySelector('[data-preview-page]')?.classList.toggle('hidden', !pdf);
+    if (pdf) drawPage();
     const fallback = panel.querySelector('[data-preview-fallback]');
     if (fallback) {
-      fallback.classList.toggle('hidden', deck);
-      if (!deck) drawFallback(fallback, path);
+      fallback.classList.toggle('hidden', deck || pdf);
+      if (!deck && !pdf) drawFallback(fallback, path);
     }
   }
 
@@ -889,6 +899,32 @@
     slide = Math.max(1, Math.min(12, slide + delta));
     const label = $('[data-slide]');
     if (label) label.textContent = slideLabel();
+  }
+
+  let page = 1;
+  function pageLabel() {
+    return lang === 'zh' ? `第 ${page} 页，共 9 页` : `Page ${page} of 9`;
+  }
+
+  // The sheet redraws per page with a varying line count, so turning the
+  // page changes the sheet as well as the label.
+  function drawPage() {
+    const sheet = $('[data-page-sheet]');
+    if (!sheet) return;
+    sheet.replaceChildren();
+    sheet.append(el('div', 'dochead'));
+    const lines = 5 + (page % 3);
+    for (let line = 0; line < lines; line += 1) {
+      sheet.append(el('div', `docline${line % 4 === 3 ? ' short' : ''}`));
+    }
+    sheet.append(el('div', 'docpagenum', String(page)));
+  }
+
+  function movePage(delta) {
+    page = Math.max(1, Math.min(9, page + delta));
+    const label = $('[data-page]');
+    if (label) label.textContent = pageLabel();
+    drawPage();
   }
 
   async function copyPath(path) {

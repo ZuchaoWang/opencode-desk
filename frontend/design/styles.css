@@ -764,7 +764,8 @@ a {
   background: #fff;
 }
 
-.preview > [data-preview-slide] {
+.preview > [data-preview-slide],
+.preview > [data-preview-page] {
   flex: 1 1 auto;
   min-height: 0;
   display: flex;
@@ -772,7 +773,8 @@ a {
   overflow: auto;
 }
 
-.preview > [data-preview-slide] > .slide {
+.preview > [data-preview-slide] > .slide,
+.preview > [data-preview-page] > .docpage {
   flex: none;
 }
 
@@ -830,6 +832,27 @@ a {
   line-height: 1.2;
   margin: 7px 0;
   z-index: 1;
+}
+
+/* A PDF page renders as a portrait sheet, unlike a deck's slide. */
+.docpage {
+  margin: 0 10px;
+  background: #fff;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  aspect-ratio: 3 / 4;
+  padding: 18px 16px;
+  box-shadow: 0 1px 4px #0000000d;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.docpagenum {
+  margin-top: auto;
+  text-align: center;
+  font-size: 10px;
+  color: var(--faint);
 }
 
 /* The page controls stay at the bottom of the preview's area: below a short
@@ -1343,7 +1366,7 @@ a {
   }
 
   .panel { padding: 16px; }
-  .slide { max-width: 450px; }
+  .slide, .docpage { max-width: 450px; }
 
   .preview-mode .foldertitle,
   .preview-mode .tree,
