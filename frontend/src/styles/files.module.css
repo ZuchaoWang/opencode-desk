@@ -249,10 +249,16 @@
 }
 
 .pdfNav {
+  /* Sticks to the bottom of the preview's scroll area: the page buttons stay
+     in view at every scroll position and sit right under a short page. The
+     box background keeps the page content from showing through. */
+  position: sticky;
+  bottom: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
   margin-top: 8px;
+  background: var(--desk-bg);
 }
 
 .pdfNavLabel {

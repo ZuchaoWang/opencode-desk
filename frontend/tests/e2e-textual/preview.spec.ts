@@ -111,6 +111,44 @@ test.describe("the file preview", () => {
     await expect(page.getByText("Page 2 of 3")).toBeVisible();
   });
 
+  test("the PDF page buttons stay in view while a tall page scrolls", async ({ page }) => {
+    const env = await deskEnv();
+    await openFile(page, env.files.pdf);
+    const body = page.locator('[class*="previewBody"]');
+    const next = page.getByRole("button", { name: "Next page" });
+    // The page must be taller than the preview body, or there is nothing to
+    // scroll and the rule holds trivially.
+    const canvas = page.locator('[class*="previewCanvas"]');
+    await expect(canvas).toBeVisible({ timeout: 20_000 });
+    // pdf.js sizes the canvas when it renders the page; the empty element is
+    // visible before that at its default 300×150.
+    await expect
+      .poll(
+        async () => {
+          const [canvasBox, bodyBox] = await Promise.all([
+            canvas.boundingBox(),
+            body.boundingBox(),
+          ]);
+          if (canvasBox === null || bodyBox === null) return -1;
+          return canvasBox.height - bodyBox.height;
+        },
+        { timeout: 20_000 },
+      )
+      .toBeGreaterThan(0);
+    const visible = async (): Promise<boolean> => {
+      const [b, n] = await Promise.all([body.boundingBox(), next.boundingBox()]);
+      if (b === null || n === null) throw new Error("a region had no box");
+      return n.y >= b.y - 1 && n.y + n.height <= b.y + b.height + 1;
+    };
+    expect(await visible()).toBe(true);
+    await body.evaluate((el) => {
+      el.scrollTop = el.scrollHeight / 2;
+    });
+    expect(await visible()).toBe(true);
+    await next.click();
+    await expect(page.getByText("Page 2 of 3")).toBeVisible();
+  });
+
   test("images render: an svg and a raster png", async ({ page }) => {
     const env = await deskEnv();
     await openFile(page, env.files.svg);
