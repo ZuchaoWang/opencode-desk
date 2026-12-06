@@ -1385,3 +1385,116 @@ test("generated session and message ids satisfy the contract patterns", async ()
   const inbox = inboxUserSchema.parse(asRecord(posted.body).data);
   expect(MESSAGE_ID.parse(inbox.id)).toBe(inbox.id);
 });
+
+// --- message paging, as the pinned 2.4.3 server answers it ---------------------
+
+/** Seeds one session with `count` user messages whose times ascend with n. */
+function seedOrderedMessages(
+  session: ReturnType<typeof controlSession>,
+  count: number,
+  prefix: string,
+): void {
+  // Insert out of time order: the route must order by `time.created`, not by
+  // the order the messages arrived in.
+  const times = Array.from({ length: count }, (_, index) => 5_000 + index);
+  for (const created of [...times].reverse()) {
+    const n = created - 5_000 + 1;
+    session.addMessage({
+      id: `msg_${prefix}${String(n).padStart(4, "0")}`,
+      type: "user",
+      time: { created },
+      text: `stored message ${n}`,
+    });
+  }
+}
+
+test("a message list comes in pages of 50 by default and 200 at most", async () => {
+  const mock = await start();
+  await api(mock, "POST", "/api/session", {
+    id: "ses_page0001",
+    location: { directory: "/tmp/opencode-mock/pages" },
+  });
+  seedOrderedMessages(controlSession(mock, "ses_page0001"), 230, "page");
+  const route = "/api/session/ses_page0001/message";
+
+  const first = await api(mock, "GET", `${route}?order=asc`);
+  expect(first.status).toBe(200);
+  const data = asArray(asRecord(first.body).data);
+  expect(data).toHaveLength(50);
+  expect(data[0]).toMatchObject({ id: "msg_page0001", text: "stored message 1" });
+  expect(data[49]).toMatchObject({ id: "msg_page0050" });
+  const cursor = asRecord(asRecord(first.body).cursor);
+  expect(typeof cursor.previous).toBe("string");
+  expect(typeof cursor.next).toBe("string");
+  expect(cursor.next as string).not.toBe("");
+
+  const full = await api(mock, "GET", `${route}?order=asc&limit=200`);
+  expect(full.status).toBe(200);
+  expect(asArray(asRecord(full.body).data)).toHaveLength(200);
+
+  const over = await api(mock, "GET", `${route}?order=asc&limit=201`);
+  expect(over.status).toBe(400);
+  expect(asRecord(over.body)).toMatchObject({ _tag: "InvalidRequestError" });
+  for (const message of data) nativeMessageSchema.parse(message);
+});
+
+test("the cursor continues a page in its direction and cannot be combined with order", async () => {
+  const mock = await start();
+  await api(mock, "POST", "/api/session", {
+    id: "ses_cursor01",
+    location: { directory: "/tmp/opencode-mock/cursor" },
+  });
+  seedOrderedMessages(controlSession(mock, "ses_cursor01"), 230, "cursor");
+  const route = "/api/session/ses_cursor01/message";
+
+  const first = asRecord((await api(mock, "GET", `${route}?order=asc&limit=100`)).body);
+  const firstIds = asArray(first.data).map((m) => asRecord(m).id);
+  expect(firstIds[0]).toBe("msg_cursor0001");
+  expect(firstIds).toHaveLength(100);
+  // The next cursor travels through the query exactly as it was given, the
+  // way a client sends it: percent-encoded through URLSearchParams.
+  const nextCursor = asRecord(first.cursor).next as string;
+  const second = await api(
+    mock,
+    "GET",
+    `${route}?cursor=${encodeURIComponent(nextCursor)}&limit=100`,
+  );
+  expect(second.status).toBe(200);
+  const secondIds = asArray(asRecord(second.body).data).map((m) => asRecord(m).id);
+  expect(secondIds[0]).toBe("msg_cursor0101");
+  expect(secondIds).toHaveLength(100);
+
+  const thirdCursor = asRecord(asRecord(second.body).cursor).next as string;
+  const third = await api(
+    mock,
+    "GET",
+    `${route}?cursor=${encodeURIComponent(thirdCursor)}&limit=100`,
+  );
+  const thirdIds = asArray(asRecord(third.body).data).map((m) => asRecord(m).id);
+  expect(thirdIds).toHaveLength(30);
+  expect(thirdIds[0]).toBe("msg_cursor0201");
+
+  // Past the last message the page is empty and the cursors stay strings.
+  const endCursor = asRecord(asRecord(third.body).cursor).next as string;
+  const end = await api(mock, "GET", `${route}?cursor=${encodeURIComponent(endCursor)}&limit=100`);
+  expect(end.status).toBe(200);
+  expect(asArray(asRecord(end.body).data)).toHaveLength(0);
+  const endCursors = asRecord(asRecord(end.body).cursor);
+  expect(typeof endCursors.next).toBe("string");
+  expect(endCursors.next as string).not.toBe("");
+
+  // A cursor cannot be combined with order.
+  const combined = await api(
+    mock,
+    "GET",
+    `${route}?cursor=${encodeURIComponent(nextCursor)}&order=asc`,
+  );
+  expect(combined.status).toBe(400);
+  expect(asRecord(combined.body)).toMatchObject({ _tag: "InvalidCursorError" });
+
+  // Newest first is the native default: on a one-page history the answer is
+  // the whole list reversed.
+  const desc = await api(mock, "GET", `${route}`);
+  const descIds = asArray(asRecord(desc.body).data).map((m) => asRecord(m).id);
+  expect(descIds[0]).toBe("msg_cursor0230");
+});

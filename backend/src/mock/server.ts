@@ -4,7 +4,7 @@
 // tests driving a mock that runs in another process.
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { NativeFormField } from "../opencode/shapes.js";
+import type { NativeFormField, NativeMessage } from "../opencode/shapes.js";
 import { SCENARIOS } from "./scenarios.js";
 import { enqueuePrompt, interruptTurn, type ScriptStep } from "./script.js";
 import { MOCK_VERSION, type MockSession, type MockState } from "./state.js";
@@ -239,9 +239,7 @@ async function handleSessionRoutes(
         respondJson(res, 200, { data: message });
         return;
       }
-      const ascending = query.get("order") === "asc";
-      const data = ascending ? [...session.messages] : [...session.messages].reverse();
-      respondJson(res, 200, { data, cursor: { previous: null, next: null } });
+      respondMessagePage(session, query, res);
       return;
     }
     case "inbox":
@@ -267,6 +265,122 @@ async function handleSessionRoutes(
       break;
   }
   respondError(res, 404, "NotFoundError", `no such endpoint: /api/session/${id}/${String(sub)}`);
+}
+
+// --- GET /api/session/:id/message ---------------------------------------------
+//
+// Paged the way the pinned 2.4.3 server answers: 50 stored messages per page
+// by default, 200 at most, the next page asked for with the server's own
+// opaque cursor, which cannot be combined with `order`. A page holds every
+// stored kind, the kinds Desk drops included, ordered by `time.created` with
+// ties by id. A read ends on a page with fewer messages than the limit, and
+// both cursors stay strings even past the last message.
+
+const MESSAGE_PAGE_DEFAULT = 50;
+const MESSAGE_PAGE_MAX = 200;
+
+type Cursor = { id: string; dir: "asc" | "desc" };
+
+// The opaque cursor is the base64 of a JSON object naming the last message's
+// id ("" for the beginning) and the page's direction.
+function encodeCursor(cursor: Cursor): string {
+  return Buffer.from(JSON.stringify(cursor)).toString("base64");
+}
+
+function decodeCursor(value: string): Cursor | null {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const record = parsed as JsonObject;
+    const { id, dir } = record;
+    if (typeof id !== "string" || (dir !== "asc" && dir !== "desc")) return null;
+    return { id, dir };
+  } catch {
+    return null;
+  }
+}
+
+function respondMessagePage(
+  session: MockSession,
+  query: URLSearchParams,
+  res: ServerResponse,
+): void {
+  const order = query.get("order");
+  const cursorRaw = query.get("cursor");
+  if (cursorRaw !== null && order !== null) {
+    respondError(res, 400, "InvalidCursorError", "Cursor cannot be combined with order");
+    return;
+  }
+  let dir: "asc" | "desc" | null = null;
+  if (order !== null) {
+    if (order !== "asc" && order !== "desc") {
+      respondError(res, 400, "InvalidRequestError", "order must be asc or desc");
+      return;
+    }
+    dir = order;
+  }
+  let limit = MESSAGE_PAGE_DEFAULT;
+  const limitRaw = query.get("limit");
+  if (limitRaw !== null) {
+    const parsed = Number(limitRaw);
+    if (!Number.isInteger(parsed) || parsed < 1) {
+      respondError(res, 400, "InvalidRequestError", 'Expected an integer >= 1 at ["limit"]');
+      return;
+    }
+    if (parsed > MESSAGE_PAGE_MAX) {
+      respondError(
+        res,
+        400,
+        "InvalidRequestError",
+        'Expected a value less than or equal to 200\n  at ["limit"]',
+      );
+      return;
+    }
+    limit = parsed;
+  }
+  let start = 0;
+  if (cursorRaw !== null) {
+    const cursor = decodeCursor(cursorRaw);
+    if (cursor === null) {
+      respondError(res, 400, "InvalidCursorError", "Cursor is not valid");
+      return;
+    }
+    dir = cursor.dir;
+    if (cursor.id !== "") {
+      const orderedForId = orderedMessages(session, cursor.dir);
+      const at = orderedForId.findIndex((message) => message.id === cursor.id);
+      if (at < 0) {
+        respondError(res, 400, "InvalidCursorError", "Cursor is not valid");
+        return;
+      }
+      start = at + 1;
+    }
+  }
+  const ordered = orderedMessages(session, dir ?? "desc");
+  const data = ordered.slice(start, start + limit);
+  // `next` stays at the list's last message once the pages run past it, so it
+  // keeps answering an empty page with a non-empty string, as the pinned
+  // server does.
+  const previousId = start > 0 ? (ordered[start - 1]?.id ?? "") : "";
+  const nextAt = Math.min(start + limit, ordered.length) - 1;
+  const nextId = nextAt >= 0 ? (ordered[nextAt]?.id ?? "") : "";
+  const responseDir = dir ?? "desc";
+  respondJson(res, 200, {
+    data,
+    cursor: {
+      previous: encodeCursor({ id: previousId, dir: responseDir }),
+      next: encodeCursor({ id: nextId, dir: responseDir }),
+    },
+  });
+}
+
+function orderedMessages(session: MockSession, dir: "asc" | "desc"): NativeMessage[] {
+  // Ordered by `time.created`; equal times keep storage order (the sort is
+  // stable), which is the transcript's order for a same-millisecond tie.
+  const createdOf = (message: NativeMessage): number =>
+    (message as { time?: { created?: number } }).time?.created ?? 0;
+  const ascending = [...session.messages].sort((a, b) => createdOf(a) - createdOf(b));
+  return dir === "asc" ? ascending : [...ascending].reverse();
 }
 
 function listSessions(state: MockState, query: URLSearchParams, res: ServerResponse): void {
