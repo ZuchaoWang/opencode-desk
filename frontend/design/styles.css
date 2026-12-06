@@ -689,14 +689,14 @@ a {
   font-size: 12px;
 }
 
-/* From 761 px wide and 560 px high the tree and the opened file share the
-   panel body, which does not scroll as a whole: the tree fills it alone,
-   or takes at most half beside the file and gives way first when the file
-   would keep less than the 240 px its area keeps; both regions scroll
-   inside themselves. Narrower or shorter, the preview alone replaces the
-   tree, shrinking to fit so its page controls stay in view; until a file
-   is opened, and after Back, the tree fills the body. From 560 to 699 px
-   high the note under the preview is hidden. */
+/* No file is open until one is chosen, and after Back none is: the tree then
+   fills the panel body alone. From 768 px wide and 560 px high the tree and
+   the opened file share the body, which does not scroll as a whole: the tree
+   takes at most half beside the file and gives way first when the file would
+   keep less than the 240 px its area keeps; both regions scroll inside
+   themselves. Narrower or shorter, the preview alone replaces the tree,
+   shrinking to fit so its page controls stay in view. From 560 to 699 px high
+   the note under the preview is hidden. */
 #files {
   display: flex;
   flex-direction: column;
@@ -719,6 +719,15 @@ a {
   min-height: 240px;
   display: flex;
   flex-direction: column;
+}
+
+/* In both layouts, without an opened file the tree alone fills the body. */
+.right:not(.preview-mode) .previewarea { display: none; }
+
+.right:not(.preview-mode) .tree {
+  flex: 1 1 auto;
+  max-height: none;
+  min-height: 0;
 }
 
 .filerow {
@@ -1245,12 +1254,11 @@ a {
 }
 
 /* Beside a browser, a window under 560 px high would leave the preview
-   too little, so it takes the replace layout as a phone does. */
-@media (max-width: 760px), (max-height: 559px) {
-  /* Until a file is opened, and after Back, the tree alone fills the body. */
-  .right:not(.preview-mode) .previewarea { display: none; }
-  .right:not(.preview-mode) .tree { flex: 1 1 auto; max-height: none; min-height: 0; }
-
+   too little, so it takes the replace layout as a phone does. The two bounds
+   sit a fraction of a pixel under the split layout's, as the application's
+   do: a window under browser zoom can be a fraction of a pixel wide or
+   high. */
+@media (max-width: 767.98px), (max-height: 559.98px) {
   /* The two actions under the preview stay, as they do in the app. */
   .preview-mode .foldertitle,
   .preview-mode .tree,
@@ -1281,13 +1289,14 @@ a {
 
 /* On a short split panel the note under the preview would cost a quarter
    of what the two regions share. */
-@media (min-width: 761px) and (min-height: 560px) and (max-height: 699px) {
+@media (min-width: 768px) and (min-height: 560px) and (max-height: 699px) {
   .preview-mode .muted.spaced {
     display: none;
   }
 }
 
-@media (max-width: 760px) {
+/* The shell switches at 768 px, as the application's does. */
+@media (max-width: 767px) {
   .app {
     --header-height: 62px;
     display: flex;

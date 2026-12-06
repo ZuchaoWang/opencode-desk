@@ -150,7 +150,10 @@
   let projects = loadProjects();
   let lang = localStorage.getItem(LANG_KEY) === 'zh' ? 'zh' : 'en';
   let view = { kind: 'home', project: null, chat: null };
-  let currentPath = 'output/diabetes_review.pptx';
+  // No file is open until one is chosen. On New Chat it stays open while the
+  // panel is left and shown again, until Back.
+  let currentPath = '';
+  let previewShown = false;
   let lastRouteKey = null;
 
   // --- short helpers ---
@@ -508,6 +511,10 @@
     const files = $('#files');
     files.replaceChildren();
 
+    // A browser drawn anew has no file open; a preview's address opens one below.
+    currentPath = '';
+    showPreview(false);
+
     if (view.project && view.project.id === SAMPLE_PROJECT_ID) {
       files.append(template('tpl-files-sample'));
       applyLanguage(files);
@@ -529,15 +536,9 @@
       page = 1;
       const pageNode = files.querySelector('[data-page]');
       if (pageNode) pageNode.textContent = pageLabel();
-      if (view.kind === 'preview') {
-        openFile(view.path);
-      } else {
-        currentPath = files.querySelector('.filerow.selected')?.dataset.path ?? 'output/diabetes_review.pptx';
-      }
+      if (view.kind === 'preview') openFile(view.path);
       return;
     }
-
-    currentPath = '';
 
     const project = view.project;
     const header = el('div', 'foldertitle');
@@ -566,6 +567,18 @@
     }
   }
 
+  // The panel is marked while the Files view shows an opened file. Both
+  // layouts read the mark, as the application's panel body does.
+  function markPreview() {
+    const shown = previewShown && !$('#files').classList.contains('hidden');
+    $('#workspace').classList.toggle('preview-mode', shown);
+  }
+
+  function showPreview(shown) {
+    previewShown = shown;
+    markPreview();
+  }
+
   function setPanel(name) {
     for (const panel of ['files', 'status']) {
       $(`#${panel}`).classList.toggle('hidden', panel !== name);
@@ -574,6 +587,7 @@
     $('#tabStatus').classList.toggle('selected', name === 'status');
     $('#tabFiles').setAttribute('aria-selected', String(name === 'files'));
     $('#tabStatus').setAttribute('aria-selected', String(name === 'status'));
+    markPreview();
   }
 
   function renderWorkspace() {
@@ -581,7 +595,6 @@
     renderStatus();
     setPanel(view.kind === 'status' ? 'status' : 'files');
     $('#workspace').classList.toggle('hidden', view.kind === 'home' || view.kind === 'login');
-    $('#workspace').classList.toggle('preview-mode', view.kind === 'preview');
   }
 
   function setMobileView(name) {
@@ -604,11 +617,13 @@
     }
   }
 
-  function showFiles() {
+  function showFiles(afterBack = false) {
     if (inConversation()) {
       go(filesPath(view.project, view.chat));
     } else if (view.kind === 'draft') {
-      renderFiles();
+      // On New Chat an opened file stays open while the panel is left and
+      // shown again; only Back draws the browser anew, without it.
+      if (afterBack || !previewShown) renderFiles();
       setMobileView('files');
     }
   }
@@ -804,7 +819,8 @@
     logout: () => go('/login'),
     'new-chat': () => view.project && go(`${projectPath(view.project)}/new-chat`),
     'show-chat': showChat,
-    'panel-files': showFiles,
+    'panel-files': () => showFiles(),
+    'close-preview': () => showFiles(true),
     'panel-status': showStatus,
     stop: stopRun,
     upload: () => $('#upload')?.click(),
@@ -836,6 +852,7 @@
   function openFile(path) {
     if (!path) return;
     currentPath = path;
+    showPreview(true);
 
     const panel = $('#files');
     panel.querySelectorAll('.filerow').forEach((row) => {
