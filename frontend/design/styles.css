@@ -1251,10 +1251,10 @@ a {
   .right:not(.preview-mode) .previewarea { display: none; }
   .right:not(.preview-mode) .tree { flex: 1 1 auto; max-height: none; min-height: 0; }
 
+  /* The two actions under the preview stay, as they do in the app. */
   .preview-mode .foldertitle,
   .preview-mode .tree,
   .preview-mode .small.tight,
-  .preview-mode .fileactions,
   .preview-mode .muted.spaced {
     display: none;
   }
