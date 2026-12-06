@@ -212,7 +212,7 @@ While a turn runs and nothing else reports its progress, the end of the transcri
 ◌ Thinking… 23.0s
 ```
 
-The line appears one second after the last visible change — the prompt, the end of a tool call, the last piece of text, or the page's opening — and counts from that moment. It goes when a tool call starts, text arrives, a question is asked, or the turn ends; a prompt that arrives while a tool call still runs does not bring it back, because that call's row reports the turn until it ends. The time shows one decimal under a minute (`23.0s`) and reads as minutes and seconds above it (`1m 04s`).
+The line appears one second after the last visible change — the prompt, the end of a tool call, the last piece of text — and counts from that moment. A page opened or reloaded during a turn counts on from the prompt or from the end of the last tool call, because storage dates both; the time of a piece of text is not stored, so a page opened during a pause that follows text counts from its opening. It goes when a tool call starts, text arrives, a question is asked, or the turn ends; a prompt that arrives while a tool call still runs does not bring it back, because that call's row reports the turn until it ends. The time shows one decimal under a minute (`23.0s`) and reads as minutes and seconds above it (`1m 04s`).
 
 Each block of the model's reasoning stays in the transcript where it ran, before the tool rows or the text it led to:
 

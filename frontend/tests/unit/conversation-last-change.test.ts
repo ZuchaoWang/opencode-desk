@@ -102,6 +102,136 @@ describe("the time of a conversation's last change", () => {
     expect(state.lastChangeAt[chatId]).toBe(11_000);
   });
 
+  it("is the end of the tool call a snapshot brings, not the time the snapshot arrived", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    let state = conversationReducer(initialConversationState, loaded(conversation()));
+    vi.setSystemTime(15_000);
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: assistantMessage([
+          {
+            type: "tool",
+            id: "call_1",
+            name: "read",
+            status: "completed",
+            startedAt: 11_000,
+            completedAt: 12_000,
+          },
+        ]),
+      }),
+    );
+    expect(state.lastChangeAt[chatId]).toBe(12_000);
+    expect(state.byId[chatId]?.updatedAt).toBe(12_000);
+  });
+
+  it("stays where the read put it when the stream's copy repeats what the read brought", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    const tool = {
+      type: "tool",
+      id: "call_1",
+      name: "read",
+      status: "completed",
+      startedAt: 8_000,
+      completedAt: 9_000,
+    } as const;
+    let state = conversationReducer(
+      initialConversationState,
+      loaded(
+        conversation({
+          updatedAt: 9_000,
+          messages: [userMessage(userId, "Hello"), assistantMessage([tool])],
+        }),
+      ),
+    );
+    expect(state.lastChangeAt[chatId]).toBe(9_000);
+
+    // The copy the page asks for after a read that found the turn running: a
+    // fresh read of the last user message, then of the last assistant message.
+    vi.setSystemTime(10_500);
+    state = conversationReducer(
+      state,
+      messageUpdated({ conversationId: chatId, message: userMessage(userId, "Hello") }),
+    );
+    state = conversationReducer(
+      state,
+      messageUpdated({ conversationId: chatId, message: assistantMessage([tool]) }),
+    );
+    expect(state.lastChangeAt[chatId]).toBe(9_000);
+    expect(state.byId[chatId]?.updatedAt).toBe(9_000);
+  });
+
+  it("follows the step the copy ends with when the stream is ahead of storage", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(10_000);
+    let state = conversationReducer(
+      initialConversationState,
+      loaded(
+        conversation({
+          messages: [
+            userMessage(userId, "Hello"),
+            assistantMessage([
+              {
+                type: "tool",
+                id: "call_1",
+                name: "read",
+                status: "running",
+                startedAt: 8_000,
+                completedAt: null,
+              },
+            ]),
+          ],
+        }),
+      ),
+    );
+    vi.setSystemTime(10_500);
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: assistantMessage([
+          {
+            type: "tool",
+            id: "call_1",
+            name: "read",
+            status: "completed",
+            startedAt: 8_000,
+            completedAt: 9_500,
+          },
+        ]),
+      }),
+    );
+    expect(state.lastChangeAt[chatId]).toBe(9_500);
+  });
+
+  it("is now when the step's own time lies ahead of the browser's clock", () => {
+    vi.useFakeTimers();
+    // The server's clock is ahead of the browser's.
+    vi.setSystemTime(10_000);
+    let state = conversationReducer(initialConversationState, loaded(conversation()));
+    vi.setSystemTime(10_500);
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: assistantMessage([
+          {
+            type: "tool",
+            id: "call_1",
+            name: "read",
+            status: "completed",
+            startedAt: 10_300,
+            completedAt: 11_000,
+          },
+        ]),
+      }),
+    );
+    expect(state.lastChangeAt[chatId]).toBe(10_500);
+  });
+
   it("moves with each text piece the page applies and not with one it drops", () => {
     vi.useFakeTimers();
     vi.setSystemTime(10_000);

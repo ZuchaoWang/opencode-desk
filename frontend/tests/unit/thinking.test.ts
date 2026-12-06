@@ -131,13 +131,21 @@ describe("showsThinking", () => {
 });
 
 describe("changeTimeOf", () => {
-  // A read answers with what storage holds. Its own times date the last
-  // change when it has one; otherwise the time of the read does.
+  // A read, and a message snapshot, answer with what storage holds. Its own
+  // times date the last change when it has one; otherwise the time of the
+  // read does.
   it("takes the end of the last tool call", () => {
     const done = conversation([reply("msg_a1", 1010, [tool("completed", 2000, 2600)])]);
     expect(changeTimeOf(done, 9000)).toBe(2600);
     const failed = conversation([reply("msg_a1", 1010, [tool("error", 2000, 2600)])]);
     expect(changeTimeOf(failed, 9000)).toBe(2600);
+  });
+
+  it("is now when the step's own time lies ahead of the browser's clock", () => {
+    // The server's clock is ahead of the browser's. A time in the future
+    // would hold the line back for as long as the two clocks differ.
+    const done = conversation([reply("msg_a1", 9500, [tool("completed", 9600, 9900)])]);
+    expect(changeTimeOf(done, 9000)).toBe(9000);
   });
 
   it("skips a reasoning block, whose end the page does not see, so the part before it dates the change", () => {

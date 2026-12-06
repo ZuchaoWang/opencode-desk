@@ -32,9 +32,10 @@ export interface ConversationState {
   // removal, or the slice's reset — never by time; the value records the
   // hold's begin and is not read for an expiry.
   holdsPieces: Record<string, number>;
-  // When the page last applied a change to a conversation, by id: a message
-  // snapshot, a text piece (markChanged), or a read (changeTimeOf). The
-  // thinking line counts from it while a turn runs and shows nothing new.
+  // The time of the last change the page applied to a conversation, by id. A
+  // read and a message snapshot are dated by the step they end with
+  // (changeTimeOf), a text piece by the moment it arrived. The thinking line
+  // counts from it while a turn runs and shows nothing new.
   lastChangeAt: Record<string, number>;
 }
 
@@ -126,14 +127,17 @@ function applySummary(state: ConversationState, summary: ConversationSummary): v
   }
 }
 
-// A change the page applied: it dates the thinking line, and it moves the
-// record's last activity until the next read brings the server's. The
-// browser's clock can be behind the server's, so the time never moves
-// backwards.
-function markChanged(state: ConversationState, conversation: Conversation): void {
-  const now = Date.now();
-  state.lastChangeAt[conversation.id] = now;
-  conversation.updatedAt = Math.max(conversation.updatedAt, now);
+// A change the page applied, at the time it happened: it dates the thinking
+// line, and it moves the record's last activity until the next read brings
+// the server's. The browser's clock can be behind the server's, so the time
+// never moves backwards.
+function markChanged(
+  state: ConversationState,
+  conversation: Conversation,
+  at: number = Date.now(),
+): void {
+  state.lastChangeAt[conversation.id] = at;
+  conversation.updatedAt = Math.max(conversation.updatedAt, at);
 }
 
 function applyMessage(
@@ -142,7 +146,6 @@ function applyMessage(
 ): void {
   const conversation = state.byId[update.conversationId];
   if (conversation === undefined) return;
-  markChanged(state, conversation);
   // The first assistant snapshot the page applies ends the hold: every such
   // snapshot carries the hub's text, so the pieces held while it travelled
   // are in it.
@@ -151,32 +154,33 @@ function applyMessage(
   const held = conversation.messages[index];
   if (held === undefined) {
     conversation.messages.push(update.message);
-    return;
+  } else {
+    // A snapshot never cuts a streaming reply back: when both messages are
+    // streaming and end in a text part and the snapshot's text is a shorter
+    // prefix of the page's, the snapshot is behind the page — storage that
+    // has not caught up, or an entry begun elsewhere that is not placed. The
+    // page keeps its own last text and takes everything else from the
+    // snapshot. In every other case the snapshot replaces the message
+    // wholesale.
+    const heldStreaming = streamingTextReply([held]);
+    const snapshotStreaming = streamingTextReply([update.message]);
+    const keptPart = heldStreaming?.reply.parts.at(-1);
+    conversation.messages[index] =
+      update.message.role === "assistant" &&
+      heldStreaming !== undefined &&
+      snapshotStreaming !== undefined &&
+      snapshotStreaming.text.length < heldStreaming.text.length &&
+      heldStreaming.text.startsWith(snapshotStreaming.text) &&
+      keptPart !== undefined
+        ? { ...update.message, parts: [...update.message.parts.slice(0, -1), keptPart] }
+        : update.message;
   }
-  // A snapshot never cuts a streaming reply back: when both messages are
-  // streaming and end in a text part and the snapshot's text is a shorter
-  // prefix of the page's, the snapshot is behind the page — storage that has
-  // not caught up, or an entry begun elsewhere that is not placed. The page
-  // keeps its own last text and takes everything else from the snapshot. In
-  // every other case the snapshot replaces the message wholesale.
-  const heldStreaming = streamingTextReply([held]);
-  const snapshotStreaming = streamingTextReply([update.message]);
-  const keptPart = heldStreaming?.reply.parts.at(-1);
-  if (
-    update.message.role === "assistant" &&
-    heldStreaming !== undefined &&
-    snapshotStreaming !== undefined &&
-    snapshotStreaming.text.length < heldStreaming.text.length &&
-    heldStreaming.text.startsWith(snapshotStreaming.text) &&
-    keptPart !== undefined
-  ) {
-    conversation.messages[index] = {
-      ...update.message,
-      parts: [...update.message.parts.slice(0, -1), keptPart],
-    };
-    return;
-  }
-  conversation.messages[index] = update.message;
+  // A snapshot is dated by the step the conversation ends with, as a read is,
+  // and not by its arrival. The copy the page asks for after a read that
+  // found the turn running is a fresh read of what the read already brought:
+  // dated by its arrival it would start the thinking line over after every
+  // reload.
+  markChanged(state, conversation, changeTimeOf(conversation, Date.now()));
 }
 
 function applyTextDelta(

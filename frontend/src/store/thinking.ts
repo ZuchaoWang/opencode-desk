@@ -42,23 +42,32 @@ export function showsThinking(
   return since !== null && now - since >= THINKING_DELAY_MS;
 }
 
-// The time a read's answer leaves for the change it ends with. Storage dates
-// some changes and not others: the creation of a message and the end of a
-// tool call are dated, the text of a reply is not. A block of reasoning dates
-// nothing either: the page does not see it end — it arrives with the next
-// tool call, text part, or step end — so a count from its own end would read
-// differently before and after a reload. What storage does not date is taken
-// to have happened at the time of the read.
+// The time a read's, or a message snapshot's, answer leaves for the change
+// it ends with. Storage dates some changes and not others: the creation of a
+// message and the end of a tool call are dated, the text of a reply is not.
+// A block of reasoning dates nothing either: the page does not see it end —
+// it arrives with the next tool call, text part, or step end — so a count
+// from its own end would read differently before and after a reload. What
+// storage does not date is taken to have happened when the answer was
+// applied.
 export function changeTimeOf(conversation: Conversation, now: number): number {
   const last = conversation.messages.at(-1);
   if (last === undefined) return now;
-  if (last.role === "user") return last.createdAt;
+  if (last.role === "user") return noLaterThanNow(last.createdAt, now);
   if (last.role !== "assistant") return now;
   for (let index = last.parts.length - 1; index >= 0; index--) {
     const part = last.parts[index];
     if (part === undefined || part.type === "reasoning") continue;
-    if (part.type === "tool") return part.completedAt ?? part.startedAt;
+    if (part.type === "tool") return noLaterThanNow(part.completedAt ?? part.startedAt, now);
     return now;
   }
-  return last.createdAt;
+  return noLaterThanNow(last.createdAt, now);
+}
+
+// A step's own time is the server's clock, and the line counts against the
+// browser's. A time that lies ahead of the browser's is taken to be now: left
+// as it is, it would hold the line back for as long as the two clocks
+// differ.
+function noLaterThanNow(time: number, now: number): number {
+  return Math.min(time, now);
 }

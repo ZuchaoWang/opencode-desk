@@ -199,6 +199,74 @@ test.describe("the thinking line", () => {
     await expect(page.getByText("After the pause.")).toBeVisible({ timeout: 20_000 });
     await expect(thinkingLine(page)).toHaveCount(0);
   });
+
+  // The seconds the line shows, as a number.
+  const secondsOf = (text: string): number =>
+    Number(/\d+\.\ds/.exec(text)?.[0].slice(0, -1) ?? Number.NaN);
+
+  // A pause long enough to reload in. Three seconds into it a count that
+  // started over at the reload would read about one second.
+  async function reloadDuringPause(page: Page, id: string, prompt: string): Promise<void> {
+    const env = await deskEnv();
+    const seed = await ownConversation(env, id);
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+    await control(env.mocks.demo, "script", {
+      sessionId: seed.id,
+      steps: [
+        { type: "wait", ms: 15_000 },
+        { type: "text", text: "After the long pause." },
+      ],
+    });
+    await sendDraft(page, prompt);
+    await expect(thinkingLine(page)).toHaveText(RUNNING_TIME);
+    await page.waitForTimeout(3_000);
+
+    await page.reload();
+    await expect(thinkingLine(page)).toHaveText(RUNNING_TIME);
+    const afterReload = secondsOf((await thinkingLine(page).textContent()) ?? "");
+    expect(afterReload, "the line's seconds right after the reload").toBeGreaterThanOrEqual(2.5);
+
+    await expect(page.getByText("After the long pause.")).toBeVisible({ timeout: 20_000 });
+    await expect(thinkingLine(page)).toHaveCount(0);
+  }
+
+  test("after a reload during a pause that follows a prompt the line is back and counts from the prompt", async ({
+    page,
+  }) => {
+    await reloadDuringPause(page, "ses_pthink03", "Wait, I will reload");
+  });
+
+  test("after a reload during a pause that follows a tool call the line is back and counts from the call's end", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    const seed = await ownConversation(env, "ses_pthink04");
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+    await control(env.mocks.demo, "script", {
+      sessionId: seed.id,
+      steps: [
+        { type: "tool", name: "read", durationMs: 400 },
+        { type: "wait", ms: 15_000 },
+        { type: "text", text: "After the long pause." },
+      ],
+    });
+    await sendDraft(page, "Read, then wait");
+    const toolRow = page.locator("[data-status]").first();
+    await expect(toolRow).toHaveAttribute("data-status", "completed");
+    await expect(thinkingLine(page)).toHaveText(RUNNING_TIME);
+    await page.waitForTimeout(3_000);
+
+    await page.reload();
+    await expect(toolRow).toHaveAttribute("data-status", "completed");
+    await expect(thinkingLine(page)).toHaveText(RUNNING_TIME);
+    const afterReload = secondsOf((await thinkingLine(page).textContent()) ?? "");
+    expect(afterReload, "the line's seconds right after the reload").toBeGreaterThanOrEqual(2.5);
+
+    await expect(page.getByText("After the long pause.")).toBeVisible({ timeout: 20_000 });
+    await expect(thinkingLine(page)).toHaveCount(0);
+  });
 });
 
 test.describe("the Status panel", () => {
