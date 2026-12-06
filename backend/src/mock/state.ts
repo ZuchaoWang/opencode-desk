@@ -374,6 +374,9 @@ export type MockControl = {
   openStreams(): number;
   requests(): { method: string; path: string }[];
   setBehavior(sessionId: string, behavior: PromptBehavior): void;
+  // Appends stored messages to a session (the way the mock's own tests seed
+  // a history); returns the session's stored count.
+  seedMessages(sessionId: string, messages: NativeMessage[]): number;
 };
 
 export function createControl(state: MockState): MockControl {
@@ -392,5 +395,11 @@ export function createControl(state: MockState): MockControl {
     openStreams: () => state.subscribers.size,
     requests: () => state.requestLog.map((entry) => ({ method: entry.method, path: entry.path })),
     setBehavior: (sessionId, behavior) => state.setBehavior(sessionId, behavior),
+    seedMessages: (sessionId, messages) => {
+      const session = state.sessions.get(sessionId);
+      if (session === undefined) throw new Error(`unknown session: ${sessionId}`);
+      for (const message of messages) session.addMessage(structuredClone(message));
+      return session.messages.length;
+    },
   };
 }

@@ -750,6 +750,24 @@ const CONTROL_HANDLERS: Record<string, (state: MockState, args: JsonObject) => u
     }
     throw new Error(`setBehavior requires behavior "hang"|"default" or durationMs`);
   },
+  // Appends stored messages to a session over HTTP: browser tests cannot
+  // reach the in-process control plane, and a history longer than one page
+  // needs stored records, not a scripted turn. Returns the stored count.
+  seedMessages: (state, args) => {
+    const sessionId = requireString(args, "sessionId");
+    const session = state.sessions.get(sessionId);
+    if (session === undefined) throw new Error(`unknown session: ${sessionId}`);
+    if (!Array.isArray(args.messages)) {
+      throw new Error("control argument messages must be an array");
+    }
+    for (const message of args.messages) {
+      if (typeof message !== "object" || message === null) {
+        throw new Error("every seeded message must be an object");
+      }
+      session.addMessage(structuredClone(message) as NativeMessage);
+    }
+    return session.messages.length;
+  },
   script: (state, args) => {
     const sessionId = requireString(args, "sessionId");
     const session = state.sessions.get(sessionId);
