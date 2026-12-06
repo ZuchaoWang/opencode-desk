@@ -1,3 +1,5 @@
+import { writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { deskEnv } from "./fixtures";
 import {
@@ -276,5 +278,52 @@ test.describe("upload atomicity", () => {
     await expect(fileRow(page, "atomic-after.txt")).toBeVisible();
     await expect(fileRow(page, "atomic-first-big.txt")).toHaveCount(0);
     await expect(fileRow(page, "atomic-later.txt")).toHaveCount(0);
+  });
+});
+
+test.describe("compact rows", () => {
+  // A project of this spec's own, so no fixture project's file set is touched:
+  // the rows are written into its workspace before any page reads the listing.
+  test("file rows are compact: one row is at most 30 px high", async ({ page }) => {
+    const env = await deskEnv();
+    const project = "Row compactness";
+    const created = await page.request.post(`${env.baseUrl}api/projects`, {
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.tokens.demo}` },
+      data: { name: project },
+    });
+    if (!created.ok() && created.status() !== 409) {
+      throw new Error(`creating the project failed: ${created.status()}`);
+    }
+    const dir = env.dirOf("demo", project);
+    const names = Array.from(
+      { length: 30 },
+      (_, index) => `row-file-${String(index + 1).padStart(2, "0")}.txt`,
+    );
+    // A name longer than the panel: the row stays one line and its height
+    // does not grow.
+    names.push(
+      "a-file-name-long-enough-to-be-cut-off-with-an-ellipsis-long-before-the-row-could-wrap.txt",
+    );
+    await Promise.all(names.map((name) => writeFile(join(dir, name), "Small contents.\n", "utf8")));
+
+    await login(page, env);
+    // The New chat page's panel holds the file browser, as in the kind spec.
+    await page.goto(`${env.baseUrl}#/projects/${encodeURIComponent(project)}/new-chat`);
+    await expect(page.getByText("Connected").first()).toBeVisible();
+    await expect(fileRow(page, "row-file-01.txt")).toBeVisible();
+
+    const rows = page.locator('[class*="rowMain"]');
+    const boxes = (await Promise.all((await rows.all()).map((row) => row.boundingBox()))).map(
+      (box) => {
+        if (box === null) throw new Error("a row had no bounding box");
+        return box;
+      },
+    );
+    expect(boxes).toHaveLength(31);
+    for (const box of boxes) {
+      expect(box.height).toBeLessThanOrEqual(30);
+    }
+    const total = boxes.slice(0, 20).reduce((sum, box) => sum + box.height, 0);
+    expect(total).toBeLessThanOrEqual(640); // 20 rows in 32 px each, gaps included
   });
 });
