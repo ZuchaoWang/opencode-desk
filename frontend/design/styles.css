@@ -689,10 +689,14 @@ a {
   font-size: 12px;
 }
 
-/* With an opened file below it, the tree takes at most half the panel and
-   scrolls on its own, so the file stays in view. The file's area gives way
-   first when the panel is short, down to a height at which its page
-   controls still show; where even that does not fit, the panel scrolls. */
+/* From 761 px wide and 560 px high the tree and the opened file share the
+   panel body, which does not scroll as a whole: the tree fills it alone,
+   or takes at most half beside the file and gives way first when the file
+   would keep less than the 240 px its area keeps; both regions scroll
+   inside themselves. Narrower or shorter, the preview alone replaces the
+   tree, shrinking to fit so its page controls stay in view; until a file
+   is opened, and after Back, the tree fills the body. From 560 to 699 px
+   high the note under the preview is hidden. */
 #files {
   display: flex;
   flex-direction: column;
@@ -704,15 +708,14 @@ a {
 }
 
 .tree {
-  flex: none;
+  flex: 0 1 auto;
   max-height: 50%;
-  min-height: 120px;
   overflow: auto;
   margin: 12px 0 16px;
 }
 
 .previewarea {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 240px;
   display: flex;
   flex-direction: column;
@@ -1241,6 +1244,49 @@ a {
   .panel { padding-left: 13px; padding-right: 13px; }
 }
 
+/* Beside a browser, a window under 560 px high would leave the preview
+   too little, so it takes the replace layout as a phone does. */
+@media (max-width: 760px), (max-height: 559px) {
+  /* Until a file is opened, and after Back, the tree alone fills the body. */
+  .right:not(.preview-mode) .previewarea { display: none; }
+  .right:not(.preview-mode) .tree { flex: 1 1 auto; max-height: none; min-height: 0; }
+
+  .preview-mode .foldertitle,
+  .preview-mode .tree,
+  .preview-mode .small.tight,
+  .preview-mode .fileactions,
+  .preview-mode .muted.spaced {
+    display: none;
+  }
+
+  .preview-mode .preview-back { display: inline-block; }
+  .preview-mode .panel { padding-top: 6px; }
+
+  /* The preview takes the height it needs and never more than the body has:
+     it shrinks and scrolls inside itself, so the page controls stay in
+     view and nothing reaches past the bottom of the panel. */
+  .preview-mode .previewarea,
+  .preview-mode .preview {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .preview-mode .preview > [data-preview-slide],
+  .preview-mode .preview > [data-preview-page],
+  .preview-mode .preview-fallback {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+}
+
+/* On a short split panel the note under the preview would cost a quarter
+   of what the two regions share. */
+@media (min-width: 761px) and (min-height: 560px) and (max-height: 699px) {
+  .preview-mode .muted.spaced {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
   .app {
     --header-height: 62px;
@@ -1368,16 +1414,6 @@ a {
   .panel { padding: 16px; }
   .slide, .docpage { max-width: 450px; }
 
-  .preview-mode .foldertitle,
-  .preview-mode .tree,
-  .preview-mode .small.tight,
-  .preview-mode .fileactions,
-  .preview-mode .muted.spaced {
-    display: none;
-  }
-
-  .preview-mode .preview-back { display: inline-block; }
-  .preview-mode .panel { padding-top: 6px; }
   .toast { bottom: 72px; }
 
   .route-page {

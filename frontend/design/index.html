@@ -161,9 +161,14 @@
       <button type="button" class="upload" data-action="upload">↑ <span data-i18n="Upload">Upload</span></button>
       <input type="file" id="upload" multiple hidden>
     </div>
-    <!-- The tree is capped at half the panel and scrolls on its own; the
-         opened file keeps the area below it, and the page controls of a
-         document stay at the bottom of that area. -->
+    <!-- From 761 px wide and 560 px high the tree and the opened file share the
+         panel body, which does not scroll as a whole: the tree fills it alone,
+         or takes at most half beside the file and gives way first when the file
+         would keep less than the 240 px its area keeps; both regions scroll
+         inside themselves. Narrower or shorter, the preview alone replaces the
+         tree, shrinking to fit so its page controls stay in view; until a file
+         is opened, and after Back, the tree fills the body. From 560 to 699 px
+         high the note under the preview is hidden. -->
     <div class="tree">
       <button type="button" class="filerow" data-action="toggle-folder" data-folder="references" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
       <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/clinical-studies.pdf">▤ &nbsp; clinical-studies.pdf <span class="size">2.4 MB</span></button>
