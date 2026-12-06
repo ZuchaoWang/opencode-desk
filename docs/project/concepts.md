@@ -48,8 +48,10 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 | **Conversation** | One OpenCode session: an ordered exchange of user messages, agent responses, tool activity, questions, and control actions. Always belongs to exactly one project. | Center panel, left panel |
 | **Unsaved conversation** | The **New Chat** view before the first message creates an OpenCode session. It already belongs to a project. | `/projects/:projectId/new-chat` |
 | **Message** | A user message or an agent response inside a conversation. User messages are plain text. | Center panel |
-| **Turn** | One execution of the agent, from a delivered message to idle. A turn may span many tool calls and several messages. | Status view, tool rows |
+| **Turn** | One execution of the agent, from a delivered message to idle. A turn may span many tool calls and several messages. | Status view, tool rows, thinking line |
 | **Tool activity** | A condensed row for a tool call: tool name, status, duration. Arguments and output are never shown. | Center panel |
+| **Thinking line** | The line at the end of the transcript while a turn runs and nothing else reports its progress: the word *Thinking* and the time since the last visible change. | Center panel |
+| **Reasoning block** | What the interface shows of one block of the model's reasoning: its duration and its first hundred words, with a link to the whole text. Plain text, never rendered. | Center panel |
 | **Steering** | What a normal send does while the agent runs: the agent takes the instruction at its next opportunity instead of waiting for the turn to end. It is runtime behavior, never a user choice. | Composer, implicit |
 | **Pending message** | A message the user has sent that the agent has not taken yet. Not listed in the interface; it is delivered when the agent takes it. | OpenCode inbox |
 | **Automatic retry** | The runtime repeating a failed step without user action. Not shown in the interface. | OpenCode runtime |
@@ -58,7 +60,7 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |
 | **Permission policy** | Seeded rules that allow reads and tool execution across the user's workspace, including other projects, and writes only inside the current project. Shell commands and symlinks can cross the boundary. | OpenCode configuration |
 | **Connection state** | Whether the browser receives live updates from Desk. Desk can separately report that the user's OpenCode server is unavailable. Neither state tells whether a turn ended. | Conversation header |
-| **Preview** | A read-only view of a project file. The backend caches converted Office previews; the browser renders the result. | Files panel |
+| **Preview** | A read-only view of a project file, shown beside the file browser in the Files panel on desktop and in its place on mobile. The backend caches converted Office previews; the browser renders the result. | Files panel |
 | **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |
 
 ## 3. Terms that differ from OpenCode

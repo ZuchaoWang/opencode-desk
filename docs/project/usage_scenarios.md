@@ -7,7 +7,7 @@ Situations the product must handle. Each states the user's situation and goal, w
 - **Situation:** A researcher has five PDFs and a rough question. They have never used OpenCode.
 - **Goal:** Get a written summary without learning a tool.
 - **Action:** Log in, create a project, choose **New Chat** from Project Overview, upload the PDFs in Files, and send “Summarize these papers and compare their methods.”
-- **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. Input files appear in the Files panel, and the agent writes an output document into the project directory.
+- **Result:** The answer streams into the conversation. Tool rows show only name, status, and duration. While the model works before its first visible step, the end of the transcript says Thinking with a running time, and each block of its reasoning then stays in the transcript as plain text, cut to its first hundred words. Input files appear in the Files panel, and the agent writes an output document into the project directory.
 
 If the connection drops during the first Send, Desk checks OpenCode. If OpenCode accepted the message, Desk opens the conversation and shows the message. If Desk confirms the message was not accepted and can tell whether a session was created, the user can send the draft again. Otherwise Desk keeps the draft and reports that the outcome is unknown. The uploaded files stay in the project in every case.
 
@@ -51,21 +51,21 @@ If the connection drops during the first Send, Desk checks OpenCode. If OpenCode
 - **Situation:** A report generation takes twenty minutes. The user closes the laptop and travels.
 - **Goal:** Have the work continue, then collect the result.
 - **Action:** Close the browser without stopping anything, and return an hour later on a phone.
-- **Result:** When the conversation reloads, it shows the history and whatever state OpenCode reports: work in progress, a pending question, or a completed turn and its output file. A reconnecting browser does not imply the turn stopped.
+- **Result:** When the conversation reloads, it shows the whole history, however long the conversation is, and whatever state OpenCode reports: work in progress, a pending question, or a completed turn and its output file. A reconnecting browser does not imply the turn stopped.
 
 ## 8. Watching progress from a phone
 
 - **Situation:** The user is away from the desk and wants to know whether the agent is stuck or waiting on them.
 - **Goal:** Check status in a few seconds.
 - **Action:** Open the conversation, then the status view.
-- **Result:** They see whether the agent is running and for how long, and which subagents are active. Reading the message list is not required.
+- **Result:** They see whether the agent is running and for how long, and which subagents are active. In the transcript, a turn that has shown nothing yet says Thinking with a running time, so a working agent and a dead page do not look alike. The status view also says when the conversation started and when it was last active. Reading the message list is not required.
 
 ## 9. Inspecting and downloading a deliverable
 
 - **Situation:** The agent produced `reports/methods-comparison.docx` and a slide deck.
 - **Goal:** Check the content and get the file out.
 - **Action:** Open the file from the Files panel and preview it.
-- **Result:** The Word document and presentation open as read-only PDF previews. Download returns the original `.docx` or slide file, even if conversion fails.
+- **Result:** The Word document and presentation open as read-only PDF previews. Download returns the original `.docx` or slide file, even if conversion fails. On desktop the preview opens below the file browser and keeps its place while the browser scrolls, and a PDF's page buttons stay in view while its pages scroll.
 
 ## 10. Replacing an input and rerunning
 

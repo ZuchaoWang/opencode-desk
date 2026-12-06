@@ -23,9 +23,9 @@
 ## Review Focus
 
 1. A reply whose text has arrived and the turn then stays running a few seconds longer: the line may appear after one second of silence and must disappear at the turn's end. (Task 4)
-2. Reasoning in Chinese: 100 words are 100 characters, and the cut never splits a surrogate pair. (Task 2)
+2. Reasoning in Chinese: a word is what the platform's segmenter calls one, the cut falls on a segment boundary, and it never splits a surrogate pair. (Task 2)
 3. A block of exactly 100 words: no ellipsis and no link. (Task 3)
-4. A page opened while a reasoning part runs: the line's time counts from the part's `startedAt`. (Task 2, Task 4)
+4. A page opened while a reasoning part runs: the line's time counts from the change before that part, because the part is not shown. (Task 2, Task 4)
 5. A turn whose last part is a running tool call: no thinking line, the tool row shows the time. (Task 2)
 
 ---
@@ -54,7 +54,7 @@ Done on `dev` directly: one commit that touches `shared/`, `backend/`, and the o
   });
   ```
   `messagePartSchema` is the union of text, tool, and reasoning parts. `conversationSchema` gains `createdAt: z.number().int().nonnegative()` and `updatedAt: z.number().int().nonnegative()`.
-- Produces in the mock: the script step `{ type: "reasoning"; text: string; durationMs?: number }`. It adds `{ type: "reasoning", text, time: { created, completed? } }` to the running assistant message, sends `session.reasoning.started` and `session.reasoning.ended` with `{ sessionID, assistantMessageID }`, and makes the message visible to Desk at the next boundary like the pinned server (the next tool, text, or step end, or the turn's end).
+- Produces in the mock: the script step `{ type: "reasoning"; text: string; chunkSize?: number; delayMs?: number }`, streamed in chunks like a text step. It adds `{ type: "reasoning", text, time: { created, completed? } }` to the running assistant message, sends `session.reasoning.started` and `session.reasoning.ended` with `{ sessionID, assistantMessageID }`, and makes the message visible to Desk at the next boundary like the pinned server (the next tool, text, or step end, or the turn's end).
 
 - [ ] **Step 1: Write the failing tests**
   - shaping: "keeps a reasoning part with its text and times" (replaces "drops reasoning parts"; the unknown message kinds stay dropped) — a native assistant message with `[reasoning(text "Plan.", time created 10, completed 25)]` shapes to `{ type: "reasoning", text: "Plan.", startedAt: 10, completedAt: 25 }`; a part still running shapes to `completedAt: null` and `startedAt` = the message's `time.created` when the part has no `time.created`.
@@ -69,23 +69,22 @@ Done on `dev` directly: one commit that touches `shared/`, `backend/`, and the o
 
 **Files:**
 - Create: `frontend/src/store/thinking.ts`, `frontend/src/utils/words.ts`, `frontend/src/utils/date-time.ts`
-- Modify: `frontend/src/store/conversation-slice.ts` (a `textArrivedAt` record), `frontend/src/utils/duration.ts` (`formatTicking`)
-- Test: `frontend/tests/unit/thinking.test.ts` (new), `frontend/tests/unit/words.test.ts` (new), `frontend/tests/unit/date-time.test.ts` (new), `frontend/tests/unit/duration.test.ts`, `frontend/tests/unit/conversation-reducer.test.ts`
+- Modify: `frontend/src/store/conversation-slice.ts` (a `lastChangeAt` record)
+- Test: `frontend/tests/unit/thinking.test.ts` (new), `frontend/tests/unit/words.test.ts` (new), `frontend/tests/unit/date-time.test.ts` (new), `frontend/tests/unit/conversation-last-change.test.ts` (new)
 
 **Interfaces:**
-- `formatTicking(milliseconds: number): string` — `"0.0s"` for anything below 100 ms, `"23.0s"` under a minute, then `formatElapsed` (`"1m 04s"`).
-- `REASONING_PREVIEW_WORDS = 100`; `previewWords(text: string, limit: number): { text: string; cut: boolean }`.
-- `formatDateTime(milliseconds: number, language: Language): string` — `6 Dec 2026, 23:11` in English, `2026年12月6日 23:11` in Chinese, in the browser's time zone.
-- `THINKING_DELAY_MS = 1_000`; `thinkingSince(conversation: Pick<Conversation, "state" | "startedAt" | "messages">, textArrivedAt: number | null): number | null`.
-- `ConversationState.textArrivedAt: Record<string, number>` — when the last text piece of a conversation arrived. A `text.delta` that is applied sets it; a read that ends in a text part sets it to the time of the read; a read that does not, the conversation's removal, and the reset remove it.
+- `formatDuration` of `frontend/src/utils/duration.ts` serves the line: `"23.0s"` under a minute, `"1m 04s"` above. No new duration function.
+- `REASONING_PREVIEW_WORDS = 100`; `previewWords(text: string, limit: number): { text: string; cut: boolean }` in `frontend/src/utils/words.ts`. A word is what the platform's word segmenter (`Intl.Segmenter`) calls one, so Chinese counts words and not characters.
+- `formatDateTime(milliseconds: number, language: Language): string` in `frontend/src/utils/date-time.ts` — `6 Dec 2026, 23:11` in English, `2026年12月6日 23:11` in Chinese, in the browser's time zone.
+- `THINKING_DELAY_MS = 1_000`; `thinkingSince(conversation, lastChangeAt)`, `showsThinking(conversation, lastChangeAt, now)` and `changeTimeOf(conversation, now)` in `frontend/src/store/thinking.ts`.
+- `ConversationState.lastChangeAt: Record<string, number>` — when the page last applied a change to a conversation: a message snapshot, a text piece it applied, or a read. A read sets it from the answer where storage dates the change (the creation of a message, the end of a tool call) and from the time of the read where it does not (text, a notice, nothing). A reasoning part is not shown and dates nothing. A delta that the page drops does not move it. The conversation's removal and the reset remove it.
 
 `thinkingSince` in order:
-- The turn is not running: `null`.
-- The last message is not an assistant message: the last user message's `createdAt`, else `startedAt`, else `null`.
-- The last assistant message has no part: its `createdAt`.
-- Its last part is a running tool: `null`. A finished tool: `completedAt ?? startedAt`.
-- Its last part is reasoning: the part's `startedAt` while it runs; its `completedAt` once it has ended.
-- Its last part is text: `textArrivedAt` (the caller hides the line inside the delay).
+- The turn is not running, or the page has no time of a change: `null`.
+- The last part of the last reply is a running tool call: `null`. Its row shows the time.
+- Otherwise: `lastChangeAt`.
+
+The line shows when `now − since ≥ THINKING_DELAY_MS`.
 
 - [ ] **Step 1: Write the failing tests** — one test per rule above, plus: `formatTicking(23_040) === "23.0s"`, `formatTicking(64_000) === "1m 04s"`; `previewWords` with 130 English words gives 100 words and `cut: true`, with 100 words `cut: false`, with 130 Chinese characters gives 100 characters, with an emoji at position 100 does not split it; the reducer sets and clears `textArrivedAt`.
 - [ ] **Step 2: Run and watch them fail** — `npx vitest run frontend/tests/unit`.
@@ -121,7 +120,7 @@ Done on `dev` directly: one commit that touches `shared/`, `backend/`, and the o
 
 **Interfaces:**
 - The transcript's last element, while it is shown: `<div data-thinking>` with the text `Thinking… 23.0s` (key `thinkingLine`: "Thinking… {duration}" / "思考中… {duration}"). It shows when `thinkingSince` is not `null` and `now − since ≥ THINKING_DELAY_MS`.
-- Status panel, a last box `Conversation` with two rows: `First activity` ("First activity" / "首次活动") and `Last activity` ("Last activity" / "最近活动"), each `formatDateTime(…)`.
+- Status panel, a last box `Activity` ("Activity" / "活动") with two rows: `First activity` ("First activity" / "首次活动") and `Last activity` ("Last activity" / "最近活动"), each `formatDateTime(…)`.
 
 - [ ] **Step 1: Write the failing tests**
   ```ts

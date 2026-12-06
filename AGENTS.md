@@ -14,7 +14,7 @@ Read [README.md](README.md) and [docs/index.md](docs/index.md) first. Before cha
 - **No duplicate state.** OpenCode owns conversations and execution; the filesystem owns project files; Git owns local history. Do not add a conversation database, event log, message queue, or scheduler.
 - **Secrets stay on the server.** Never return stored LLM keys to the browser, never log them, and never pass through a native OpenCode response unexamined.
 - **Server-side configuration.** Model, agent, skill, MCP, permission, and account configuration is administered on the server. Do not add settings UI for them.
-- **Stay minimal.** The interface shows tool name, status, and duration. Do not surface raw arguments, outputs, reasoning traces, or debug logs.
+- **Stay minimal.** The interface shows tool name, status, and duration, and the model's reasoning as a block of plain text cut to its first hundred words. Do not surface raw arguments, outputs, or debug logs.
 - **Follow the UI specification for behavior.** Use the mockup to check navigation and interactions. Use Mantine's theme, components, and the planned icon library for the production UI. See [UI design](docs/project/ui_design.md#1-design-principles).
 - **Document decisions.** Record project-level decisions in [docs/project/status.md](docs/project/status.md). Update the affected doc when a design or scope decision changes.
 

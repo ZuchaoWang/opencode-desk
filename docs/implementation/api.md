@@ -69,6 +69,7 @@ A conversation is one OpenCode session bound to a project directory. `state` is 
 type Conversation = {
   id: string; title: string; state: "running" | "idle"; outcome: Outcome | null;
   startedAt: number | null;            // start of the active turn, epoch ms
+  createdAt: number; updatedAt: number; // creation and last change of the conversation, epoch ms
   messages: Message[]; forms: Form[]; subagents: Subagent[]; pending: string[];
 };
 type Message =
@@ -78,6 +79,7 @@ type Message =
   | { id: string; role: "notice"; outcome: Outcome; error: Reason | null; createdAt: number;
       source: "opencode" | "desk" };
 type Part = { type: "text"; text: string }
+          | { type: "reasoning"; text: string; startedAt: number; completedAt: number | null }
           | { type: "tool"; id: string; name: string; status: "running" | "completed" | "error";
               startedAt: number; completedAt: number | null };
 type Form = { id: string; title: string; fields: Field[] };
@@ -85,6 +87,8 @@ type Subagent = { id: string; title: string; state: "running" | "idle"; createdA
 ```
 
 A `notice` with `source: "desk"` means Desk inferred `interrupted` after the OpenCode server was cut off mid-turn and recorded no outcome; the reply above it is `incomplete`.
+
+The conversation record carries every stored message of the session, not one page of them: the backend follows the native server's message pages to the end (at most 200 messages per request, the next page named by the server's own cursor). A conversation longer than 500 full pages — 100,000 stored messages — fails the read with 500 `internal` instead of opening incomplete, because a partial history is the fault this rule removes.
 
 The list route answers from a cache that lives five seconds. A send, and every `conversation.updated` the backend emits for a conversation of that project (section 6), drop the entry first, so a list read after a turn starts or ends, or after a rename, is fresh. A search with `?q=` is never cached.
 
@@ -102,7 +106,9 @@ type Reason =
   | "other";              // try again; if it persists, tell the operator
 ```
 
-The server classifies the provider's failure text into this set and drops the text. No failure text from a provider or from the native server reaches the browser: not in a transcript, a conversation read, a list summary, an event frame, a send receipt, or an error response. (Reply text, titles and form labels are the product's content and do cross.) The interface shows its own sentence for the reason, in the user's language; OpenCode's log keeps the full text. API error `message` values are Desk's own sentences for the same reason. Tool parts carry the name, status, and times only; arguments, output, and reasoning never leave the backend.
+The server classifies the provider's failure text into this set and drops the text. No failure text from a provider or from the native server reaches the browser: not in a transcript, a conversation read, a list summary, an event frame, a send receipt, or an error response. (Reply text, the model's reasoning, titles and form labels are the product's content and do cross.) The interface shows its own sentence for the reason, in the user's language; OpenCode's log keeps the full text. API error `message` values are Desk's own sentences for the same reason. Tool parts carry the name, status, and times only; arguments and output never leave the backend.
+
+A reasoning part is one block of the model's reasoning as OpenCode stored it: its text whole, `completedAt` set once the block has ended. The browser shows it as plain text, cut to its first hundred words.
 
 ### 4.1 Sending
 

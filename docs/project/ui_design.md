@@ -10,7 +10,7 @@ Pages, navigation, and user-visible behavior. The [low-fidelity, interactive moc
 - Responsive layouts for desktop and mobile browsers.
 - One primary entry point for each action.
 - URL-driven navigation: the active project, conversation, and page are determined by the current route.
-- The project directory is the agent's intended working boundary. See [Questions and permissions](#65-questions-and-permissions).
+- The project directory is the agent's intended working boundary. See [Questions and permissions](#66-questions-and-permissions).
 - Use [Mantine's components and theme](https://mantine.dev/theming/theme-object/) for a consistent visual design. Start with its typography, spacing, and component variants; make shared adjustments in the app theme. Use [Tabler Icons](https://tabler.io/icons), one of the icon sets listed in [Mantine's icon guide](https://mantine.dev/guides/icons/). Give icon-only controls accessible names and keep focus and disabled states easy to see. The mockup's fonts, colors, measurements, and icons are illustrative.
 
 ## 2. Layout
@@ -27,7 +27,7 @@ Three panels when a conversation is active:
 
 The sidebar stays available on signed-in pages. Home, Project Overview, New Project, and Settings use a single content area beside it.
 
-The right panel holds two top-level tabs, Files and Status; it has no separate container title. On a narrow screen the selected panel replaces the conversation body between the header and the bottom navigation. Side panels are collapsible and resizable.
+The right panel holds two top-level tabs, Files and Status; it has no separate container title. Inside the Files tab the panel's body does not scroll as a whole on desktop: the file browser and, when a file is open, its preview are two regions that each scroll inside themselves — the browser keeps at most half the body's height (never less than 120 px), the preview takes the rest. On a narrow screen the selected panel replaces the conversation body between the header and the bottom navigation. Side panels are collapsible and resizable.
 
 ### 2.2 Mobile
 
@@ -151,19 +151,19 @@ OpenCode titles a conversation from its first message. The interface does not of
 
 ### 4.7 Files
 
-A project-relative file browser for the open conversation's project. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
+A project-relative file browser for the open conversation's project. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation. Rows are compact: one row is at most 30 px high, with the name on one line cut off by an ellipsis and the size at its end, so the tree shows many files at once. With a preview open the tree keeps at most half the panel body's height and never less than 120 px, and scrolls inside itself; without one it fills the body.
 
 See [file operations](#71-files).
 
 ### 4.8 Status
 
-The execution view for the open conversation: the primary agent and its subagents. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
+The execution view for the open conversation: the primary agent, its subagents, and when the conversation was last active. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
 
 The contents are in §7.2.
 
 ### 4.9 File preview
 
-A read-only rendering of one file, opened from the file browser. On desktop it occupies the right panel; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened. A file whose name has no previewable kind — a `Dockerfile`, a `.zip` — shows "No preview available"; the download action still returns the original file.
+A read-only rendering of one file, opened from the file browser. On desktop it takes the lower part of the right panel, beside the file browser, and scrolls inside itself; on mobile it replaces the transcript and keeps the header and bottom navigation. The download action always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened. A file whose name has no previewable kind — a `Dockerfile`, a `.zip` — shows "No preview available"; the download action still returns the original file. For a paged document, the page navigation — previous, page count, next — sticks to the bottom of the preview's scroll area, so the buttons stay in view at every scroll position and sit right under a page shorter than the preview.
 
 See the [supported preview formats](#71-files).
 
@@ -185,11 +185,11 @@ There is no global New Chat button, no per-project creation shortcut in the side
 
 ## 6. Conversation
 
-Resembles a chat application: user messages, streaming assistant responses, Markdown, and lightweight tool activity. The composer accepts **plain text only**. No attachments, images, voice input, model selector, or agent selector. The input is one line when empty, grows upward as text is added, and scrolls after **eight** lines. Send stays visible when disabled, including when the input is empty.
+Resembles a chat application: user messages, streaming assistant responses, Markdown, reasoning blocks, a line that says the agent is thinking, and lightweight tool activity. The composer accepts **plain text only**. No attachments, images, voice input, model selector, or agent selector. The input is one line when empty, grows upward as text is added, and scrolls after **eight** lines. Send stays visible when disabled, including when the input is empty.
 
 ### 6.1 Messages
 
-User messages and agent responses form one transcript. Responses stream in place and render Markdown. Refresh or reconnect restores the history from OpenCode. A sent message joins the transcript when OpenCode delivers it to the agent. A page opened while a reply streams shows the reply empty and then whole from its first letter — the words streamed before the page opened included — never a piece of its middle, and whole while the turn still runs; while a turn runs every finished step shows as it happens: a tool row from its call to its end, with status and duration; text as it streams and whole at its part's end; a question form when it is asked; a subagent's state. Reasoning content stays hidden, as everywhere in the interface.
+User messages and agent responses form one transcript. Responses stream in place and render Markdown. Refresh or reconnect restores the history from OpenCode. A sent message joins the transcript when OpenCode delivers it to the agent. A page opened while a reply streams shows the reply empty and then whole from its first letter — the words streamed before the page opened included — never a piece of its middle, and whole while the turn still runs; while a turn runs every finished step shows as it happens: a tool row from its call to its end, with status and duration; text as it streams and whole at its part's end; a question form when it is asked; a subagent's state. Blocks of the model's reasoning stay in the transcript where they ran, and a line at its end reports a turn that shows nothing else; see [Thinking line and reasoning](#63-thinking-line-and-reasoning).
 
 ### 6.2 Tool activity
 
@@ -202,9 +202,29 @@ A tool call shows only the name, status, and elapsed time.
 ✕ Edit file         Failed · 0.1s
 ```
 
-Arguments, raw output, reasoning, and debug logs are never shown.
+Arguments, raw output, and debug logs are never shown.
 
-### 6.3 Controls
+### 6.3 Thinking line and reasoning
+
+While a turn runs and nothing else reports its progress, the end of the transcript says what the agent is doing and for how long:
+
+```text
+◌ Thinking… 23.0s
+```
+
+The line appears one second after the last visible change — the prompt, the end of a tool call, the last piece of text, or the page's opening — and counts from that moment. It goes when a tool call starts, text arrives, a question is asked, or the turn ends; a prompt that arrives while a tool call still runs does not bring it back, because that call's row reports the turn until it ends. The time shows one decimal under a minute (`23.0s`) and reads as minutes and seconds above it (`1m 04s`).
+
+Each block of the model's reasoning stays in the transcript where it ran, before the tool rows or the text it led to:
+
+```text
+Thinking · 33.5s
+The user wants the distribution by site. I should read the table first and check which columns are complete before I compare anything, because …
+Show all
+```
+
+A block shows how long the reasoning took and its first **hundred** words, then an ellipsis and a **Show all** link that expands it in place; **Show less** folds it back. A block of a hundred words or fewer has no link. The text is shown as plain text, never rendered as Markdown or HTML. A block appears whole when it ends, together with the next tool call or text, and not word by word. A block that is still running draws nothing; the thinking line stands for it.
+
+### 6.4 Controls
 
 The user has three interactions:
 
@@ -220,13 +240,13 @@ Steering, queueing, and context compaction are handled by the agent runtime. The
 
 After Stop, show the outcome when OpenCode confirms it. Status continues to show the agent and any subagents that OpenCode still reports.
 
-### 6.4 Delivery and retries
+### 6.5 Delivery and retries
 
 A message sent while the agent is running is delivered at its next opportunity and then joins the transcript. The interface does not list queued messages, and they cannot be cancelled or reordered. Automatic retries are runtime behavior and are not shown. Stopping a turn leaves a queued message in place; it is delivered at the next turn.
 
 If a turn fails and is not retried, the transcript reports the failure. The user can send the instruction again; there is no Retry button.
 
-### 6.5 Questions and permissions
+### 6.6 Questions and permissions
 
 Question forms come from the agent and are rendered natively; the turn waits for the answer.
 
@@ -253,7 +273,7 @@ The browser follows the open conversation's project directory. The agent can rea
 | File editing | No |
 | Manual Git operations | No |
 
-PDF, Markdown, images, CSV, and plain text render in the browser. The backend converts Word, PowerPoint, and Excel to PDF for read-only preview.
+PDF, Markdown, images, CSV, and plain text render in the browser. The backend converts Word, PowerPoint, and Excel to PDF for read-only preview. A PDF's page navigation stays visible while its pages scroll (§4.9).
 
 Files are referenced by copying their project-relative path and pasting it into a message. Files hides OpenCode configuration, credential files, and Git metadata.
 
@@ -263,6 +283,18 @@ Execution status for the current conversation:
 
 - Primary agent: state and elapsed time.
 - Subagents: description, state, duration.
+- Activity: when the conversation started and when it was last active, each as date and time in the browser's time zone.
+
+```text
+PRIMARY AGENT
+● Idle
+
+ACTIVITY
+First activity        26 Nov 2026, 15:06
+Last activity          6 Dec 2026, 23:11
+```
+
+While a turn runs, the last activity follows what the page shows; when the turn ends, the time is OpenCode's.
 
 For connection and restart messages, see the [conversation header](#46-conversation).
 
