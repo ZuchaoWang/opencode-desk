@@ -231,6 +231,24 @@ const captures: Capture[] = [
     },
   },
   {
+    state: "preview-pdf",
+    file: "16-preview-pdf.png",
+    run: async (page, env, mobile) => {
+      await openConversation(
+        page,
+        env,
+        env.conversations.survey.id,
+        env.conversations.survey.project,
+      );
+      if (mobile) await openMobileFiles(page);
+      await page.getByText(env.files.pdf).click();
+      await page.getByRole("img", { name: env.files.pdf, exact: true }).waitFor({
+        timeout: 20_000,
+      });
+      await page.getByText("Page 1 of 3").waitFor();
+    },
+  },
+  {
     state: "conversation-math",
     file: "12-conversation-math.png",
     run: async (page, env) => {
