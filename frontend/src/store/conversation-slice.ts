@@ -129,8 +129,9 @@ function applySummary(state: ConversationState, summary: ConversationSummary): v
 
 // A change the page applied, at the time it happened: it dates the thinking
 // line, and it moves the record's last activity until the next read brings
-// the server's. The browser's clock can be behind the server's, so the time
-// never moves backwards.
+// the server's. That last activity never moves backwards, even when the
+// browser's clock is behind the server's; the thinking line's own time may,
+// since a change is dated by its step and a text piece by its arrival.
 function markChanged(
   state: ConversationState,
   conversation: Conversation,

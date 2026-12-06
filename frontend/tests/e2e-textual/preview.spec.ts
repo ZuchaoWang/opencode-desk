@@ -172,6 +172,8 @@ test.describe("the file preview", () => {
       [1280, 600],
       [1366, 650],
       [1280, 800],
+      // And back: a window that shrinks from the split layout takes the other.
+      [1024, 540],
     ];
     for (const [width, height] of sizes) {
       await page.setViewportSize({ width, height });
@@ -198,6 +200,89 @@ test.describe("the file preview", () => {
 
     await page.getByRole("button", { name: "Next page" }).click();
     await expect(page.getByText("Page 2 of 3")).toBeVisible();
+  });
+
+  // The two layouts meet at whole pixels: one pixel under a bound the preview
+  // has the panel to itself, at the bound the tree is back beside it.
+  test("the two layouts meet at 768 px wide and at 560 px high", async ({ page }) => {
+    const env = await deskEnv();
+    await openFile(page, env.files.pdf);
+    await expect(page.getByText("Page 1 of 3")).toBeVisible({ timeout: 20_000 });
+    const tree = page.locator('[class*="treeScroll"]');
+    const back = page.getByRole("button", { name: "Back to files" });
+    const sizes: Array<[number, number, "split" | "replace"]> = [
+      [1280, 559, "replace"],
+      [1280, 560, "split"],
+      [767, 800, "replace"],
+      [768, 800, "split"],
+    ];
+    for (const [width, height, layout] of sizes) {
+      await page.setViewportSize({ width, height });
+      const label = `${width}×${height} takes the ${layout} layout`;
+      if (layout === "split") {
+        await expect(tree, label).toBeVisible();
+        await expect(back, label).toBeHidden();
+      } else {
+        await expect(tree, label).toBeHidden();
+        await expect(back, label).toBeVisible();
+      }
+      expect(pagerReachable(await pagerPosition(page)), label).toBe(true);
+    }
+  });
+
+  // The replace layout is one rule for every kind of preview. In a short window
+  // that keeps the desktop layout, a Markdown page, a wide table, a text file
+  // and an image each leave the panel still and the two actions in reach. The
+  // Markdown fixture carries the remote image that the sandbox blocks ("Loading
+  // the image …"), once at each window size, so the allowance lives here.
+  test.describe("the replace layout for every kind of preview", () => {
+    test.use({ allowedConsole: ["Loading the image"] });
+
+    test("every kind of preview keeps the panel still and the actions in reach", async ({
+      page,
+    }) => {
+      const env = await deskEnv();
+      // Whether a preview is open: in the replace layout the tree is hidden
+      // behind it, at every window size, until Back is pressed.
+      let opened = false;
+      const sizes: Array<[number, number]> = [
+        [1280, 540],
+        [812, 375],
+      ];
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height });
+        for (const name of [env.files.markdown, env.files.csv, env.files.text, env.files.image]) {
+          if (opened) await page.getByRole("button", { name: "Back to files" }).click();
+          await openFile(page, name);
+          opened = true;
+          await expect(page.locator('[class*="previewBody"] [class*="loader"]')).toHaveCount(0);
+          await expect(page.locator('[class*="previewBody"] > *').first()).toBeVisible();
+          const measured = await page.evaluate(() => {
+            const panel = document.getElementById("side-panel-body");
+            const download = [...document.querySelectorAll('[class*="previewActions"] button')].at(
+              -1,
+            );
+            const box = download?.getBoundingClientRect();
+            // The element at the button's centre: the button itself when
+            // nothing covers it.
+            const centre = box
+              ? document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+              : null;
+            return {
+              outerScroll: panel ? panel.scrollHeight - panel.clientHeight : -1,
+              previewHeight: document.querySelector('[class*="previewBody"]')?.clientHeight ?? -1,
+              hit: (download?.contains(centre) ?? false) && box !== undefined,
+              inView: box !== undefined && box.top >= 0 && box.bottom <= window.innerHeight + 0.5,
+            };
+          });
+          const label = `${width}×${height} ${name}: ${JSON.stringify(measured)}`;
+          expect(measured.outerScroll, label).toBeLessThanOrEqual(1);
+          expect(measured.previewHeight, label).toBeGreaterThan(0);
+          expect(measured.hit, label).toBe(true);
+          expect(measured.inView, label).toBe(true);
+        }
+      }
+    });
   });
 
   test("images render: an svg and a raster png", async ({ page }) => {

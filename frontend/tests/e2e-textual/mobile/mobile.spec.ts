@@ -65,6 +65,28 @@ test.describe("mobile", () => {
     await expect(fileRow(page, env.files.csv)).toBeVisible();
   });
 
+  test("on New Chat the panel's body is marked only while Files shows a preview", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    const seed = env.conversations.survey;
+    await login(page, env);
+    // The mark lets the body hand its height down, which only the Files view
+    // uses. A preview of New Chat lives in the page's own state, and a tap on
+    // the bottom bar closes it, so Status is never shown under the mark.
+    await page.goto(`${env.baseUrl}#/projects/${seed.project}/new-chat`);
+    const nav = page.getByRole("navigation", { name: "Conversation views" });
+    const body = page.locator("#side-panel-body");
+    await nav.getByRole("button", { name: "Files" }).click();
+    await expect(body).not.toHaveAttribute("data-preview-open");
+
+    await openFile(page, env.files.text);
+    await expect(body).toHaveAttribute("data-preview-open", "true");
+    await nav.getByRole("button", { name: "Status" }).click();
+    await expect(page.getByRole("heading", { name: "Primary agent" })).toBeVisible();
+    await expect(body).not.toHaveAttribute("data-preview-open");
+  });
+
   test("the PDF pager is visible without scrolling and Back stays reachable", async ({ page }) => {
     const env = await deskEnv();
     const seed = env.conversations.survey;

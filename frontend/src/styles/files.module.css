@@ -340,8 +340,11 @@
    navigation and a PDF's page buttons stay in view. A window under 560 px
    high takes this layout too: beside a browser, a preview would keep too
    little of it. (On the mobile layout the panel's body becomes a column for
-   this; its rule is in the side panel's style module.) */
-@media (max-width: 767px), (max-height: 559px) {
+   this; its rule is in the side panel's style module.) The two bounds sit
+   0.02 px under the split layout's: a window under browser zoom can be a
+   fraction of a pixel wide or high, and whole-pixel bounds would leave that
+   window to neither rule. */
+@media (max-width: 767.98px), (max-height: 559.98px) {
   .files[data-preview-open] .folderTitle,
   .files[data-preview-open] .treeScroll,
   .files[data-preview-open] .previewLabel,
