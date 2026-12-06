@@ -898,7 +898,7 @@ describe("events hub", () => {
         return options.session(id);
       },
       async listMessages() {
-        return { data: options.listed ?? [], cursor: { next: null } };
+        return options.listed ?? [];
       },
       async getMessage(_sessionId: string, messageId: string): Promise<unknown> {
         const stored = options.messages?.get(messageId);
@@ -1385,6 +1385,73 @@ describe("events hub", () => {
     expect(() => f.hub.requestSync(unregistered, session.id)).not.toThrow();
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(collector.events.length).toBe(mark);
+    collector.close();
+  });
+
+  it("a sync copy carries the last user and assistant messages of a long conversation", async () => {
+    const f = await setup();
+    const mock = must(f.mockFor.get("01"), "alice mock");
+    const lab = f.alice.projectDir("Lab");
+    const session = mock.control.seed({ id: "ses_synclong", directory: lab, title: "Long sync" });
+    // 120 stored messages older than the turn: one page of the mock holds 50.
+    for (let n = 1; n <= 120; n += 1) {
+      const id = `msg_long${String(n).padStart(4, "0")}`;
+      if (n % 2 === 1) {
+        session.addMessage({
+          id,
+          type: "user",
+          time: { created: 3_000 + n },
+          text: `question ${n}`,
+        });
+      } else {
+        session.addMessage({
+          id,
+          type: "assistant",
+          time: { created: 3_000 + n, completed: 3_100 + n },
+          content: [{ type: "text", text: `answer ${n}` }],
+          finish: "stop",
+        });
+      }
+    }
+    // A quiet turn: the copy lands with no other event in flight.
+    session.script([{ type: "wait", ms: 5_000 }]);
+    const collector = new Collector(f.hub, f.alice);
+    await awaitUpstream(mock);
+    await must(f.clientFor.get("01"), "alice client").prompt(session.id, {
+      id: "msg_latelive1",
+      text: "the newest prompt",
+      delivery: "steer",
+    });
+    await eventually(() => {
+      const last = session.messages.at(-1);
+      expect(last?.type).toBe("assistant");
+      expect(session.messages.some((message) => message.id === "msg_latelive1")).toBe(true);
+    });
+    // The hub's own frame for the delivered prompt: waited for, so the mark
+    // below sits behind every frame the prompt itself produced and the turn
+    // is quiet in its wait step.
+    await collector.waitFor(
+      (collected) =>
+        collected.some(
+          (event) => event.type === "message.updated" && event.message.role === "user",
+        ),
+      "the prompt's own frame",
+    );
+
+    const before = collector.events.length;
+    f.hub.requestSync(f.alice, session.id);
+    await collector.waitFor(
+      (collected) => collected.slice(before).some((event) => event.type === "subagents.updated"),
+      "the copy's last frame",
+    );
+    const copy = collector.events.slice(before).filter((event) => event.type === "message.updated");
+    expect(copy).toHaveLength(2);
+    const [user, assistant] = copy;
+    // The conversation's last user message and its last assistant message —
+    // not the oldest ones a first page would name.
+    expect(user?.type === "message.updated" && user.message.role).toBe("user");
+    expect(user?.type === "message.updated" && user.message.id).toBe("msg_latelive1");
+    expect(assistant?.type === "message.updated" && assistant.message.role).toBe("assistant");
     collector.close();
   });
 

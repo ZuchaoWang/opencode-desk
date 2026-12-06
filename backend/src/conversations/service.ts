@@ -211,7 +211,7 @@ export function createConversationService(options: {
       try {
         const session = await loadOwnedSession(user, dir, chatId);
         const client = clientFor(user);
-        const [messagePage, forms, active, children, inbox] = await Promise.all([
+        const [stored, forms, active, children, inbox] = await Promise.all([
           client.listMessages(chatId, "asc"),
           client.listForms(chatId),
           client.listActive(),
@@ -219,9 +219,9 @@ export function createConversationService(options: {
           client.listInbox(chatId),
         ]);
         const running = active.has(chatId);
-        const shaped = shapeMessages(messagePage.data, { running });
+        const shaped = shapeMessages(stored, { running });
         const messages = [...shaped.messages];
-        const lastAssistant = messagePage.data.findLast(
+        const lastAssistant = stored.findLast(
           (message): message is Extract<NativeMessage, { type: "assistant" }> =>
             message.type === "assistant",
         );
@@ -242,7 +242,7 @@ export function createConversationService(options: {
             source: "desk",
           });
         }
-        const lastUser = messagePage.data.findLast(
+        const lastUser = stored.findLast(
           (message): message is Extract<NativeMessage, { type: "user" }> => message.type === "user",
         );
         return {
