@@ -79,4 +79,13 @@
   .body {
     padding: 16px;
   }
+
+  /* With a file open, the body is a column that hands its height down, as it
+     always is from 768 px: the Files view then takes the height it needs and
+     never more than the body has, so a preview shrinks and scrolls inside
+     itself instead of reaching past the bottom navigation. */
+  .body[data-preview-open] {
+    display: flex;
+    flex-direction: column;
+  }
 }

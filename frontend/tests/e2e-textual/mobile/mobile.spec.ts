@@ -1,5 +1,14 @@
 import { deskEnv } from "../fixtures";
-import { expect, fileRow, login, openConversation, openFile, test } from "../helpers";
+import {
+  expect,
+  fileRow,
+  login,
+  openConversation,
+  openFile,
+  pagerPosition,
+  pagerReachable,
+  test,
+} from "../helpers";
 
 // The mobile project's specs: the 390×844 viewport swaps the side panel for
 // the bottom navigation, and the header carries the back action.
@@ -78,6 +87,39 @@ test.describe("mobile", () => {
     await page.getByRole("button", { name: "Back to files" }).click();
     await expect(page).toHaveURL(new RegExp(`chats/${seed.id}/files$`));
     await expect(fileRow(page, env.files.csv)).toBeVisible();
+  });
+
+  test("in landscape the PDF page buttons can be pressed without scrolling the panel", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    const seed = env.conversations.survey;
+    await page.setViewportSize({ width: 667, height: 375 });
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+    await page
+      .getByRole("navigation", { name: "Conversation views" })
+      .getByRole("link", { name: "Files" })
+      .click();
+
+    await openFile(page, env.files.pdf);
+    await expect(page.getByText("Page 1 of 3")).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[class*="previewCanvas"]')).toBeVisible({ timeout: 20_000 });
+    // A page is taller than the preview's area, so the preview scrolls and
+    // the buttons have to hold their place at its bottom, above the
+    // navigation.
+    const opened = await pagerPosition(page);
+    expect(opened.previewContent).toBeGreaterThan(opened.previewVisible);
+    expect(opened.previewVisible, JSON.stringify(opened)).toBeGreaterThanOrEqual(120);
+    expect(pagerReachable(opened), JSON.stringify(opened)).toBe(true);
+    await page.locator('[class*="previewBody"]').evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    const scrolled = await pagerPosition(page);
+    expect(pagerReachable(scrolled), JSON.stringify(scrolled)).toBe(true);
+
+    await page.getByRole("button", { name: "Next page" }).click();
+    await expect(page.getByText("Page 2 of 3")).toBeVisible();
   });
 
   test("the header's back action returns Home", async ({ page }) => {

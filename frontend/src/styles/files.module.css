@@ -333,9 +333,15 @@
   min-height: 80px;
 }
 
-@media (max-width: 767px) {
-  /* Preview replaces the browser: tree, header, and note step aside; the back
-     button appears in the preview header. */
+/* The preview alone, as on a phone: tree, header, and note step aside, and
+   the back button appears in the preview header. The view takes the height
+   it needs and never more than the panel's body has: the preview shrinks
+   first and scrolls inside itself, so nothing of it reaches past the bottom
+   navigation and a PDF's page buttons stay in view. A window under 560 px
+   high takes this layout too: beside a browser, a preview would keep too
+   little of it. (On the mobile layout the panel's body becomes a column for
+   this; its rule is in the side panel's style module.) */
+@media (max-width: 767px), (max-height: 559px) {
   .files[data-preview-open] .folderTitle,
   .files[data-preview-open] .treeScroll,
   .files[data-preview-open] .previewLabel,
@@ -344,19 +350,32 @@
   }
 
   .files[data-preview-open] {
+    flex: 0 1 auto;
     padding-top: 2px;
   }
 
   .files[data-preview-open] .previewBack {
     display: inline-flex;
   }
+
+  .files[data-preview-open] .previewSection,
+  .files[data-preview-open] .previewBox,
+  .files[data-preview-open] .previewBody {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .files[data-preview-open] .previewBody {
+    max-height: none;
+  }
 }
 
-@media (min-width: 768px) {
+@media (min-width: 768px) and (min-height: 560px) {
   /* The panel's body does not scroll as a whole: the tree region fills it
-     without a preview, and with one open it keeps at most half the height
-     (never under 120 px) while the preview section takes the rest. Both
-     regions scroll inside themselves. */
+     without a preview; with one open it takes at most half the height, and
+     the preview section takes the rest. The preview keeps 240 px (about
+     140 px of a file under its header and actions), so a tree that would
+     leave less gives way first. Both regions scroll inside themselves. */
   .treeScroll {
     flex: 1 1 auto;
     min-height: 0;
@@ -365,12 +384,12 @@
 
   .files[data-preview-open] .treeScroll {
     flex: 0 1 auto;
-    max-height: max(50%, 120px);
+    max-height: 50%;
   }
 
   .previewSection {
     flex: 1 1 0;
-    min-height: 0;
+    min-height: 240px;
   }
 
   .previewSection .previewBox {
@@ -382,5 +401,13 @@
     flex: 1 1 auto;
     min-height: 0;
     max-height: none;
+  }
+}
+
+@media (min-width: 768px) and (min-height: 560px) and (max-height: 699px) {
+  /* On a short split panel the note under the preview would cost a quarter
+     of what the two regions share. */
+  .files[data-preview-open] .note {
+    display: none;
   }
 }

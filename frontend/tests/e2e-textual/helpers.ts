@@ -27,6 +27,58 @@ export async function openFile(page: Page, name: string): Promise<void> {
   await fileRow(page, name).locator('[class*="rowMain"]').click();
 }
 
+/** Where the PDF's page buttons sit, for a check that a user can press them
+ *  where they are: the Next button against the viewport and against the
+ *  bottom navigation of the mobile layout (above its top; on desktop, above
+ *  the viewport's end), whether the element at the button's centre is the
+ *  button, how far the panel's body can still scroll, and the preview's own
+ *  scroll area. */
+export async function pagerPosition(page: Page): Promise<{
+  nextTop: number;
+  nextBottom: number;
+  limit: number;
+  hit: boolean;
+  outerScroll: number;
+  previewVisible: number;
+  previewContent: number;
+}> {
+  return page.evaluate(() => {
+    const next = document.querySelector('button[aria-label="Next page"]');
+    const box = next?.getBoundingClientRect();
+    // The bottom navigation's element is in the DOM on desktop too, without
+    // a box: only a shown one limits.
+    const navigation = [...document.querySelectorAll('nav[aria-label="Conversation views"]')]
+      .map((element) => element.getBoundingClientRect())
+      .find((rect) => rect.height > 0);
+    const panel = document.getElementById("side-panel-body");
+    const preview = document.querySelector('[class*="previewBody"]');
+    return {
+      nextTop: box?.top ?? -1,
+      nextBottom: box?.bottom ?? -1,
+      limit: navigation?.top ?? window.innerHeight,
+      hit:
+        next !== null &&
+        box !== undefined &&
+        next.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+      outerScroll: panel ? panel.scrollHeight - panel.clientHeight : -1,
+      previewVisible: preview?.clientHeight ?? -1,
+      previewContent: preview?.scrollHeight ?? -1,
+    };
+  });
+}
+
+/** Whether the page buttons can be pressed where they are: wholly in view,
+ *  above the bottom navigation, hit at their centre, and shown by the
+ *  panel's body without scrolling it. */
+export function pagerReachable(position: Awaited<ReturnType<typeof pagerPosition>>): boolean {
+  return (
+    position.nextTop >= 0 &&
+    position.nextBottom <= position.limit + 0.5 &&
+    position.hit &&
+    position.outerScroll <= 1
+  );
+}
+
 /** Rename through the API — the restore path when a spec mutated a fixture. */
 export async function renameViaApi(
   env: DeskEnv,

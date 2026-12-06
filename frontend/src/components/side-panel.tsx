@@ -108,6 +108,7 @@ export function SidePanel({ route }: { route: AppRoute }) {
       <div
         className={styles.body}
         id="side-panel-body"
+        data-preview-open={openPath !== null || undefined}
         role="tabpanel"
         aria-labelledby={activeTab === "files" ? "side-tab-files" : "side-tab-status"}
       >

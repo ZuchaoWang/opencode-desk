@@ -11,6 +11,8 @@ import {
   login,
   openConversation,
   openFile,
+  pagerPosition,
+  pagerReachable,
   renameViaApi,
   test,
   uploadViaApi,
@@ -146,6 +148,55 @@ test.describe("the file preview", () => {
     });
     expect(await visible()).toBe(true);
     await next.click();
+    await expect(page.getByText("Page 2 of 3")).toBeVisible();
+  });
+
+  // Phones in landscape, with and without the desktop layout (from 768 px
+  // wide), a short laptop window, and the heights around 560 px, where the
+  // browser and the preview start to share the panel.
+  test("at window sizes from a phone in landscape to a laptop the PDF page buttons can be pressed without scrolling the panel", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await openFile(page, env.files.pdf);
+    await expect(page.getByText("Page 1 of 3")).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('[class*="previewCanvas"]')).toBeVisible({ timeout: 20_000 });
+    const sizes: Array<[number, number]> = [
+      [568, 320],
+      [667, 375],
+      [740, 360],
+      [812, 375],
+      [926, 428],
+      [1024, 540],
+      [1280, 560],
+      [1280, 600],
+      [1366, 650],
+      [1280, 800],
+    ];
+    for (const [width, height] of sizes) {
+      await page.setViewportSize({ width, height });
+      const preview = page.locator('[class*="previewBody"]');
+      await preview.evaluate((element) => {
+        element.scrollTop = 0;
+      });
+      // The preview keeps a scroll area at every size, and the buttons sit in
+      // it: whole in view, above the bottom navigation, hit at their centre,
+      // with the panel's body not needing to scroll.
+      const opened = await pagerPosition(page);
+      const label = `${width}×${height}: ${JSON.stringify(opened)}`;
+      expect(opened.previewVisible, label).toBeGreaterThanOrEqual(70);
+      expect(pagerReachable(opened), label).toBe(true);
+      await preview.evaluate((element) => {
+        element.scrollTop = element.scrollHeight;
+      });
+      const scrolled = await pagerPosition(page);
+      expect(
+        pagerReachable(scrolled),
+        `${width}×${height}, preview scrolled: ${JSON.stringify(scrolled)}`,
+      ).toBe(true);
+    }
+
+    await page.getByRole("button", { name: "Next page" }).click();
     await expect(page.getByText("Page 2 of 3")).toBeVisible();
   });
 
@@ -465,19 +516,62 @@ test.describe("a preview and the browser share the panel", () => {
     expect(treeBox.height).toBeGreaterThan(panelBox.height * 0.5);
   });
 
-  test("at a short desktop viewport the tree keeps a usable minimum and the preview the rest", async ({
+  // 560 px is the shortest window that still shows the browser beside the
+  // preview; 40 px lower the preview replaces the browser (the test below).
+  for (const height of [600, 560]) {
+    test(`at a desktop viewport ${height} px high the preview keeps its 240 px and the browser takes the rest, up to half`, async ({
+      page,
+    }) => {
+      const env = await deskEnv();
+      await page.setViewportSize({ width: 1280, height: height });
+      await openSharedPreview(page, env);
+
+      const tree = page.locator('[class*="treeScroll"]');
+      const section = page.locator('[class*="previewSection"]');
+      const panel = page.locator("#side-panel-body");
+      const [t, s, b] = await Promise.all([
+        tree.boundingBox(),
+        section.boundingBox(),
+        panel.boundingBox(),
+      ]);
+      if (t === null || s === null || b === null) throw new Error("a region had no box");
+      // The browser never takes more than half the body. When half would
+      // leave the preview less than its 240 px, the browser gives way first.
+      expect(t.height).toBeLessThanOrEqual(b.height * 0.5 + 1);
+      expect(
+        s.height,
+        JSON.stringify({ tree: t.height, section: s.height, body: b.height }),
+      ).toBeGreaterThanOrEqual(239);
+    });
+  }
+
+  test("on a viewport too short for both, the preview replaces the browser and Back returns to it", async ({
     page,
   }) => {
     const env = await deskEnv();
-    await page.setViewportSize({ width: 1280, height: 600 });
+    await page.setViewportSize({ width: 1280, height: 540 });
     await openSharedPreview(page, env);
 
     const tree = page.locator('[class*="treeScroll"]');
     const panel = page.locator("#side-panel-body");
-    const [t, b] = await Promise.all([tree.boundingBox(), panel.boundingBox()]);
-    if (t === null || b === null) throw new Error("a region had no box");
-    // At most half the body, and never squeezed below the usable minimum.
-    expect(t.height).toBeLessThanOrEqual(b.height * 0.5 + 1);
-    expect(t.height).toBeGreaterThanOrEqual(120);
+    await expect(tree).toBeHidden();
+    await expect(page.getByRole("button", { name: "Back to files" })).toBeVisible();
+    // The preview has the panel to itself: the body does not scroll, and the
+    // preview box lies whole inside it. How tall it grows is the file's
+    // affair; this one is a single line.
+    const [p, b, scroll] = await Promise.all([
+      page.locator('[class*="previewBox"]').boundingBox(),
+      panel.boundingBox(),
+      panel.evaluate((element) => element.scrollHeight - element.clientHeight),
+    ]);
+    if (p === null || b === null) throw new Error("a region had no box");
+    expect(scroll).toBeLessThanOrEqual(1);
+    expect(p.height).toBeGreaterThan(0);
+    expect(p.y).toBeGreaterThanOrEqual(b.y - 1);
+    expect(p.y + p.height).toBeLessThanOrEqual(b.y + b.height + 1);
+
+    await page.getByRole("button", { name: "Back to files" }).click();
+    await expect(tree).toBeVisible();
+    await expect(fileRow(page, "tree-file-01.txt")).toBeVisible();
   });
 });
