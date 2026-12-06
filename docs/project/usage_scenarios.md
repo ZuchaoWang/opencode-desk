@@ -65,7 +65,7 @@ If the connection drops during the first Send, Desk checks OpenCode. If OpenCode
 - **Situation:** The agent produced `reports/methods-comparison.docx` and a slide deck.
 - **Goal:** Check the content and get the file out.
 - **Action:** Open the file from the Files panel and preview it.
-- **Result:** The Word document and presentation open as read-only PDF previews. Download returns the original `.docx` or slide file, even if conversion fails. On desktop the preview opens below the file browser and keeps its place while the browser scrolls, and a PDF's page buttons stay in view while its pages scroll.
+- **Result:** The Word document and presentation open as read-only PDF previews. Download returns the original `.docx` or slide file, even if conversion fails. Until a file is chosen, the file browser fills the panel. In a window at least 768 px wide and 560 px high the preview then opens beside the browser and keeps its place while the browser scrolls; in a narrower or shorter window, a phone in any orientation or a laptop window cut short, it takes the browser's place and **Back** returns to the browser. In both layouts a PDF's page buttons stay in view while its pages scroll.
 
 ## 10. Replacing an input and rerunning
 

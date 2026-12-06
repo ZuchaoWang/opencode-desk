@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Note of 2026-12-07, after the plan was carried out.** The plan is kept as it was written. Its Files view — the preview below the tree on a desktop — was replaced on 2026-12-06: the browser fills the panel until a file is opened; from 768 px wide and 560 px high the open file then shares the panel with the browser, and in a smaller window it has the panel to itself, with **Back**. [UI design](../../project/ui_design.md#47-files) and the decision of 2026-12-07 in [Status](../../project/status.md#3-decisions) hold the rule.
+
 **Goal:** Build the OpenCode Desk application defined in this repository: a Fastify backend over OpenCode's native V2 HTTP API, a React + Mantine frontend, and a single-container Docker Compose deployment, with automated tests.
 
 **Architecture:** The backend authenticates predefined accounts with signed tokens, shapes native OpenCode responses into the DTOs of `shared/src/contract.ts`, manages project files, per-project Git snapshots, and Office previews, and fans one upstream event stream per user out to that user's browsers. The frontend is a hash-routed React app that consumes only the contract. One container runs the backend as `desk` and one `opencode serve` per user under that user's Linux account, supervised by a small Node process that holds the per-server control passwords in memory.
