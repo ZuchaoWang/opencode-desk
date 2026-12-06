@@ -76,6 +76,19 @@ const GIT_MAX_BUFFER = 32 * 1024 * 1024;
 const INDEX_MAX = 64 * 1024 * 1024;
 const EXCLUDE_MAX = 16 * 1024 * 1024;
 const HASH_BATCH = 64;
+// A file that changes while Git hashes it can fail the hash two ways. Git
+// takes the size with one `fstat` and, for a file of up to 32 KiB, reads
+// exactly that many bytes: one truncated and rewritten meanwhile comes up
+// short, and Git exits 128. A larger file is mapped, and a truncation
+// meanwhile kills Git with SIGBUS. In both cases the descriptors are still
+// open and sound, so the same command runs again on them and the snapshot
+// still commits, with whatever the file held during one of these reads, which
+// can be while it was half written. Nothing else is run again: a command Desk
+// killed for time or for an oversized output was sent SIGKILL and answers 1.
+const GIT_FATAL = 128;
+const TRUNCATED_MAPPING = "SIGBUS";
+const HASH_ATTEMPTS = 3;
+const HASH_OBJECT = ["hash-object", "-w", "--no-filters", "--stdin-paths"];
 
 const NANOS_PER_SECOND = 1_000_000_000n;
 const UINT32_MASK = 0xffff_ffffn;
@@ -89,9 +102,12 @@ const DOT = Buffer.from(".");
 const DOT_DOT = Buffer.from("..");
 
 interface GitResult {
+  // The exit status. A command that did not exit answers 1.
   code: number;
   stdout: Buffer;
   stderr: string;
+  // The signal a command died of, when it did not exit.
+  signal: string | null;
 }
 
 // The private repository one snapshot runs in, plus the project paths Git may
@@ -107,8 +123,9 @@ interface PrivateRepo {
 }
 
 // A Git step that failed. The step name and the exit status (or the errno of
-// the descriptor that failed first) are the evidence a log line keeps; stderr
-// can carry absolute paths and is dropped.
+// the descriptor that failed first, or the signal that killed the command)
+// are the evidence a log line keeps; stderr can carry absolute paths and is
+// dropped.
 class StepFailure extends Error {
   readonly step: string;
   readonly detail: string;
@@ -173,9 +190,14 @@ function spawnGit(
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
     }, GIT_TIMEOUT_MS);
-    const finish = (code: number): void => {
+    const finish = (code: number, signal: string | null): void => {
       clearTimeout(timer);
-      resolvePromise({ code: tooLarge ? 1 : code, stdout: Buffer.concat(chunks), stderr });
+      resolvePromise({
+        code: tooLarge ? 1 : code,
+        stdout: Buffer.concat(chunks),
+        stderr,
+        signal,
+      });
     };
     child.stdout?.on("data", (chunk: Buffer) => {
       size += chunk.length;
@@ -190,8 +212,8 @@ function spawnGit(
     child.stderr?.on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-GIT_MAX_BUFFER);
     });
-    child.on("error", () => finish(1));
-    child.on("close", (code) => finish(code ?? 1));
+    child.on("error", () => finish(1, null));
+    child.on("close", (code, signal) => finish(code ?? 1, code === null ? signal : null));
     // A command that does not read stdin ignores it; an early exit closes the
     // pipe, which is not an error.
     child.stdin?.on("error", () => {});
@@ -654,6 +676,12 @@ async function planChanges(
   return { regular, links, removals, finalPaths };
 }
 
+// The two outcomes of a hash over a file that changed under it: Git's status
+// after its fatal error, or the signal of a mapping truncated meanwhile.
+function hashRefused(result: GitResult): boolean {
+  return result.code === GIT_FATAL || result.signal === TRUNCATED_MAPPING;
+}
+
 // Opens each changed regular file through a descriptor chain and passes the
 // open descriptor to `hash-object` as `/proc/self/fd/<n>`. Git never opens a
 // project file by name, so a file swapped for a symlink after planning is
@@ -704,15 +732,23 @@ async function hashRegularFiles(
       }
       if (opened.length === 0) continue;
       const input = opened.map((_, index) => `/proc/self/fd/${3 + index}\n`).join("");
-      const result = await runPrivate(
-        repo,
-        ["hash-object", "-w", "--no-filters", "--stdin-paths"],
-        {
-          input,
-          extraFds: opened.map((entry) => entry.handle.fd),
-        },
-      );
-      if (result.code !== 0) throw new StepFailure("git hash-object", `exit ${result.code}`);
+      const options: SpawnOptions = {
+        input,
+        extraFds: opened.map((entry) => entry.handle.fd),
+      };
+      let result = await runPrivate(repo, HASH_OBJECT, options);
+      for (let attempt = 1; hashRefused(result) && attempt < HASH_ATTEMPTS; attempt += 1) {
+        log.debug?.(
+          `snapshot: a hash Git refused is run again in ${name} (${result.signal ?? result.code})`,
+        );
+        result = await runPrivate(repo, HASH_OBJECT, options);
+      }
+      if (result.code !== 0) {
+        throw new StepFailure(
+          "git hash-object",
+          result.signal === null ? `exit ${result.code}` : `signal ${result.signal}`,
+        );
+      }
       const ids = result.stdout
         .toString("latin1")
         .split("\n")

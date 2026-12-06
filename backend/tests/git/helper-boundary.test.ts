@@ -327,20 +327,22 @@ setImmediate(function tick() {
 process.stdout.write("armed\\n");
 `;
 
-// A writer that keeps changing a tracked file, so the stat refresh finds a
-// mismatch and exits non-zero while the snapshot goes on to commit.
+// A writer that keeps changing a tracked file, every millisecond for as long
+// as it runs. It writes once before it reports that it is armed, so the file
+// already differs from the index when a snapshot starts.
 const CHURN_WATCHER = `
 const fs = require("node:fs");
 const [file] = process.argv.slice(1);
 let stopped = false;
 let count = 0;
 process.on("SIGTERM", () => { stopped = true; });
-setImmediate(function tick() {
+function tick() {
   if (stopped) process.exit(0);
   count += 1;
   try { fs.writeFileSync(file, "v" + count + "-" + process.hrtime.bigint() + "\\n"); } catch {}
   setTimeout(tick, 1);
-});
+}
+tick();
 process.stdout.write("armed\\n");
 `;
 
@@ -1036,6 +1038,30 @@ describe("the snapshot's Git command line", () => {
   });
 });
 
+// A stand-in for the confinement program, armed through the recorder seam,
+// that rewrites one file right before the stat refresh runs, so the change
+// lands after the snapshot hashed the file and before the refresh compares
+// it with the index. Every command goes on to the real program.
+async function rewriteBeforeRefresh(file: string, text: string) {
+  const dir = await mkdtemp(join(workspace, "late-change-"));
+  const program = join(dir, "program");
+  await writeFile(
+    program,
+    [
+      "#!/bin/sh",
+      'case " $* " in',
+      '  *" update-index --refresh "*)',
+      `    printf '%s' '${text}' > '${file}'`,
+      "    ;;",
+      "esac",
+      `exec '${REAL_CONFINE}' "$@"`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return program;
+}
+
 describe("the stat refresh", () => {
   // The stat refresh is the one command that compares working-tree content
   // with the index, and it runs from a private repository directory Desk owns.
@@ -1128,21 +1154,153 @@ describe("the stat refresh", () => {
 
   it("logs a failed refresh and still commits", async () => {
     const dir = await projectWithSnapshot({ "a.txt": "one" });
+    await writeFile(join(dir, "a.txt"), "two");
+    // The file changes after the snapshot hashed it and before the refresh
+    // compares it with the index, so the refresh finds a mismatch and exits
+    // non-zero.
+    confineState.recorder = await rewriteBeforeRefresh(join(dir, "a.txt"), "three");
     const lines: string[] = [];
     const log: SnapshotLog = {
       info: () => {},
       warn: (message) => lines.push(message),
       debug: () => {},
     };
-    // The file changes after the snapshot hashed it, so the refresh finds a
-    // mismatch and exits non-zero.
+    try {
+      expect(await snapshot(dir, "late change", log)).toBe(true);
+    } finally {
+      confineState.recorder = "";
+    }
+    // The commit holds what was hashed. The later change waits for the next
+    // snapshot.
+    expect(lines).toEqual([`snapshot: git update-index failed for ${basename(dir)} (exit 1)`]);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout)).toBe("two");
+    expect(commitCount(dir)).toBe(2);
+    expect(await snapshot(dir, "after")).toBe(true);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout)).toBe("three");
+  });
+});
+
+// A stand-in for the confinement program, armed through the recorder seam,
+// that makes the batch hash of regular files fail the way Git does over a
+// file that changed under it: once, or on every call. It counts those calls
+// in a file and passes every other command, a symlink's hash among them, on
+// to the real program. `end` is the shell line that ends a refused call.
+async function refusingHash(mode: "once" | "always", end: string) {
+  const dir = await mkdtemp(join(workspace, "refusing-hash-"));
+  const calls = join(dir, "calls");
+  const program = join(dir, "program");
+  await writeFile(
+    program,
+    [
+      "#!/bin/sh",
+      'case " $* " in',
+      '  *" hash-object -w --no-filters --stdin-paths "*)',
+      `    echo x >> '${calls}'`,
+      `    if [ '${mode}' = always ] || [ ! -e '${calls}.refused' ]; then`,
+      `      : > '${calls}.refused'`,
+      `      ${end}`,
+      "    fi ;;",
+      "esac",
+      `exec '${REAL_CONFINE}' "$@"`,
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  return {
+    program,
+    attempts: async () =>
+      (await readFile(calls, "utf8")).split("\n").filter((line) => line !== "").length,
+  };
+}
+
+// The shell line that ends a refused call with SIGBUS, the way Git dies over
+// a mapping of a file that was truncated meanwhile. The process is made not
+// dumpable first (prctl PR_SET_DUMPABLE), so that no core dump is written and
+// no crash handler runs on the machine that runs the tests.
+async function endBySigbus() {
+  const die = join(await mkdtemp(join(workspace, "sigbus-")), "die");
+  await writeFile(
+    die,
+    [
+      "import ctypes, os, signal",
+      "ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)",
+      "os.kill(os.getpid(), signal.SIGBUS)",
+      "",
+    ].join("\n"),
+  );
+  return `exec python3 '${die}'`;
+}
+
+describe("a hash Git refuses", () => {
+  // Git takes a file's size with one stat and reads exactly that many bytes
+  // from a file of up to 32 KiB, and maps a larger one. A file that another
+  // process truncates and rewrites meanwhile makes the first read come up
+  // short, and Git exits 128; the second kills Git with SIGBUS. The
+  // descriptors are still sound, so the same command can run again on them.
+  const REFUSALS = [
+    ["exits with 128", "exit 128", "exit 128"],
+    ["is killed by SIGBUS", "SIGBUS", "signal SIGBUS"],
+  ] as const;
+
+  async function refusingSnapshot(mode: "once" | "always", refusal: "exit 128" | "SIGBUS") {
+    const dir = await projectWithSnapshot({ "a.txt": "one\n" });
+    await writeFile(join(dir, "a.txt"), "two\n");
+    const lines: string[] = [];
+    const log: SnapshotLog = {
+      info: () => {},
+      warn: (message) => lines.push(message),
+      debug: () => {},
+    };
+    const end = refusal === "SIGBUS" ? await endBySigbus() : refusal;
+    const refusing = await refusingHash(mode, end);
+    confineState.recorder = refusing.program;
+    let result = false;
+    try {
+      result = await snapshot(dir, "refused", log);
+    } finally {
+      confineState.recorder = "";
+    }
+    return { dir, lines, result, attempts: await refusing.attempts() };
+  }
+
+  it.each(REFUSALS)("commits when hash-object %s once", async (_, refusal) => {
+    const { dir, lines, result, attempts } = await refusingSnapshot("once", refusal);
+
+    expect(attempts).toBe(2);
+    expect(result).toBe(true);
+    expect(String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout)).toBe("two\n");
+    expect(commitCount(dir)).toBe(2);
+    expect(lines).toEqual([]);
+  });
+
+  it.each(REFUSALS)(
+    "gives up when hash-object %s on every call, and the next snapshot commits",
+    async (_, refusal, detail) => {
+      const { dir, lines, result, attempts } = await refusingSnapshot("always", refusal);
+
+      expect(attempts).toBe(3);
+      expect(result).toBe(false);
+      expect(commitCount(dir)).toBe(1);
+      // One warning, and it says how the last attempt ended.
+      expect(lines).toEqual([`snapshot: git hash-object failed for ${basename(dir)} (${detail})`]);
+      expect(await snapshot(dir, "after")).toBe(true);
+      expect(String(git(dir, ["cat-file", "-p", "HEAD:a.txt"]).stdout)).toBe("two\n");
+    },
+  );
+
+  // The real race, with a writer that never stops: a hash that Git refuses is
+  // run again and the snapshot commits. The writer's change lands between the
+  // hash and the stat refresh in most runs, so that warning is expected here
+  // and is not asserted.
+  it("commits while a file keeps changing", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    const log: SnapshotLog = { info: () => {}, warn: () => {}, debug: () => {} };
     const watcher = await startWatcher(CHURN_WATCHER, [join(dir, "a.txt")]);
     try {
       expect(await snapshot(dir, "churn", log)).toBe(true);
     } finally {
       await watcher.stop();
     }
-    expect(lines.join("\n")).toContain("git update-index failed");
     expect(commitCount(dir)).toBe(2);
   });
 });
