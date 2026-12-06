@@ -71,6 +71,36 @@ describe("thinkingSince", () => {
     expect(thinkingSince(running, 5000)).toBeNull();
   });
 
+  it("stays null after a prompt joined the transcript while that tool call runs on", () => {
+    // A message sent during a running tool call is stored after the reply
+    // that holds the call; the row of that call still reports the turn.
+    const steered = conversation([
+      userMessage("msg_u1", 1000),
+      reply("msg_a1", 1010, [tool("running", 2000, null)]),
+      userMessage("msg_u2", 2500),
+    ]);
+    expect(thinkingSince(steered, 5000)).toBeNull();
+  });
+
+  it("is the time of the last change after a prompt that followed an ended tool call", () => {
+    const steered = conversation([
+      userMessage("msg_u1", 1000),
+      reply("msg_a1", 1010, [tool("completed", 2000, 2400)]),
+      userMessage("msg_u2", 2500),
+    ]);
+    expect(thinkingSince(steered, 5000)).toBe(5000);
+  });
+
+  it("is the time of the last change for a new turn, after a notice ended the one whose tool call never ended", () => {
+    const anew = conversation([
+      userMessage("msg_u1", 1000),
+      reply("msg_a1", 1010, [tool("running", 2000, null)]),
+      notice("msg_n1", 2600),
+      userMessage("msg_u2", 3000),
+    ]);
+    expect(thinkingSince(anew, 5000)).toBe(5000);
+  });
+
   it("is the time of the last change once a tool call ended, after text, and after reasoning", () => {
     const lastParts: MessagePart[] = [
       tool("completed", 2000, 2600),
@@ -110,7 +140,7 @@ describe("changeTimeOf", () => {
     expect(changeTimeOf(failed, 9000)).toBe(2600);
   });
 
-  it("skips a reasoning block, which is not shown, so the part before it dates the change", () => {
+  it("skips a reasoning block, whose end the page does not see, so the part before it dates the change", () => {
     const afterTool = conversation([
       reply("msg_a1", 1010, [tool("completed", 2000, 2600), reasoning(2700, 3300)]),
     ]);

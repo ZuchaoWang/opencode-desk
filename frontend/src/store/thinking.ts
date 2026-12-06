@@ -2,7 +2,7 @@
 // new, its end says "Thinking… 23.0s". The line is derived from what the
 // page holds, so it reads the same after a reload as it did before.
 
-import type { Conversation } from "@desk/contract";
+import type { Conversation, MessagePart } from "@desk/contract";
 
 // The line waits this long, so that the pause between two visible steps does
 // not make it flicker.
@@ -16,8 +16,18 @@ export function thinkingSince(
   lastChangeAt: number | undefined,
 ): number | null {
   if (conversation.state !== "running" || lastChangeAt === undefined) return null;
-  const last = conversation.messages.at(-1);
-  const lastPart = last?.role === "assistant" ? last.parts.at(-1) : undefined;
+  // The prompt that started the turn may be the last message. The agent's
+  // last step is the end of its last reply — unless a notice lies between,
+  // which ended an earlier turn: the new one has shown no step yet.
+  let lastPart: MessagePart | undefined;
+  for (let index = conversation.messages.length - 1; index >= 0; index--) {
+    const message = conversation.messages[index];
+    if (message === undefined || message.role === "notice") break;
+    if (message.role === "assistant") {
+      lastPart = message.parts.at(-1);
+      break;
+    }
+  }
   // A running tool call shows its own time on its row.
   if (lastPart?.type === "tool" && lastPart.status === "running") return null;
   return lastChangeAt;
@@ -34,9 +44,11 @@ export function showsThinking(
 
 // The time a read's answer leaves for the change it ends with. Storage dates
 // some changes and not others: the creation of a message and the end of a
-// tool call are dated, the text of a reply is not. A reasoning part is not
-// shown, so it dates nothing and the part before it speaks. What storage
-// does not date is taken to have happened at the time of the read.
+// tool call are dated, the text of a reply is not. A block of reasoning dates
+// nothing either: the page does not see it end — it arrives with the next
+// tool call, text part, or step end — so a count from its own end would read
+// differently before and after a reload. What storage does not date is taken
+// to have happened at the time of the read.
 export function changeTimeOf(conversation: Conversation, now: number): number {
   const last = conversation.messages.at(-1);
   if (last === undefined) return now;
