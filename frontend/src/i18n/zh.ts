@@ -154,7 +154,6 @@ export const zh: Record<MessageKey, string> = {
   Completed: "已完成",
   Preview: "预览",
   Upload: "上传",
-  "Copy path": "复制路径",
   Download: "下载",
   "Local version history is saved automatically.": "本地版本历史会自动保存。",
   "Back to files": "返回文件",

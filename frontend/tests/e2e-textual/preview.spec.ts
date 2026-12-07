@@ -282,15 +282,13 @@ test.describe("the file preview", () => {
 
   // The replace layout is one rule for every kind of preview. In a short window
   // that keeps the desktop layout, a Markdown page, a wide table, a text file
-  // and an image each leave the panel still and the two actions in reach. The
+  // and an image each leave the panel still and Back in reach. The
   // Markdown fixture carries the remote image that the sandbox blocks ("Loading
   // the image …"), once at each window size, so the allowance lives here.
   test.describe("the replace layout for every kind of preview", () => {
     test.use({ allowedConsole: ["Loading the image"] });
 
-    test("every kind of preview keeps the panel still and the actions in reach", async ({
-      page,
-    }) => {
+    test("every kind of preview keeps the panel still and Back in reach", async ({ page }) => {
       const env = await deskEnv();
       // Whether a preview is open: in the replace layout the tree is hidden
       // behind it, at every window size, until Back is pressed.
@@ -309,10 +307,8 @@ test.describe("the file preview", () => {
           await expect(page.locator('[class*="previewBody"] > *').first()).toBeVisible();
           const measured = await page.evaluate(() => {
             const panel = document.getElementById("side-panel-body");
-            const download = [...document.querySelectorAll('[class*="previewActions"] button')].at(
-              -1,
-            );
-            const box = download?.getBoundingClientRect();
+            const back = document.querySelector<HTMLButtonElement>('[class*="previewBack"]');
+            const box = back?.getBoundingClientRect();
             // The element at the button's centre: the button itself when
             // nothing covers it.
             const centre = box
@@ -321,7 +317,7 @@ test.describe("the file preview", () => {
             return {
               outerScroll: panel ? panel.scrollHeight - panel.clientHeight : -1,
               previewHeight: document.querySelector('[class*="previewBody"]')?.clientHeight ?? -1,
-              hit: (download?.contains(centre) ?? false) && box !== undefined,
+              hit: (back?.contains(centre) ?? false) && box !== undefined,
               inView: box !== undefined && box.top >= 0 && box.bottom <= window.innerHeight + 0.5,
             };
           });
@@ -355,19 +351,18 @@ test.describe("the file preview", () => {
       .toBe(96);
   });
 
-  test("a download keeps its name and Copy path gives feedback", async ({ page }) => {
+  test("the preview offers neither Copy path nor Download", async ({ page }) => {
     const env = await deskEnv();
     await openFile(page, env.files.pdf);
-    await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Copy path" })).toBeVisible();
+    await expect(page.getByText("Page 1 of 3")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole("button", { name: "Copy path" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Copy path" }).click();
-    await expect(page.getByText("Copied.")).toBeVisible();
-
-    const downloadPromise = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download" }).click();
-    const download = await downloadPromise;
-    expect(download.suggestedFilename()).toBe(env.files.pdf);
+    // The same when the preview stands alone.
+    await page.setViewportSize({ width: 812, height: 375 });
+    await expect(page.getByRole("button", { name: "Back to files" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Copy path" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
   });
 
   test("renaming the file whose preview is open follows the rename", async ({ page }) => {
@@ -535,22 +530,20 @@ test.describe("a file that has no preview kind", () => {
     const box = page.locator('[class*="previewBox"]');
     const name = box.locator('[class*="previewName"]');
     const bodyLoader = box.locator('[class*="previewBody"] [class*="loader"]');
-    const download = box.getByRole("button", { name: "Download" });
 
     // A direct visit to a file that has no preview kind: the sentence at
-    // once, no loader left in the body, and Download returns the original.
+    // once, no loader left in the body, and its row's menu returns the
+    // original.
     await openFile(page, "Dockerfile");
     await expect(name).toHaveText("Dockerfile");
     await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
     await expect(bodyLoader).toHaveCount(0);
-    await expect(download).toBeVisible();
 
     // The archive: the same, with no request behind it.
     await openFile(page, "archive.zip");
     await expect(name).toHaveText("archive.zip");
     await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
     await expect(bodyLoader).toHaveCount(0);
-    await expect(download).toBeVisible();
 
     // A switch to such a file from a previewable one: the previous file's
     // body goes, and the sentence comes in the same render that names the
@@ -563,7 +556,13 @@ test.describe("a file that has no preview kind", () => {
     await expect(name).toHaveText("Dockerfile");
     await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
     await expect(bodyLoader).toHaveCount(0);
-    await expect(download).toBeVisible();
+
+    // A file without a preview kind downloads like any other, from its row:
+    // the tree is shown above the preview here.
+    const saved = page.waitForEvent("download");
+    await fileRow(page, "Dockerfile").getByRole("button", { name: "Actions" }).click();
+    await page.getByRole("menuitem", { name: "Download" }).click();
+    expect((await saved).suggestedFilename()).toBe("Dockerfile");
   });
 });
 
@@ -685,7 +684,7 @@ test.describe("a preview and the browser share the panel", () => {
       const sizes = JSON.stringify({ browser: b.height, preview: r.height, box: box.height });
       expect(Math.abs(b.height - r.height), sizes).toBeLessThanOrEqual(1);
       // A region is 208 px at 560 px high; under the heading that leaves the
-      // file's frame about 176 px (196 px at 600 px high).
+      // file's frame about 175 px (195 px at 600 px high).
       expect(box.height, sizes).toBeGreaterThanOrEqual(170);
     });
   }

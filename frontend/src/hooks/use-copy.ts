@@ -1,7 +1,6 @@
-// Copy text to the clipboard with a short "Copied." confirmation. One helper
-// for both call sites (the preview's Copy path and the tree's Copy relative
-// path) so their feedback and their failure behavior can never drift apart: a
-// browser that refuses the clipboard simply gives no feedback.
+// Copy text to the clipboard with a short "Copied." confirmation, for the
+// tree's Copy relative path. A browser that refuses the clipboard simply
+// gives no feedback.
 import { useEffect, useRef, useState } from "react";
 
 const FEEDBACK_MS = 1500;

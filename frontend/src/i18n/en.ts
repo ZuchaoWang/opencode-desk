@@ -159,7 +159,6 @@ export const en = {
   Completed: "Completed",
   Preview: "Preview",
   Upload: "Upload",
-  "Copy path": "Copy path",
   Download: "Download",
   "Local version history is saved automatically.": "Local version history is saved automatically.",
   "Back to files": "Back to files",

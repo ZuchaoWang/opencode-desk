@@ -5,19 +5,19 @@
 // token, so images and PDF bytes become object URLs for the DOM; they are
 // revoked when the path changes or the component unmounts. A name without a
 // preview kind shows "No preview available" without a fetch. A 404 means the
-// open path is gone: the not-found sentence shows and Download hides. Download
-// and copy path always work, also when the preview itself cannot.
+// open path is gone and shows the not-found sentence. The preview has no
+// buttons of its own: a file is copied and downloaded from the menu of its
+// row (file-tree.tsx).
 import { ActionIcon, Loader } from "@mantine/core";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useState } from "react";
 import { ApiError, apiFetchBlob, apiFetchText } from "../api/client";
 import { previewUrl, rawUrl } from "../api/deskApi";
-import { useCopy } from "../hooks/use-copy";
 import { useTranslation } from "../hooks/use-language";
 import { useAppDispatch, useAppSelector } from "../store";
 import { sessionExpired } from "../store/session";
 import styles from "../styles/files.module.css";
-import { downloadFeedback, previewFeedback } from "../utils/file-errors";
+import { previewFeedback } from "../utils/file-errors";
 import {
   previewKindFor,
   previewKindUsesPreviewUrl,
@@ -63,9 +63,6 @@ export function FilePreview({
   // (rename, navigation), the old bytes are gone from that same render — they
   // never stay on screen under a path they were not fetched for.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-  const { copied, copy } = useCopy();
 
   const kind = previewKindFor(name);
 
@@ -74,7 +71,6 @@ export function FilePreview({
     let detached = false;
     let objectUrl: string | null = null;
     setLoaded({ status: "loading" });
-    setDownloadError(null);
 
     const load = async () => {
       if (kind === "none") {
@@ -131,37 +127,6 @@ export function FilePreview({
     };
   }, [dispatch, kind, path, projectId, filesVersion, uploadVersion, token]);
 
-  const download = async () => {
-    setDownloading(true);
-    setDownloadError(null);
-    try {
-      const blob = await apiFetchBlob(rawUrl(projectId, path, { download: true }), { token });
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = name;
-      document.body.append(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    } catch (error) {
-      const status = error instanceof ApiError ? error.status : 0;
-      if (downloadFeedback(status) === "session") {
-        if (token !== null) dispatch(sessionExpired());
-        return;
-      }
-      setDownloadError(
-        downloadFeedback(status) === "not_found" &&
-          error instanceof ApiError &&
-          error.message !== ""
-          ? error.message
-          : t("Could not download. Try again."),
-      );
-    } finally {
-      setDownloading(false);
-    }
-  };
-
   // The state this render shows: for a name without a preview kind, no
   // preview — decided from the name alone, on the first render of the path.
   // Otherwise the loaded state only for the path it was fetched for, the
@@ -208,9 +173,6 @@ export function FilePreview({
     body = <pre className={styles.previewText}>{current.text}</pre>;
   }
 
-  // A missing open path offers nothing to download; the bytes are gone.
-  const fileMissing = current.status === "error" && current.notFound;
-
   return (
     <div className={styles.previewBox}>
       <div className={styles.previewHead}>
@@ -225,22 +187,6 @@ export function FilePreview({
         <span className={styles.previewName}>{name}</span>
       </div>
       <div className={styles.previewBody}>{body}</div>
-      <div className={styles.previewActions}>
-        <button type="button" className={styles.treeButton} onClick={() => copy(path)}>
-          {copied ? t("Copied.") : t("Copy path")}
-        </button>
-        {fileMissing ? null : (
-          <button
-            type="button"
-            className={styles.treeButton}
-            disabled={downloading}
-            onClick={() => void download()}
-          >
-            {downloading ? t("Downloading…") : t("Download")}
-          </button>
-        )}
-      </div>
-      {downloadError === null ? null : <p className={styles.dialogError}>{downloadError}</p>}
     </div>
   );
 }
