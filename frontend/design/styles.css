@@ -692,16 +692,27 @@ a {
   font-size: 12px;
 }
 
-/* No file is open until one is chosen, and after Back none is: the browser
-   then fills the panel body alone. From 768 px wide and 560 px high (a
-   fraction of a pixel under either bound counts as under it) the body is
-   cut in half, which does not scroll as a whole: the browser — the
-   project's name with its actions and the tree — is the upper half and the
-   opened file the lower half, whatever the length of the tree, a line runs
-   between them from one edge of the panel to the other, and both halves
-   scroll inside themselves. Narrower or shorter, the preview alone replaces
-   the browser, shrinking to fit so its page controls stay in view. From 560
-   to 699 px high the note under the preview is hidden. */
+/* The line of a download: under the project's name, above the tree, while
+   a download runs. The application keeps it 18 px below the name; the
+   name's own margin here is 12 px, so the line's is 6 px. */
+.downloadline {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* No file is open until one is chosen, and after Back none is. From 768 px
+   wide and 560 px high (a fraction of a pixel under either bound counts as
+   under it) the body is cut in half, which does not scroll as a whole: the
+   browser — the project's name with its actions and the tree — is the upper
+   half and the opened file the lower half, whatever the length of the tree,
+   a line runs between them from one edge of the panel to the other, and
+   both halves scroll inside themselves. Narrower or shorter, the preview
+   alone replaces the browser, shrinking to fit so its page controls stay in
+   view; without a file the panel scrolls the whole browser there, the
+   project's name included, so a short list keeps the height of its rows and
+   the note follows the list. From 560 to 699 px high the note under the
+   preview is hidden. */
 #files {
   display: flex;
   flex-direction: column;
@@ -709,7 +720,9 @@ a {
 }
 
 /* The browser: the project's name with its actions and the tree. Without a
-   file it is the whole body; with one, in the split layout, the upper half. */
+   file it is the whole body, from 768 px wide and 560 px high; with one, in
+   the split layout, the upper half; narrower or shorter it scrolls in the
+   panel with the whole view. */
 .browser {
   display: flex;
   flex: 1 1 auto;
@@ -769,7 +782,9 @@ a {
   margin-top: 8px;
 }
 
-/* In both layouts, without an opened file the tree alone fills the body. */
+/* Without an opened file the preview region steps aside; from 768 px wide
+   and 560 px high the tree alone fills the body, narrower or shorter the
+   panel scrolls the whole view. */
 .right:not(.preview-mode) .previewarea { display: none; }
 
 /* The line shows only in the split layout with a file open. */
@@ -1348,6 +1363,38 @@ a {
    do: a window under browser zoom can be a fraction of a pixel wide or
    high. */
 @media (max-width: 767.98px), (max-height: 559.98px) {
+  /* Without a file the panel scrolls the whole view, as the application's
+     does: the browser takes only the height of its content and the tree is
+     no scroll box of its own, so a short list keeps the height of its rows
+     and the note follows the list. From 768 px wide and 560 px high the
+     tree fills the body and scrolls inside itself, as before. */
+  .right:not(.preview-mode) .browser {
+    flex: 0 0 auto;
+  }
+
+  .right:not(.preview-mode) .tree {
+    flex: none;
+    overflow: visible;
+  }
+
+  /* The line of a download stays at the top of the panel while the view
+     scrolls under it, as the application's does. In Chromium, which the
+     check scripts use, a sticky box comes to rest a padding's width inside
+     the scroll box: hence the negative top. The padding above the text
+     covers the strip that scrolls beneath the line, and the margin pulls
+     the box up again, so the text keeps its place 18 px below the
+     project's name — the name's margin of 12 px plus 6 px — as the
+     application keeps it. --pad follows the panel's real padding at every
+     width. */
+  .right:not(.preview-mode) .downloadline {
+    position: sticky;
+    top: calc(-1 * var(--pad));
+    z-index: 1;
+    margin-top: calc(6px - var(--pad));
+    padding-top: var(--pad);
+    background: var(--bg-panel);
+  }
+
   .preview-mode .browser,
   .preview-mode .previewarea > .small.tight,
   .preview-mode .previewarea > .muted.spaced {
@@ -1512,7 +1559,9 @@ a {
     display: none;
   }
 
-  .panel { padding: 16px; }
+  /* The padding and the token move together: the line of a download and the
+     line between the two regions reckon with --pad. */
+  .panel { --pad: 16px; padding: 16px; }
   .slide, .docpage { max-width: 450px; }
 
   .toast { bottom: 72px; }

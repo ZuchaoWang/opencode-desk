@@ -138,6 +138,7 @@
     'Copy relative path': '复制相对路径',
     'Copied.': '已复制。',
     'Download': '下载',
+    'Downloading…': '正在下载…',
     'File preview': '文件预览',
     'Local version history is saved automatically.': '本地版本历史会自动保存。',
     'Primary agent': '主代理',
@@ -232,6 +233,20 @@
     document.body.append(node);
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => node.remove(), 2300);
+  }
+
+  // The line of a download, where the application reports one: under the
+  // project's name, above the tree, while the download runs. The prototype
+  // downloads nothing; the line stands for about a second.
+  let downloadTimer;
+  function showDownloadLine() {
+    const line = $('#files [data-download-line]');
+    if (!line) return;
+    line.hidden = false;
+    clearTimeout(downloadTimer);
+    downloadTimer = setTimeout(() => {
+      line.hidden = true;
+    }, 1000);
   }
 
   // --- routing ---
@@ -868,10 +883,7 @@
     stop: stopRun,
     upload: () => $('#upload')?.click(),
     'row-menu': (node) => openRowMenu(node),
-    download: (node) => {
-      const path = node.dataset.path ?? currentPath;
-      toast(`${t('Download')} — ${path.split('/').pop()}`);
-    },
+    download: () => showDownloadLine(),
     'copy-relative-path': (node) => copyPath(node.dataset.path ?? currentPath),
     'rename-entry': () => toast(`${t('Rename')} — demo`),
     'delete-entry': () => toast(`${t('Delete')} — demo`),
