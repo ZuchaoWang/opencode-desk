@@ -45,8 +45,12 @@
 }
 
 .body {
+  /* The padding is a custom property too: the Files view carries the line
+     between its two regions through it, from one edge of the panel to the
+     other. */
+  --panel-pad: 16px;
   flex: 1;
-  padding: 16px;
+  padding: var(--panel-pad);
   overflow: auto;
 }
 

@@ -1,14 +1,32 @@
-/* The Files browser and the read-only preview: header row, tree, preview box,
-   and the actions under it. Mobile shows the preview alone when one is open,
-   with the back button — the conversation body is already replaced by the
-   panel through the app shell. */
+/* The Files browser and the read-only preview. In the split layout the view
+   is two regions of equal height once a file is open — the browser above,
+   with a line under it, and the preview below — and each scrolls inside
+   itself. Narrower or shorter, the preview alone is shown, with the back
+   button — the conversation body is already replaced by the panel through
+   the app shell. */
 
 .files {
   display: flex;
   flex: 1;
   flex-direction: column;
+  min-height: 0;
+}
+
+/* The browser region: the project's name with its actions, the lines that
+   report an upload or a download, and the tree. Without a file open it is
+   the whole view; with one open in the split layout it is the upper half. */
+.treeSection {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
   gap: 4px;
   min-height: 0;
+}
+
+/* The line between the two regions: shown only in the split layout with a
+   file open. */
+.splitLine {
+  display: none;
 }
 
 .folderTitle {
@@ -333,11 +351,12 @@
   min-height: 80px;
 }
 
-/* The preview alone, as on a phone: tree, header, and note step aside, and
-   the back button appears in the preview header. The view takes the height
-   it needs and never more than the panel's body has: the preview shrinks
-   first and scrolls inside itself, so nothing of it reaches past the bottom
-   navigation and a PDF's page buttons stay in view. A window under 560 px
+/* The preview alone, as on a phone: the browser region, the label and the
+   note step aside, and the back button appears in the preview header. The
+   view takes the height it needs and never more than the panel's body
+   has: the preview shrinks first and scrolls inside itself, so nothing of
+   it reaches past the bottom navigation and a PDF's page buttons stay in
+   view. A window under 560 px
    high takes this layout too: beside a browser, a preview would keep too
    little of it. (On the mobile layout the panel's body becomes a column for
    this; its rule is in the side panel's style module.) The two bounds sit
@@ -345,8 +364,7 @@
    fraction of a pixel wide or high, and whole-pixel bounds would leave that
    window to neither rule. */
 @media (max-width: 767.98px), (max-height: 559.98px) {
-  .files[data-preview-open] .folderTitle,
-  .files[data-preview-open] .treeScroll,
+  .files[data-preview-open] .treeSection,
   .files[data-preview-open] .previewLabel,
   .files[data-preview-open] .note {
     display: none;
@@ -374,25 +392,44 @@
 }
 
 @media (min-width: 768px) and (min-height: 560px) {
-  /* The panel's body does not scroll as a whole: the tree region fills it
-     without a preview; with one open it takes at most half the height, and
-     the preview section takes the rest. The preview keeps 240 px (about
-     140 px of a file under its header and actions), so a tree that would
-     leave less gives way first. Both regions scroll inside themselves. */
+  /* The panel's body does not scroll as a whole: the tree fills the browser
+     region and scrolls inside itself. */
   .treeScroll {
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
   }
 
-  .files[data-preview-open] .treeScroll {
-    flex: 0 1 auto;
-    max-height: 50%;
+  /* With a file open the view is cut in half: the browser region and the
+     preview region each take exactly half, whatever the length of the
+     tree, and each scrolls inside itself. The line between them is an
+     element between the regions, not the preview region's top edge. */
+  .files[data-preview-open] .treeSection,
+  .files[data-preview-open] .previewSection {
+    flex: 1 1 0;
+    min-height: 0;
   }
 
-  .previewSection {
-    flex: 1 1 0;
-    min-height: 240px;
+  .files[data-preview-open] .treeScroll {
+    margin-bottom: 8px;
+  }
+
+  /* The line between the two regions: an element of its own, one pixel
+     high, carried through the panel's padding from one edge of the panel
+     to the other. The regions carry no border and no padding of their
+     own: Chromium adds those to a region's share, and the halves would
+     differ by them. The space around the line is the tree's margin above
+     it and the label's below. */
+  .files[data-preview-open] .splitLine {
+    display: block;
+    flex: none;
+    height: 1px;
+    margin: 0 calc(-1 * var(--panel-pad));
+    background: var(--desk-line);
+  }
+
+  .files[data-preview-open] .previewLabel {
+    margin-top: 8px;
   }
 
   .previewSection .previewBox {

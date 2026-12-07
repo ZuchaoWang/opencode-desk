@@ -230,6 +230,56 @@ test.describe("the file preview", () => {
     }
   });
 
+  test("a line runs between the two regions from one edge of the panel to the other", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    // The statistics project has six files: a short list leaves the rest of
+    // the browser's half empty, and the halves stay equal.
+    await openFile(page, env.files.text);
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+
+    const browser = page.locator('[class*="treeSection"]');
+    const region = page.locator('[class*="previewSection"]');
+    const line = page.locator('[class*="splitLine"]');
+    const [b, r, l, measured] = await Promise.all([
+      browser.boundingBox(),
+      region.boundingBox(),
+      line.boundingBox(),
+      line.evaluate((element) => {
+        const panel = document.getElementById("side-panel-body");
+        const tabs = document.getElementById("side-tab-files")?.parentElement ?? null;
+        const box = element.getBoundingClientRect();
+        const panelBox = panel?.getBoundingClientRect();
+        return {
+          height: box.height,
+          colour: getComputedStyle(element).backgroundColor,
+          left: box.left,
+          right: box.right,
+          panelLeft: panelBox?.left ?? -1,
+          panelRight: panelBox?.right ?? -1,
+          tabsColour: tabs === null ? "" : getComputedStyle(tabs).borderBottomColor,
+        };
+      }),
+    ]);
+    if (b === null || r === null || l === null) throw new Error("a region had no box");
+    const sizes = JSON.stringify({ browser: b.height, preview: r.height });
+    expect(Math.abs(b.height - r.height), sizes).toBeLessThanOrEqual(1);
+    // The line: one pixel, in the colour of the line under the Files and
+    // Status tabs, at the end of the browser, across the panel's whole width.
+    expect(measured.height).toBe(1);
+    expect(measured.colour).toBe(measured.tabsColour);
+    expect(Math.abs(measured.left - measured.panelLeft)).toBeLessThanOrEqual(1);
+    expect(Math.abs(measured.right - measured.panelRight)).toBeLessThanOrEqual(1);
+    expect(Math.abs(l.y - (b.y + b.height)), sizes).toBeLessThanOrEqual(1);
+    expect(Math.abs(r.y - (l.y + l.height)), sizes).toBeLessThanOrEqual(1);
+
+    // In the replace layout there is no line: the preview stands alone.
+    await page.setViewportSize({ width: 812, height: 375 });
+    await expect(page.getByRole("button", { name: "Back to files" })).toBeVisible();
+    await expect(line).toBeHidden();
+  });
+
   // The replace layout is one rule for every kind of preview. In a short window
   // that keeps the desktop layout, a Markdown page, a wide table, a text file
   // and an image each leave the panel still and the two actions in reach. The
@@ -564,27 +614,41 @@ test.describe("a preview and the browser share the panel", () => {
     await expect(page.getByText("The file whose preview stays in view.")).toBeVisible();
   }
 
-  test("with a preview open the browser takes at most half the panel and the two scroll on their own", async ({
+  test("with a preview open the browser and the preview each take half the panel and scroll on their own", async ({
     page,
   }) => {
     const env = await deskEnv();
     await openSharedPreview(page, env);
 
+    const browser = page.locator('[class*="treeSection"]');
+    const region = page.locator('[class*="previewSection"]');
+    const line = page.locator('[class*="splitLine"]');
     const tree = page.locator('[class*="treeScroll"]');
     const preview = page.locator('[class*="previewBody"]');
     // The panel's body carries a stable id: `[class*="body"]` would also
     // match the transcript's own body beside the panel on desktop.
     const panel = page.locator("#side-panel-body");
-    const [t, p, b] = await Promise.all([
-      tree.boundingBox(),
+    const [b, r, l, p, body] = await Promise.all([
+      browser.boundingBox(),
+      region.boundingBox(),
+      line.boundingBox(),
       preview.boundingBox(),
       panel.boundingBox(),
     ]);
-    if (t === null || p === null || b === null) throw new Error("a region had no box");
-    expect(t.height).toBeLessThanOrEqual(b.height * 0.5 + 1);
-    expect(p.y).toBeGreaterThanOrEqual(t.y + t.height - 1);
-    expect(p.y + p.height).toBeLessThanOrEqual(b.y + b.height + 1);
-    // 41 rows cannot fit the capped region: the tree scrolls inside itself.
+    if (b === null || r === null || l === null || p === null || body === null) {
+      throw new Error("a region had no box");
+    }
+    const sizes = JSON.stringify({ browser: b.height, preview: r.height, body: body.height });
+    // Two regions of equal height, whatever the length of the tree: this
+    // project has 41 rows.
+    expect(Math.abs(b.height - r.height), sizes).toBeLessThanOrEqual(1);
+    // The browser ends where the line begins, the line ends where the
+    // preview begins, and the whole fills the body.
+    expect(Math.abs(b.y + b.height - l.y), sizes).toBeLessThanOrEqual(1);
+    expect(Math.abs(l.y + l.height - r.y), sizes).toBeLessThanOrEqual(1);
+    expect(p.y).toBeGreaterThanOrEqual(r.y);
+    expect(r.y + r.height).toBeLessThanOrEqual(body.y + body.height + 1);
+    // 41 rows cannot fit half the body: the tree scrolls inside itself.
     expect(await tree.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     // Scrolling the tree to its end does not move the preview.
     await tree.evaluate((el) => {
@@ -592,41 +656,37 @@ test.describe("a preview and the browser share the panel", () => {
     });
     expect((await preview.boundingBox())?.y).toBe(p.y);
 
-    // Back to the plain files view: the tree takes the panel again.
+    // Back to the plain files view: the browser takes the whole view again.
     await page.getByRole("tab", { name: "Files" }).click();
     await expect(page.locator('[class*="previewBox"]')).toHaveCount(0);
-    const treeBox = await tree.boundingBox();
-    const panelBox = await panel.boundingBox();
-    if (treeBox === null || panelBox === null) throw new Error("a region had no box");
-    expect(treeBox.height).toBeGreaterThan(panelBox.height * 0.5);
+    const alone = await browser.boundingBox();
+    if (alone === null) throw new Error("the browser had no box");
+    expect(alone.height).toBeGreaterThan(body.height * 0.9);
   });
 
   // 560 px is the shortest window that still shows the browser beside the
   // preview; 40 px lower the preview replaces the browser (the test below).
   for (const height of [600, 560]) {
-    test(`at a desktop viewport ${height} px high the preview keeps its 240 px and the browser takes the rest, up to half`, async ({
+    test(`at a desktop viewport ${height} px high the two regions stay equal halves`, async ({
       page,
     }) => {
       const env = await deskEnv();
-      await page.setViewportSize({ width: 1280, height: height });
+      await page.setViewportSize({ width: 1280, height });
       await openSharedPreview(page, env);
 
-      const tree = page.locator('[class*="treeScroll"]');
-      const section = page.locator('[class*="previewSection"]');
-      const panel = page.locator("#side-panel-body");
-      const [t, s, b] = await Promise.all([
-        tree.boundingBox(),
-        section.boundingBox(),
-        panel.boundingBox(),
+      const browser = page.locator('[class*="treeSection"]');
+      const region = page.locator('[class*="previewSection"]');
+      const [b, r, box] = await Promise.all([
+        browser.boundingBox(),
+        region.boundingBox(),
+        page.locator('[class*="previewBox"]').boundingBox(),
       ]);
-      if (t === null || s === null || b === null) throw new Error("a region had no box");
-      // The browser never takes more than half the body. When half would
-      // leave the preview less than its 240 px, the browser gives way first.
-      expect(t.height).toBeLessThanOrEqual(b.height * 0.5 + 1);
-      expect(
-        s.height,
-        JSON.stringify({ tree: t.height, section: s.height, body: b.height }),
-      ).toBeGreaterThanOrEqual(239);
+      if (b === null || r === null || box === null) throw new Error("a region had no box");
+      const sizes = JSON.stringify({ browser: b.height, preview: r.height, box: box.height });
+      expect(Math.abs(b.height - r.height), sizes).toBeLessThanOrEqual(1);
+      // A region is 208 px at 560 px high; under the heading that leaves the
+      // file's frame about 176 px (196 px at 600 px high).
+      expect(box.height, sizes).toBeGreaterThanOrEqual(170);
     });
   }
 

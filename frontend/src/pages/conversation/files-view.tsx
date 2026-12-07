@@ -2,6 +2,10 @@
 // the tree, and the open preview below it on desktop. On mobile a preview
 // replaces the browser between the header and the bottom navigation (the shell
 // handles the swap; the CSS here hides the browser around the preview).
+//
+// The view is two regions: the browser (the project's name with its actions,
+// the state lines and the tree) and, with a file open, the preview. In the
+// split layout each takes half of the view; see the style module.
 
 import type { FileEntry } from "@desk/contract";
 import { Button, Modal, TextInput } from "@mantine/core";
@@ -106,46 +110,55 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
 
   return (
     <div className={files.files} data-preview-open={openPath !== null || undefined}>
-      <div className={files.folderTitle}>
-        <p className={files.projectName}>{projectName}</p>
-        <div className={files.folderActions}>
-          <button
-            type="button"
-            className={files.treeButton}
-            disabled={uploading}
-            onClick={() => inputRef.current?.click()}
-          >
-            {uploading ? t("Uploading…") : t("Upload")}
-          </button>
-          <NewFolderButton projectId={projectId} />
+      <div className={files.treeSection}>
+        <div className={files.folderTitle}>
+          <p className={files.projectName}>{projectName}</p>
+          <div className={files.folderActions}>
+            <button
+              type="button"
+              className={files.treeButton}
+              disabled={uploading}
+              onClick={() => inputRef.current?.click()}
+            >
+              {uploading ? t("Uploading…") : t("Upload")}
+            </button>
+            <NewFolderButton projectId={projectId} />
+          </div>
         </div>
-      </div>
-      <input
-        ref={inputRef}
-        type="file"
-        multiple
-        hidden
-        onChange={(event) => {
-          void uploadPicked(event.target.files);
-          event.target.value = "";
-        }}
-      />
-      {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
-      <FileTree
-        projectId={projectId}
-        selectedPath={openPath}
-        onOpen={openFile}
-        onPreviewPathChanged={changePreviewPath}
-      />
-      {openPath !== null ? (
-        <PreviewView
-          projectId={projectId}
-          path={openPath}
-          uploadVersion={uploadVersion}
-          onBack={onBack}
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          hidden
+          onChange={(event) => {
+            void uploadPicked(event.target.files);
+            event.target.value = "";
+          }}
         />
+        {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
+        <FileTree
+          projectId={projectId}
+          selectedPath={openPath}
+          onOpen={openFile}
+          onPreviewPathChanged={changePreviewPath}
+        />
+        {/* Without a file the note closes the browser region; with one it
+            closes the preview region instead (PreviewView). */}
+        {openPath === null ? (
+          <p className={files.note}>{t("Local version history is saved automatically.")}</p>
+        ) : null}
+      </div>
+      {openPath !== null ? (
+        <>
+          <div className={files.splitLine} aria-hidden="true" />
+          <PreviewView
+            projectId={projectId}
+            path={openPath}
+            uploadVersion={uploadVersion}
+            onBack={onBack}
+          />
+        </>
       ) : null}
-      <p className={files.note}>{t("Local version history is saved automatically.")}</p>
     </div>
   );
 }
