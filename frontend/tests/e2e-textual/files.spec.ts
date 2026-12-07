@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { deskEnv } from "./fixtures";
@@ -178,6 +178,21 @@ test.describe("the file browser", () => {
       await page.getByRole("menuitem", { name: "Download" }).click();
     }
 
+    // Where the state line lives when the view is not scrolled: under the
+    // project's name and above the tree. The sidebar shows the project's
+    // name too, so the search starts at the browser region.
+    async function where(page: Page): Promise<boolean> {
+      const [name, tree, line] = await Promise.all([
+        page.locator('[class*="treeSection"] [class*="projectName"]').boundingBox(),
+        page.locator('[class*="treeScroll"]').boundingBox(),
+        page
+          .locator('[class*="treeSection"] [role="status"], [class*="treeSection"] [role="alert"]')
+          .boundingBox(),
+      ]);
+      if (name === null || tree === null || line === null) throw new Error("a line had no box");
+      return line.y >= name.y + name.height && line.y + line.height <= tree.y + 1;
+    }
+
     test("the menu offers Download to a file only, after Copy relative path and before Delete", async ({
       page,
     }) => {
@@ -250,23 +265,6 @@ test.describe("the file browser", () => {
       await login(page, env);
       await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
 
-      // The state line lives under the project's name and above the tree. The
-      // sidebar shows the project's name too, so the search starts at the
-      // browser region.
-      const where = async () => {
-        const [name, tree, line] = await Promise.all([
-          page.locator('[class*="treeSection"] [class*="projectName"]').boundingBox(),
-          page.locator('[class*="treeScroll"]').boundingBox(),
-          page
-            .locator(
-              '[class*="treeSection"] [role="status"], [class*="treeSection"] [role="alert"]',
-            )
-            .boundingBox(),
-        ]);
-        if (name === null || tree === null || line === null) throw new Error("a line had no box");
-        return line.y >= name.y + name.height && line.y + line.height <= tree.y + 1;
-      };
-
       // 1. The answer is held: the line says that the download runs.
       let release = () => {};
       const held = new Promise<void>((resolve) => {
@@ -280,7 +278,7 @@ test.describe("the file browser", () => {
       const saved = page.waitForEvent("download");
       await pickDownload(page, env.files.pdf);
       await expect(running).toBeVisible();
-      expect(await where()).toBe(true);
+      expect(await where(page)).toBe(true);
       release();
       expect((await saved).suggestedFilename()).toBe(env.files.pdf);
       await expect(running).toHaveCount(0);
@@ -300,7 +298,7 @@ test.describe("the file browser", () => {
       await failWith(500, "the disk is offline");
       await pickDownload(page, env.files.pdf);
       await expect(failed).toHaveText("Could not download. Try again.");
-      expect(await where()).toBe(true);
+      expect(await where(page)).toBe(true);
       await page.unroute(rawDownload);
 
       // 3. The file is gone: the server's sentence shows.
@@ -314,6 +312,169 @@ test.describe("the file browser", () => {
       await pickDownload(page, env.files.pdf);
       await recovered;
       await expect(failed).toHaveCount(0);
+    });
+
+    // Where the state line sits while the request is held or has failed: a
+    // line that lies inside the panel body's box with its top edge at the
+    // body's top edge is in view at every scroll position, and the list
+    // cannot show through it. The line that sticks is the box that wraps
+    // the line of text and covers the strip above it; without it, the line
+    // of text is all there is.
+    async function linePlace(page: Page): Promise<{ inside: boolean; flush: boolean } | null> {
+      return page.evaluate(() => {
+        const body = document.getElementById("side-panel-body");
+        const line = document.querySelector(
+          '[class*="treeSection"] [class*="stateLine"], [class*="treeSection"] [role="status"], [class*="treeSection"] [role="alert"]',
+        );
+        if (body === null || line === null) return null;
+        const panel = body.getBoundingClientRect();
+        const box = line.getBoundingClientRect();
+        return {
+          inside:
+            box.top >= panel.top - 1 &&
+            box.left >= panel.left - 1 &&
+            box.right <= panel.right + 1 &&
+            box.bottom <= panel.bottom + 1,
+          flush: Math.abs(box.top - panel.top) <= 1,
+        };
+      });
+    }
+
+    // The two layouts where the panel's body scrolls the whole Files view —
+    // a window narrower than 768 px, and one at least 768 px wide but under
+    // 560 px high, each without a preview. With a list longer than the
+    // panel, the lines that report a download must stay at the top of the
+    // panel while the view scrolls under them: flush with the body's top
+    // edge, with the picked row holding its place.
+    async function theLinesStayInView(page: Page, width: number, height: number): Promise<void> {
+      const env = await deskEnv();
+      await page.setViewportSize({ width, height });
+
+      // A list long enough to scroll the panel, written before the page
+      // reads the listing, with names that sort after every row the other
+      // tests leave in this project. Removed again even when the test fails
+      // midway.
+      const dir = env.dirOf("demo", env.projects.statistics);
+      const fillers = Array.from(
+        { length: 45 },
+        (_, index) => `zz-scroll-${String(index + 1).padStart(2, "0")}.txt`,
+      );
+      await Promise.all(
+        fillers.map((name) => writeFile(join(dir, name), "Scroll filler.\n", "utf8")),
+      );
+      try {
+        await login(page, env);
+        await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+        // On the phone layout the conversation opens on the chat, and the
+        // Files view is a link of the bottom navigation; the desktop
+        // panel already shows the files.
+        const filesLink = page
+          .getByRole("navigation", { name: "Conversation views" })
+          .getByRole("link", { name: "Files" });
+        if (await filesLink.isVisible()) await filesLink.click();
+        await expect(fileRow(page, env.files.pdf)).toBeVisible();
+
+        const running = page.getByText("Downloading…", { exact: true });
+        const failed = page.locator('[class*="treeSection"] [role="alert"]');
+        const failWith = (status: number, message: string) =>
+          page.route(rawDownload, (route) =>
+            route.fulfill({
+              status,
+              contentType: "application/json",
+              body: JSON.stringify({ error: status === 404 ? "not_found" : "internal", message }),
+            }),
+          );
+
+        // 1. Before any scrolling, the line sits where it always has: under
+        //    the project's name and above the tree, for a running download
+        //    and for a failure's sentence alike.
+        let release = () => {};
+        const first = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route(rawDownload, async (route) => {
+          await first;
+          await route.continue();
+        });
+        const saved = page.waitForEvent("download");
+        await pickDownload(page, env.files.pdf);
+        await expect(running).toBeVisible();
+        expect(await where(page)).toBe(true);
+        release();
+        expect((await saved).suggestedFilename()).toBe(env.files.pdf);
+        await expect(running).toHaveCount(0);
+        await page.unroute(rawDownload);
+        await failWith(500, "the disk is offline");
+        await pickDownload(page, env.files.pdf);
+        await expect(failed).toHaveText("Could not download. Try again.");
+        expect(await where(page)).toBe(true);
+        await page.unroute(rawDownload);
+
+        // 2. Scrolled to the end, the panel scrolls the whole view, and the
+        //    lines stay at its top while the list runs under them.
+        await page.evaluate(() => {
+          const body = document.getElementById("side-panel-body");
+          if (body === null) throw new Error("the panel body is missing");
+          body.scrollTop = body.scrollHeight;
+        });
+        const scrolls = await page.evaluate(() => {
+          const body = document.getElementById("side-panel-body");
+          if (body === null) throw new Error("the panel body is missing");
+          return body.scrollHeight > body.clientHeight;
+        });
+        expect(scrolls).toBe(true);
+
+        const last = fileRow(page, "zz-scroll-45.txt");
+        await last.getByRole("button", { name: "Actions" }).click();
+        const rowWas = await last.boundingBox();
+        if (rowWas === null) throw new Error("the last row had no box");
+        const address = page.url();
+        release = () => {};
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route(rawDownload, async (route) => {
+          await held;
+          await route.fulfill({
+            status: 500,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "internal", message: "the disk is offline" }),
+          });
+        });
+        await page.getByRole("menuitem", { name: "Download" }).click();
+        await expect(running).toBeVisible();
+        const place = await linePlace(page);
+        if (place === null) throw new Error("the running line had no box");
+        expect(place.inside, "the running line inside the panel body").toBe(true);
+        expect(place.flush, "the running line flush with the body's top").toBe(true);
+        const rowIs = await last.boundingBox();
+        if (rowIs === null) throw new Error("the last row had no box");
+        expect(Math.abs(rowIs.y - rowWas.y), "the picked row holds its place").toBeLessThanOrEqual(
+          1,
+        );
+        await expect(page).toHaveURL(address);
+        release();
+        await expect(failed).toHaveText("Could not download. Try again.");
+        const failedPlace = await linePlace(page);
+        if (failedPlace === null) throw new Error("the failure line had no box");
+        expect(failedPlace.inside, "the failure line inside the panel body").toBe(true);
+        expect(failedPlace.flush, "the failure line flush with the body's top").toBe(true);
+        await page.unroute(rawDownload);
+      } finally {
+        await Promise.allSettled(fillers.map((name) => rm(join(dir, name))));
+      }
+    }
+
+    test("at a phone's size the lines of a download stay at the top of the panel while the list scrolls", async ({
+      page,
+    }) => {
+      await theLinesStayInView(page, 390, 844);
+    });
+
+    test("in a short wide window the lines of a download stay at the top of the panel while the list scrolls", async ({
+      page,
+    }) => {
+      await theLinesStayInView(page, 1280, 540);
     });
 
     test("a rejected token during a download ends the session", async ({ page }) => {

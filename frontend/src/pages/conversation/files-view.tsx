@@ -137,15 +137,19 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
             event.target.value = "";
           }}
         />
-        {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
-        {downloadState.status === "running" ? (
-          <p className={files.treeEmpty} role="status">
-            {t("Downloading…")}
-          </p>
-        ) : downloadState.status === "failed" ? (
-          <p className={files.treeError} role="alert">
-            {downloadState.message}
-          </p>
+        {uploadError !== null || downloadState.status !== "idle" ? (
+          <div className={files.stateLine}>
+            {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
+            {downloadState.status === "running" ? (
+              <p className={files.treeEmpty} role="status">
+                {t("Downloading…")}
+              </p>
+            ) : downloadState.status === "failed" ? (
+              <p className={files.treeError} role="alert">
+                {downloadState.message}
+              </p>
+            ) : null}
+          </div>
         ) : null}
         <FileTree
           projectId={projectId}
