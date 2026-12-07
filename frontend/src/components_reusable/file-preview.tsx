@@ -6,8 +6,8 @@
 // revoked when the path changes or the component unmounts. A name without a
 // preview kind shows "No preview available" without a fetch. A 404 means the
 // open path is gone and shows the not-found sentence. The preview has no
-// buttons of its own: a file is copied and downloaded from the menu of its
-// row (file-tree.tsx).
+// buttons of its own: the menu of its row (file-tree.tsx) copies the file's
+// path and downloads the file itself.
 import { ActionIcon, Loader } from "@mantine/core";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useState } from "react";
