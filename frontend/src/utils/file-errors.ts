@@ -11,6 +11,18 @@ export function downloadFeedback(status: number): DownloadFeedback {
   return "retry";
 }
 
+// The sentence for a download that failed for another reason than the end
+// of the session: the server's own for a file that is gone, when it sent
+// one, and otherwise the fallback the caller translated.
+export function downloadErrorText(
+  status: number,
+  serverMessage: string | null,
+  fallback: string,
+): string {
+  if (downloadFeedback(status) === "not_found" && serverMessage !== null) return serverMessage;
+  return fallback;
+}
+
 // A failed preview fetch. A 404 means the open path no longer exists: the
 // not-found sentence shows and Download hides. The preview route's own
 // failures (415 unsupported, 422 conversion failed, 5xx) all mean "no preview

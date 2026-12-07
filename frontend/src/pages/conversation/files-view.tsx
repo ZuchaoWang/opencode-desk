@@ -19,6 +19,7 @@ import {
   useProjectsQuery,
 } from "../../api/deskApi";
 import { errorLabel, FileTree, problemLabel } from "../../components_reusable/file-tree";
+import { useFileDownload } from "../../hooks/use-file-download";
 import { useFiles } from "../../hooks/use-files";
 import { useTranslation } from "../../hooks/use-language";
 import { useAppDispatch, useAppSelector } from "../../store";
@@ -46,6 +47,7 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
   const token = useAppSelector((state) => state.auth.token);
   const projects = useProjectsQuery();
   useFiles(projectId);
+  const { state: downloadState, download } = useFileDownload(projectId);
 
   const projectName =
     projects.data?.projects.find((project) => project.id === projectId)?.name ?? projectId;
@@ -136,10 +138,20 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
           }}
         />
         {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
+        {downloadState.status === "running" ? (
+          <p className={files.treeEmpty} role="status">
+            {t("Downloading…")}
+          </p>
+        ) : downloadState.status === "failed" ? (
+          <p className={files.treeError} role="alert">
+            {downloadState.message}
+          </p>
+        ) : null}
         <FileTree
           projectId={projectId}
           selectedPath={openPath}
           onOpen={openFile}
+          onDownload={(entry) => void download(entry)}
           onPreviewPathChanged={changePreviewPath}
         />
         {/* Without a file the note closes the browser region; with one it

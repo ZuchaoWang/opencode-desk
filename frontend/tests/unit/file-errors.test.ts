@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { downloadFeedback, previewFeedback } from "../../src/utils/file-errors";
+import { downloadErrorText, downloadFeedback, previewFeedback } from "../../src/utils/file-errors";
 
 describe("downloadFeedback", () => {
   it("treats a rejected token as the end of the session", () => {
@@ -14,6 +14,23 @@ describe("downloadFeedback", () => {
     expect(downloadFeedback(403)).toBe("retry");
     expect(downloadFeedback(500)).toBe("retry");
     expect(downloadFeedback(0)).toBe("retry");
+  });
+});
+
+describe("downloadErrorText", () => {
+  it("keeps the server's sentence for a file that is gone", () => {
+    expect(downloadErrorText(404, "No such file: report.pdf", "retry")).toBe(
+      "No such file: report.pdf",
+    );
+  });
+
+  it("falls back when the server sent no sentence", () => {
+    expect(downloadErrorText(404, null, "retry")).toBe("retry");
+  });
+
+  it("falls back for every other failure, whatever the server said", () => {
+    expect(downloadErrorText(500, "the disk is offline", "retry")).toBe("retry");
+    expect(downloadErrorText(0, null, "retry")).toBe("retry");
   });
 });
 

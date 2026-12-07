@@ -1,8 +1,8 @@
 // The project file tree: directory rows expand and collapse, file rows open
 // the preview, and every row has a menu with rename and delete (files add copy
-// relative path). Listings come from the backend, which already omits hidden
-// entries; every path in this component comes from a listed entry, so there is
-// no way to type an arbitrary path.
+// relative path and download). Listings come from the backend, which already
+// omits hidden entries; every path in this component comes from a listed
+// entry, so there is no way to type an arbitrary path.
 import type { FileEntry } from "@desk/contract";
 import { Button, Menu, Modal, Stack, TextInput } from "@mantine/core";
 import { IconChevronRight, IconDots, IconFile, IconFolder } from "@tabler/icons-react";
@@ -24,6 +24,8 @@ interface TreeProps {
   // The path whose preview is open, for the row highlight.
   selectedPath: string | null;
   onOpen: (entry: FileEntry) => void;
+  // Downloads a file through its row's menu, without opening its preview.
+  onDownload: (entry: FileEntry) => void;
   // After a delete or a rename through the tree: the open preview path closes
   // when its entry is gone, or follows the rename to the new path.
   onPreviewPathChanged: (path: string | null) => void;
@@ -66,6 +68,7 @@ function DirNode({
   depth,
   selectedPath,
   onOpen,
+  onDownload,
   onDialog,
   triggers,
   copy,
@@ -160,9 +163,12 @@ function DirNode({
                     {t("Rename")}
                   </Menu.Item>
                   {entry.kind === "file" ? (
-                    <Menu.Item onClick={() => copy(entry.path)}>
-                      {t("Copy relative path")}
-                    </Menu.Item>
+                    <>
+                      <Menu.Item onClick={() => copy(entry.path)}>
+                        {t("Copy relative path")}
+                      </Menu.Item>
+                      <Menu.Item onClick={() => onDownload(entry)}>{t("Download")}</Menu.Item>
+                    </>
                   ) : null}
                   <Menu.Item color="red" onClick={() => onDialog({ mode: "delete", entry })}>
                     {t("Delete")}
@@ -177,6 +183,7 @@ function DirNode({
                 depth={depth + 1}
                 selectedPath={selectedPath}
                 onOpen={onOpen}
+                onDownload={onDownload}
                 onDialog={onDialog}
                 triggers={triggers}
                 copy={copy}
@@ -190,7 +197,13 @@ function DirNode({
   );
 }
 
-export function FileTree({ projectId, selectedPath, onOpen, onPreviewPathChanged }: TreeProps) {
+export function FileTree({
+  projectId,
+  selectedPath,
+  onOpen,
+  onDownload,
+  onPreviewPathChanged,
+}: TreeProps) {
   const { t } = useTranslation();
   const { copied, copy } = useCopy();
   const [dialog, setDialog] = useState<Dialog | null>(null);
@@ -215,6 +228,7 @@ export function FileTree({ projectId, selectedPath, onOpen, onPreviewPathChanged
         depth={0}
         selectedPath={selectedPath}
         onOpen={onOpen}
+        onDownload={onDownload}
         onDialog={setDialog}
         triggers={triggers.current}
         copy={copy}

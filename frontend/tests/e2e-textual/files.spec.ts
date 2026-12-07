@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { deskEnv } from "./fixtures";
@@ -6,6 +6,7 @@ import {
   CONSOLE_RESOURCE,
   expect,
   fileRow,
+  fixtureBytes,
   login,
   openConversation,
   renameViaApi,
@@ -161,6 +162,175 @@ test.describe("the file browser", () => {
     await expect(page.getByText("Copied.")).toBeVisible();
     const clipboard = await page.evaluate(() => navigator.clipboard.readText());
     expect(clipboard).toBe(env.files.csv);
+  });
+
+  // The download of the row's menu. The 401 of the last test is answered on
+  // purpose, and the browser logs it as a failed resource.
+  test.describe("the row menu's Download", () => {
+    test.use({ allowedConsole: [CONSOLE_RESOURCE] });
+
+    // The one request a download makes: the raw route, with `download=1`.
+    const rawDownload = (url: URL) =>
+      url.pathname.endsWith("/files/raw") && url.searchParams.get("download") === "1";
+
+    async function pickDownload(page: Page, name: string): Promise<void> {
+      await fileRow(page, name).getByRole("button", { name: "Actions" }).click();
+      await page.getByRole("menuitem", { name: "Download" }).click();
+    }
+
+    test("the menu offers Download to a file only, after Copy relative path and before Delete", async ({
+      page,
+    }) => {
+      const env = await deskEnv();
+      // A folder of this spec's own, made through the API before the page
+      // reads the listing. A later run finds it there and the 409 is fine.
+      const made = await page.request.post(
+        `${env.baseUrl}api/projects/${encodeURIComponent(env.projects.statistics)}/files/mkdir`,
+        {
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${env.tokens.demo}`,
+          },
+          data: { path: "", name: "menu-check" },
+        },
+      );
+      if (!made.ok() && made.status() !== 409) {
+        throw new Error(`creating the folder failed: ${made.status()}`);
+      }
+      await login(page, env);
+      await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+
+      await fileRow(page, env.files.pdf).getByRole("button", { name: "Actions" }).click();
+      await expect(page.getByRole("menuitem")).toHaveText([
+        "Rename",
+        "Copy relative path",
+        "Download",
+        "Delete",
+      ]);
+      // The first menu is gone before the second one is read.
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menuitem", { name: "Rename" })).toBeHidden();
+
+      await fileRow(page, "menu-check").getByRole("button", { name: "Actions" }).click();
+      await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Delete"]);
+    });
+
+    test("Download returns the original file under its name, without opening a preview", async ({
+      page,
+    }) => {
+      const env = await deskEnv();
+      await login(page, env);
+      await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+      const original = await fixtureBytes(env, env.projects.statistics, env.files.pdf);
+      const before = page.url();
+
+      // The request carries the session's token, which a plain link could not.
+      const session = await page.evaluate(() => localStorage.getItem("desk.session"));
+      // `route` hands its predicate a URL, `waitForRequest` a Request: the
+      // same matcher, rewrapped for the one that differs.
+      const request = page.waitForRequest((candidate) => rawDownload(new URL(candidate.url())));
+      const saved = page.waitForEvent("download");
+      await pickDownload(page, env.files.pdf);
+      const [sent, download] = await Promise.all([request, saved]);
+      expect(sent.headers().authorization).toBe(`Bearer ${session}`);
+      expect(download.suggestedFilename()).toBe(env.files.pdf);
+      const file = await download.path();
+      if (file === null) throw new Error("the download was not saved to disk");
+      expect(await readFile(file)).toEqual(original);
+
+      // Nothing opened: there is no preview, and the address is as it was.
+      await expect(page.locator('[class*="previewBox"]')).toHaveCount(0);
+      await expect(page).toHaveURL(before);
+    });
+
+    test("the browser says so while a download runs, and a failure stays until the next attempt", async ({
+      page,
+    }) => {
+      const env = await deskEnv();
+      await login(page, env);
+      await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+
+      // The state line lives under the project's name and above the tree. The
+      // sidebar shows the project's name too, so the search starts at the
+      // browser region.
+      const where = async () => {
+        const [name, tree, line] = await Promise.all([
+          page.locator('[class*="treeSection"] [class*="projectName"]').boundingBox(),
+          page.locator('[class*="treeScroll"]').boundingBox(),
+          page
+            .locator(
+              '[class*="treeSection"] [role="status"], [class*="treeSection"] [role="alert"]',
+            )
+            .boundingBox(),
+        ]);
+        if (name === null || tree === null || line === null) throw new Error("a line had no box");
+        return line.y >= name.y + name.height && line.y + line.height <= tree.y + 1;
+      };
+
+      // 1. The answer is held: the line says that the download runs.
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(rawDownload, async (route) => {
+        await held;
+        await route.continue();
+      });
+      const running = page.getByText("Downloading…", { exact: true });
+      const saved = page.waitForEvent("download");
+      await pickDownload(page, env.files.pdf);
+      await expect(running).toBeVisible();
+      expect(await where()).toBe(true);
+      release();
+      expect((await saved).suggestedFilename()).toBe(env.files.pdf);
+      await expect(running).toHaveCount(0);
+      await page.unroute(rawDownload);
+
+      // 2. The server fails and its sentence is not for a missing file: the
+      //    fallback shows.
+      const failWith = (status: number, message: string) =>
+        page.route(rawDownload, (route) =>
+          route.fulfill({
+            status,
+            contentType: "application/json",
+            body: JSON.stringify({ error: status === 404 ? "not_found" : "internal", message }),
+          }),
+        );
+      const failed = page.locator('[class*="treeSection"] [role="alert"]');
+      await failWith(500, "the disk is offline");
+      await pickDownload(page, env.files.pdf);
+      await expect(failed).toHaveText("Could not download. Try again.");
+      expect(await where()).toBe(true);
+      await page.unroute(rawDownload);
+
+      // 3. The file is gone: the server's sentence shows.
+      await failWith(404, "No such file: report.pdf");
+      await pickDownload(page, env.files.pdf);
+      await expect(failed).toHaveText("No such file: report.pdf");
+      await page.unroute(rawDownload);
+
+      // 4. The next attempt goes well, and the sentence goes with it.
+      const recovered = page.waitForEvent("download");
+      await pickDownload(page, env.files.pdf);
+      await recovered;
+      await expect(failed).toHaveCount(0);
+    });
+
+    test("a rejected token during a download ends the session", async ({ page }) => {
+      const env = await deskEnv();
+      await login(page, env);
+      await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+      await page.route(rawDownload, (route) =>
+        route.fulfill({
+          status: 401,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "unauthorized", message: "The session has ended." }),
+        }),
+      );
+
+      await pickDownload(page, env.files.pdf);
+      await expect(page).toHaveURL(/#\/login/);
+    });
   });
 
   test("the delete confirmation takes focus and Escape keeps the file", async ({ page }) => {
