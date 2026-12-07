@@ -25,7 +25,7 @@ With a file open on a desktop, the file gets half of the Files panel, whatever t
 - Downloading a folder.
 - A divider the user can drag.
 - The progress of a download, beyond the words "Downloading…".
-- Any change to the layout of a window under 768 px wide or under 560 px high, where the preview has the panel to itself with **Back**.
+- Any change to the layout of a window under 768 px wide or under 560 px high, where the preview has the panel to itself with **Back**. (One change came after the eleventh acceptance run: there the lines that report an upload or a download stay at the top of the panel, and nothing else of those layouts moved.)
 
 ## Constraints
 
@@ -39,7 +39,7 @@ Splitting the panel. Three ways were considered. Keep "tree first, preview gets 
 
 Download from the menu. A plain link to the raw route with the `download` attribute cannot carry the token. The fetch of the preview, moved into a shared function and called from the menu, is chosen.
 
-Where the download's state shows. A line at the end of the tree, where "Copied." shows, can be out of view in a long list. A line under the project name, where a failed upload shows, is always in view: chosen.
+Where the download's state shows. A line at the end of the tree, where "Copied." shows, can be out of view in a long list. A line under the project name, where a failed upload shows, is always in view: chosen. Corrected after the eleventh acceptance run: in the two layouts where the panel scrolls the whole view the line left the screen with a long list; it stays at the top of the panel there.
 
 ## Decisions
 
