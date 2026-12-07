@@ -24,10 +24,11 @@ export function downloadErrorText(
 }
 
 // A failed preview fetch. A 404 means the open path no longer exists: the
-// not-found sentence shows and Download hides. The preview route's own
-// failures (415 unsupported, 422 conversion failed, 5xx) all mean "no preview
-// for this file" and show the generic sentence. Anything else keeps the
-// server's sentence.
+// not-found sentence shows, and the file downloads from the menu of its row
+// whatever its preview shows. The preview route's own failures (415
+// unsupported, 422 conversion failed, 5xx) all mean "no preview for this
+// file" and show the generic sentence. Anything else keeps the server's
+// sentence.
 export type PreviewFeedback = { notFound: boolean; useServerMessage: boolean };
 
 export function previewFeedback(status: number): PreviewFeedback {
