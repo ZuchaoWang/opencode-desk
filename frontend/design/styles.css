@@ -1384,14 +1384,19 @@ a {
      covers the strip that scrolls beneath the line, and the margin pulls
      the box up again, so the text keeps its place 18 px below the
      project's name — the name's margin of 12 px plus 6 px — as the
-     application keeps it. --pad follows the panel's real padding at every
+     application keeps it. Below, the padding takes the place of the tree's
+     margin: the box covers the 12 px under its text and ends where the
+     tree begins, and the negative margin gives the tree its margin back,
+     so nothing moves. --pad follows the panel's real padding at every
      width. */
   .right:not(.preview-mode) .downloadline {
     position: sticky;
     top: calc(-1 * var(--pad));
     z-index: 1;
     margin-top: calc(6px - var(--pad));
+    margin-bottom: -12px;
     padding-top: var(--pad);
+    padding-bottom: 12px;
     background: var(--bg-panel);
   }
 
