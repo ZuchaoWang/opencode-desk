@@ -65,7 +65,7 @@ Task 6 merges the three and is done in the main checkout.
 
 **Steps:**
 
-- [ ] Change the tests first, in the describe `a preview and the browser share the panel` and in the first describe:
+- [x] Change the tests first, in the describe `a preview and the browser share the panel` and in the first describe:
 
   Replace the test `with a preview open the browser takes at most half the panel and the two scroll on their own` with:
 
@@ -202,9 +202,9 @@ Task 6 merges the three and is done in the main checkout.
   });
   ```
 
-- [ ] Run `bash scripts/e2e.sh preview.spec.ts`. **Expected:** the three new tests fail because `[class*="treeSection"]` matches nothing and the regions are not equal; every other test passes.
+- [x] Run `bash scripts/e2e.sh preview.spec.ts`. **Expected:** the three new tests fail because `[class*="treeSection"]` matches nothing and the regions are not equal; every other test passes.
 
-- [ ] In `side-panel.module.css`, make the body's padding a custom property:
+- [x] In `side-panel.module.css`, make the body's padding a custom property:
 
   ```css
   .body {
@@ -218,7 +218,7 @@ Task 6 merges the three and is done in the main checkout.
   }
   ```
 
-- [ ] In `files.module.css`, make these changes. The header comment of the file becomes:
+- [x] In `files.module.css`, make these changes. The header comment of the file becomes:
 
   ```css
   /* The Files browser and the read-only preview. In the split layout the view
@@ -309,7 +309,7 @@ Task 6 merges the three and is done in the main checkout.
 
   The last media query of the file (the note hidden from 560 to 699 px high) stays as it is. In the comment above the replace layout's media query, the sentence "The preview alone, as on a phone: tree, header, and note step aside, and the back button appears in the preview header." becomes "The preview alone, as on a phone: the browser region, the label and the note step aside, and the back button appears in the preview header."; the rest of that comment stays.
 
-- [ ] In `files-view.tsx`, wrap the browser's parts in the new region and move the note into it. The return becomes:
+- [x] In `files-view.tsx`, wrap the browser's parts in the new region and move the note into it. The return becomes:
 
   ```tsx
     return (
@@ -372,7 +372,7 @@ Task 6 merges the three and is done in the main checkout.
   // split layout each takes half of the view; see the style module.
   ```
 
-- [ ] In `preview-view.tsx`, the note closes the region. The header comment and the return become:
+- [x] In `preview-view.tsx`, the note closes the region. The header comment and the return become:
 
   ```tsx
   // The preview region of the Files view: the small heading, the preview box,
@@ -395,9 +395,9 @@ Task 6 merges the three and is done in the main checkout.
       </section>
   ```
 
-- [ ] Run `bash scripts/format.sh`, then `bash scripts/check.sh`, then `bash scripts/e2e.sh preview.spec.ts` and `bash scripts/e2e.sh mobile/mobile.spec.ts`. **Expected:** all green. In particular the tests `the two layouts meet at 768 px wide and at 560 px high` and `on a viewport too short for both, the preview replaces the browser and Back returns to it` still pass untouched.
+- [x] Run `bash scripts/format.sh`, then `bash scripts/check.sh`, then `bash scripts/e2e.sh preview.spec.ts` and `bash scripts/e2e.sh mobile/mobile.spec.ts`. **Expected:** all green. In particular the tests `the two layouts meet at 768 px wide and at 560 px high` and `on a viewport too short for both, the preview replaces the browser and Back returns to it` still pass untouched.
 
-- [ ] Commit: `feat(files): the open file and the browser each take half the panel, with a line between`.
+- [x] Commit: `feat(files): the open file and the browser each take half the panel, with a line between`.
 
 ---
 
@@ -416,7 +416,7 @@ Task 6 merges the three and is done in the main checkout.
 
 **Steps:**
 
-- [ ] Add to `frontend/tests/unit/file-errors.test.ts` (and import `downloadErrorText`):
+- [x] Add to `frontend/tests/unit/file-errors.test.ts` (and import `downloadErrorText`):
 
   ```ts
   describe("downloadErrorText", () => {
@@ -437,9 +437,9 @@ Task 6 merges the three and is done in the main checkout.
   });
   ```
 
-- [ ] Run `bash scripts/test.sh frontend/tests/unit/file-errors.test.ts`. **Expected:** fails because `downloadErrorText` is not exported.
+- [x] Run `bash scripts/test.sh frontend/tests/unit/file-errors.test.ts`. **Expected:** fails because `downloadErrorText` is not exported.
 
-- [ ] Add to `frontend/src/utils/file-errors.ts`, after `downloadFeedback`:
+- [x] Add to `frontend/src/utils/file-errors.ts`, after `downloadFeedback`:
 
   ```ts
   // The sentence for a download that failed for another reason than the end
@@ -455,9 +455,9 @@ Task 6 merges the three and is done in the main checkout.
   }
   ```
 
-- [ ] Run the same command. **Expected:** green.
+- [x] Run the same command. **Expected:** green.
 
-- [ ] Add the page tests to `frontend/tests/e2e-textual/files.spec.ts`, inside the describe `the file browser`, after the test `the row menu's Copy path gives feedback and fills the clipboard`. Add `readFile` to the import from `node:fs/promises` and `fixtureBytes` to the import from `./helpers`.
+- [x] Add the page tests to `frontend/tests/e2e-textual/files.spec.ts`, inside the describe `the file browser`, after the test `the row menu's Copy path gives feedback and fills the clipboard`. Add `readFile` to the import from `node:fs/promises` and `fixtureBytes` to the import from `./helpers`.
 
   ```ts
   // The download of the row's menu. The 401 of the last test is answered on
@@ -621,9 +621,9 @@ Task 6 merges the three and is done in the main checkout.
   });
   ```
 
-- [ ] Run `bash scripts/e2e.sh files.spec.ts`. **Expected:** the four new tests fail: the menu has no Download item (the first three at `getByRole("menuitem", { name: "Download" })`, the fourth the same way). Every other test passes.
+- [x] Run `bash scripts/e2e.sh files.spec.ts`. **Expected:** the four new tests fail: the menu has no Download item (the first three at `getByRole("menuitem", { name: "Download" })`, the fourth the same way). Every other test passes.
 
-- [ ] Create `frontend/src/hooks/use-file-download.ts`:
+- [x] Create `frontend/src/hooks/use-file-download.ts`:
 
   ```ts
   // Downloads a project file: the raw route with `download=1`, fetched with
@@ -706,7 +706,7 @@ Task 6 merges the three and is done in the main checkout.
   }
   ```
 
-- [ ] In `frontend/src/components_reusable/file-tree.tsx`:
+- [x] In `frontend/src/components_reusable/file-tree.tsx`:
 
   The header comment's second sentence becomes: "every row has a menu with rename and delete (files add copy relative path and download)". In `TreeProps`, add:
 
@@ -730,7 +730,7 @@ Task 6 merges the three and is done in the main checkout.
 
   `FileTree` passes `onDownload` to the root `DirNode`.
 
-- [ ] In `frontend/src/pages/conversation/files-view.tsx`, import the hook and use it:
+- [x] In `frontend/src/pages/conversation/files-view.tsx`, import the hook and use it:
 
   ```tsx
   import { useFileDownload } from "../../hooks/use-file-download";
@@ -758,9 +758,9 @@ Task 6 merges the three and is done in the main checkout.
             onDownload={(entry) => void download(entry)}
   ```
 
-- [ ] Run `bash scripts/format.sh`, `bash scripts/check.sh`, `bash scripts/e2e.sh files.spec.ts`. **Expected:** all green.
+- [x] Run `bash scripts/format.sh`, `bash scripts/check.sh`, `bash scripts/e2e.sh files.spec.ts`. **Expected:** all green.
 
-- [ ] Commit: `feat(files): a row's menu downloads the file without opening its preview`.
+- [x] Commit: `feat(files): a row's menu downloads the file without opening its preview`.
 
 ---
 
@@ -778,7 +778,7 @@ Task 6 merges the three and is done in the main checkout.
 
 **Steps:**
 
-- [ ] Change the tests first in `frontend/tests/e2e-textual/preview.spec.ts`:
+- [x] Change the tests first in `frontend/tests/e2e-textual/preview.spec.ts`:
 
   Replace the test `a download keeps its name and Copy path gives feedback` with:
 
@@ -818,9 +818,9 @@ Task 6 merges the three and is done in the main checkout.
     expect((await saved).suggestedFilename()).toBe("Dockerfile");
   ```
 
-- [ ] Run `bash scripts/e2e.sh preview.spec.ts`. **Expected:** `the preview offers neither Copy path nor Download` fails on the two buttons that still exist; the others pass (the new block in the no-kind test passes already, since Task 2 built the menu).
+- [x] Run `bash scripts/e2e.sh preview.spec.ts`. **Expected:** `the preview offers neither Copy path nor Download` fails on the two buttons that still exist; the others pass (the new block in the no-kind test passes already, since Task 2 built the menu).
 
-- [ ] In `frontend/src/components_reusable/file-preview.tsx`: delete the states `downloading`, `downloadError` and `setDownloadError(null)` in the effect, the function `download`, `fileMissing`, the `<div className={styles.previewActions}>` with its two buttons and the error line under it, and the imports that only they used (`useCopy`, `downloadFeedback`). The header comment's last three sentences become:
+- [x] In `frontend/src/components_reusable/file-preview.tsx`: delete the states `downloading`, `downloadError` and `setDownloadError(null)` in the effect, the function `download`, `fileMissing`, the `<div className={styles.previewActions}>` with its two buttons and the error line under it, and the imports that only they used (`useCopy`, `downloadFeedback`). The header comment's last three sentences become:
 
   ```ts
   // preview kind shows "No preview available" without a fetch. A 404 means the
@@ -829,8 +829,8 @@ Task 6 merges the three and is done in the main checkout.
   // row (file-tree.tsx).
   ```
 
-- [ ] In `frontend/src/styles/files.module.css`, delete the rule `.previewActions`.
-- [ ] In `frontend/src/hooks/use-copy.ts`, the header comment becomes:
+- [x] In `frontend/src/styles/files.module.css`, delete the rule `.previewActions`.
+- [x] In `frontend/src/hooks/use-copy.ts`, the header comment becomes:
 
   ```ts
   // Copy text to the clipboard with a short "Copied." confirmation, for the
@@ -838,9 +838,9 @@ Task 6 merges the three and is done in the main checkout.
   // gives no feedback.
   ```
 
-- [ ] In `frontend/src/i18n/en.ts` and `zh.ts`, delete the key `"Copy path"` (it had no other use).
-- [ ] Run `bash scripts/format.sh`, `bash scripts/check.sh`, `bash scripts/e2e.sh preview.spec.ts`. **Expected:** all green. The i18n test that compares the keys of both languages passes because the key is gone from both.
-- [ ] Commit: `feat(files): the preview loses its Copy path and Download buttons`.
+- [x] In `frontend/src/i18n/en.ts` and `zh.ts`, delete the key `"Copy path"` (it had no other use).
+- [x] Run `bash scripts/format.sh`, `bash scripts/check.sh`, `bash scripts/e2e.sh preview.spec.ts`. **Expected:** all green. The i18n test that compares the keys of both languages passes because the key is gone from both.
+- [x] Commit: `feat(files): the preview loses its Copy path and Download buttons`.
 
 ---
 
@@ -856,7 +856,7 @@ Task 6 merges the three and is done in the main checkout.
 
 **Steps:**
 
-- [ ] In `index.html`, in the template `tpl-files-sample`: replace the comment that starts "No file is open until one is chosen" by:
+- [x] In `index.html`, in the template `tpl-files-sample`: replace the comment that starts "No file is open until one is chosen" by:
 
   ```html
       <!-- No file is open until one is chosen, and after Back none is: the tree
@@ -873,7 +873,7 @@ Task 6 merges the three and is done in the main checkout.
            preview is hidden. -->
   ```
 
-- [ ] Wrap the project name row and the tree in the browser region, and add the note to it:
+- [x] Wrap the project name row and the tree in the browser region, and add the note to it:
 
   ```html
       <div class="browser">
@@ -885,7 +885,7 @@ Task 6 merges the three and is done in the main checkout.
 
   Delete the block `<div class="fileactions">…</div>` (the two buttons under the preview).
 
-- [ ] Turn every file row into a row with two buttons. A file row is today one `<button class="filerow indent" data-action="open-file" …>`. It becomes:
+- [x] Turn every file row into a row with two buttons. A file row is today one `<button class="filerow indent" data-action="open-file" …>`. It becomes:
 
   ```html
   <div class="filerow indent" data-parent="references" data-path="references/clinical-studies.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">clinical-studies.pdf</span> <span class="size">2.4 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
@@ -899,7 +899,7 @@ Task 6 merges the three and is done in the main checkout.
 
   It was tried on a copy of the file: it changes all seventeen file rows, the root's `research-notes.md` included, and leaves the two folder rows (`data-action="toggle-folder"`), which stay single buttons.
 
-- [ ] In `styles.css`:
+- [x] In `styles.css`:
 
   `.panel` gets its padding as a property, and the narrow-desktop media query follows it:
 
@@ -1092,7 +1092,7 @@ Task 6 merges the three and is done in the main checkout.
 
   The other rules of that query (the back button, the panel's top padding, the shrinking preview) stay. The rule `.preview-mode .muted.spaced { display: none; }` of the query `(min-width: 768px) and (min-height: 560px) and (max-height: 699px)` stays too: it hides the note of the preview on a short split panel.
 
-- [ ] In `app.js`:
+- [x] In `app.js`:
 
   In the dictionary `ZH`, delete the line `'Copy path': '复制路径',` and add the translations the menu needs, copied from `frontend/src/i18n/zh.ts`: `Rename`, `Delete`, `Actions`, `Copy relative path`, `Copied.`.
 
@@ -1198,8 +1198,8 @@ Task 6 merges the three and is done in the main checkout.
   });
   ```
 
-- [ ] Check by hand in a headless browser (Playwright is installed in the main checkout; `createRequire('/home/nemo/projects/opencode-desk/package.json')('@playwright/test')` loads it): at 1280×800 and 768×650, open `references/clinical-studies.pdf`: the browser and the preview are each half of `#files`, a line runs between them across the panel's width, no button is under the preview, and the page does not scroll as a whole. Open the ⋯ menu of a row: four items in the order above, in English and in Chinese; Escape closes it and the button has focus again; a click elsewhere closes it; Download shows the toast. At 767×650 and 1280×540 the preview stands alone with **Back**, without a line, and the tree is hidden. At 390×844 the same. The console shows no error. Take a screenshot at 1280×800 with the menu open and one at 1280×540, and say where they are.
-- [ ] Commit: `design: the mockup halves its Files panel and gives file rows a menu`.
+- [x] Check by hand in a headless browser (Playwright is installed in the main checkout; `createRequire('/home/nemo/projects/opencode-desk/package.json')('@playwright/test')` loads it): at 1280×800 and 768×650, open `references/clinical-studies.pdf`: the browser and the preview are each half of `#files`, a line runs between them across the panel's width, no button is under the preview, and the page does not scroll as a whole. Open the ⋯ menu of a row: four items in the order above, in English and in Chinese; Escape closes it and the button has focus again; a click elsewhere closes it; Download shows the toast. At 767×650 and 1280×540 the preview stands alone with **Back**, without a line, and the tree is hidden. At 390×844 the same. The console shows no error. Take a screenshot at 1280×800 with the menu open and one at 1280×540, and say where they are.
+- [x] Commit: `design: the mockup halves its Files panel and gives file rows a menu`.
 
 ---
 
@@ -1218,11 +1218,11 @@ Task 6 merges the three and is done in the main checkout.
 
 **Steps:**
 
-- [ ] `ui_design.md`, §2.1, the paragraph that begins "The right panel holds two top-level tabs": replace the sentence from "Inside the Files tab" up to "gives way first." by:
+- [x] `ui_design.md`, §2.1, the paragraph that begins "The right panel holds two top-level tabs": replace the sentence from "Inside the Files tab" up to "gives way first." by:
 
   > Inside the Files tab the panel's body does not scroll as a whole: in a window at least 768 px wide and 560 px high the file browser fills the body and scrolls inside itself until a file is opened, and from then on the browser and the preview are two regions of equal height, divided by a line that runs from one edge of the panel to the other, and each region scrolls inside itself.
 
-- [ ] `ui_design.md`, §4.7, the first paragraph: after "so the tree shows many files at once." add:
+- [x] `ui_design.md`, §4.7, the first paragraph: after "so the tree shows many files at once." add:
 
   > Every row has a menu: rename and delete for a folder; rename, copy relative path, download, and delete for a file. Download returns the original file without opening its preview.
 
@@ -1230,7 +1230,7 @@ Task 6 merges the three and is done in the main checkout.
 
   > In a window at least 768 px wide and 560 px high, a preview open beside the tree takes half of the panel's body and the tree the other half, whatever the length of the tree; a line runs between the two regions from one edge of the panel to the other, and each region scrolls inside itself. Without a preview the tree fills the body and scrolls inside itself.
 
-- [ ] `ui_design.md`, §4.9, the first paragraph: replace "it takes the lower part of the right panel, beside the file browser: the rest of the panel's body, and never less than 240 px." by:
+- [x] `ui_design.md`, §4.9, the first paragraph: replace "it takes the lower part of the right panel, beside the file browser: the rest of the panel's body, and never less than 240 px." by:
 
   > it is the lower half of the right panel's body, beside the file browser, with a line between the two regions.
 
@@ -1242,11 +1242,11 @@ Task 6 merges the three and is done in the main checkout.
 
   > shows "No preview available" and downloads from its row like any other file.
 
-- [ ] `ui_design.md`, §7.1: after "Files are referenced by copying their project-relative path and pasting it into a message." add:
+- [x] `ui_design.md`, §7.1: after "Files are referenced by copying their project-relative path and pasting it into a message." add:
 
   > A file is downloaded from the menu of its row; a folder cannot be downloaded.
 
-- [ ] `usage_scenarios.md`, §9: the **Action** line becomes:
+- [x] `usage_scenarios.md`, §9: the **Action** line becomes:
 
   > - **Action:** Open the file from the Files panel and preview it, or pick Download from its row's menu.
 
@@ -1258,24 +1258,24 @@ Task 6 merges the three and is done in the main checkout.
 
   > In a window at least 768 px wide and 560 px high the panel is then cut in half: the browser above and the preview below, with a line between them, each scrolling inside itself;
 
-- [ ] `concepts.md`, the entry **Preview**: replace "With a file open, the two share the panel in a window at least 768 px wide and 560 px high;" by:
+- [x] `concepts.md`, the entry **Preview**: replace "With a file open, the two share the panel in a window at least 768 px wide and 560 px high;" by:
 
   > With a file open, the two share the panel in a window at least 768 px wide and 560 px high, each taking half;
 
-- [ ] `status.md`, §3: add this decision after the last one (the entry of 2026-12-07 that begins "The file browser and the open file share the Files panel"). Keep the style of the entries around it: one bullet, long lines, links relative.
+- [x] `status.md`, §3: add this decision after the last one (the entry of 2026-12-07 that begins "The file browser and the open file share the Files panel"). Keep the style of the entries around it: one bullet, long lines, links relative.
 
   > - **2026-12-07 — With a file open, the preview and the file browser each take half of the Files panel, and a file downloads from its row's menu.** The owner asked for it on 2026-12-07, after a day with the layout of the night before: the open file was still too small at times, a file should download without opening its preview, the preview and the browser needed a line between them, and the preview's own Copy path and Download buttons were then redundant. In a window at least 768 px wide and 560 px high the Files view is now two regions of equal height once a file is open: the project's name with its actions and the tree above, the preview below, whatever the length of the tree. Before, the tree took its natural height up to half and the preview got the rest, about 40% of the view beside a long list. A line runs between the two regions from one edge of the panel to the other, in the colour of the line under the Files and Status tabs. The menu of a file row gained Download, after Copy relative path and before Delete, and the preview lost its two buttons; Copy relative path was already the same copy. While a download runs a line under the project's name says so, and a failure shows there, where it is always in view, until the next attempt. On a phone the list is hidden while a file is open, so downloading there means going back to the list first. The bounds did not change: under 768 px wide or 560 px high the preview keeps the whole panel with **Back**. Rejected: a divider the user can drag, which costs more to build and was not asked for, and a minimum height for the preview, which the equal halves make unnecessary. The [mockup](../../frontend/design/index.html) shows the same, with a menu on each file row. The design is [of the same day](../superpowers/specs/2026-12-07-files-half-panel-and-row-download-design.md).
 
-- [ ] `docs/superpowers/specs/2026-12-06-conversation-progress-and-files-layout-design.md`: under the title, add a note in the style of the plan of that day:
+- [x] `docs/superpowers/specs/2026-12-06-conversation-progress-and-files-layout-design.md`: under the title, add a note in the style of the plan of that day:
 
   > **Note of 2026-12-07, later the same day.** The layout rule of this design was replaced at the owner's request: with a file open the file browser and the preview each take half of the panel, a line runs between them, and the preview has no buttons of its own because a file downloads from its row's menu. [The design of that change](2026-12-07-files-half-panel-and-row-download-design.md) and [UI design](../../project/ui_design.md#47-files) hold the rule. The text below is kept as it was written.
 
-- [ ] `docs/superpowers/plans/2026-12-06-files-layout.md`: append to the note at its top:
+- [x] `docs/superpowers/plans/2026-12-06-files-layout.md`: append to the note at its top:
 
   > Later on 2026-12-07 the rule changed again, at the owner's request: with a file open the browser and the preview each take half of the view and a line runs between them; [the plan of that change](2026-12-07-files-half-panel-and-row-download.md) holds it.
 
-- [ ] Search the documents for what is now false: `grep -rn "at most half\|240 px\|Copy path\|gives way" docs README.md` must print only the dated notes and the historical records that say so. Fix any other hit.
-- [ ] Commit: `docs: the half panel and download from the row's menu`.
+- [x] Search the documents for what is now false: `grep -rn "at most half\|240 px\|Copy path\|gives way" docs README.md` must print only the dated notes and the historical records that say so. Fix any other hit.
+- [x] Commit: `docs: the half panel and download from the row's menu`.
 
 ---
 
@@ -1285,13 +1285,13 @@ Done in the main checkout, on `feat/files-half-panel`, after each stream passed 
 
 **Steps:**
 
-- [ ] App first, as it is: `git merge --ff-only feat/files-half-app`.
-- [ ] Mockup: `git -C .worktrees/half-mockup rebase feat/files-half-panel`, then `git merge --ff-only feat/files-half-mockup`.
-- [ ] Documents: the same with `feat/files-half-docs`.
-- [ ] `bash scripts/check.sh`. **Expected:** exit 0.
-- [ ] `bash scripts/e2e.sh`. **Expected:** every test passes on both viewports (about eight minutes).
-- [ ] `bash scripts/e2e-visual.sh`, then look at the captures of the Files view with an open file on both viewports, in `test-output/e2e-visual/`: the two halves, the line, no button under the preview.
-- [ ] Hold the mockup to the application's rule with a script in the style of `/tmp/opencode/ui-work/browser/mock-files-sync.mjs`, pointed at `frontend/design/index.html`: the halves are equal, the line spans the panel, no button under the preview, the menu on file rows only.
+- [x] App first, as it is: `git merge --ff-only feat/files-half-app`.
+- [x] Mockup: `git -C .worktrees/half-mockup rebase feat/files-half-panel`, then `git merge --ff-only feat/files-half-mockup`.
+- [x] Documents: the same with `feat/files-half-docs`.
+- [x] `bash scripts/check.sh`. **Expected:** exit 0.
+- [x] `bash scripts/e2e.sh`. **Expected:** every test passes on both viewports (about eight minutes).
+- [x] `bash scripts/e2e-visual.sh`, then look at the captures of the Files view with an open file on both viewports, in `test-output/e2e-visual/`: the two halves, the line, no button under the preview.
+- [x] Hold the mockup to the application's rule with a script in the style of `/tmp/opencode/ui-work/browser/mock-files-sync.mjs`, pointed at `frontend/design/index.html`: the halves are equal, the line spans the panel, no button under the preview, the menu on file rows only.
 - [ ] Fast-forward `dev`, then deploy with `bash /tmp/opencode/deploy/redeploy.sh <commit>` and run the acceptance check, as the earlier changes of this kind did.
 
 ## What proves each of the four requests
