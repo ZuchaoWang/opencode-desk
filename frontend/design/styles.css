@@ -709,10 +709,11 @@ a {
    a line runs between them from one edge of the panel to the other, and
    both halves scroll inside themselves. Narrower or shorter, the preview
    alone replaces the browser, shrinking to fit so its page controls stay in
-   view; without a file the panel scrolls the whole browser there, the
-   project's name included, so a short list keeps the height of its rows and
-   the note follows the list. From 560 to 699 px high the note under the
-   preview is hidden. */
+   view; without a file in a narrow window the panel scrolls the whole
+   browser there, the project's name included, so a short list keeps the
+   height of its rows and the note follows the list; in a short wide
+   window the browser fills the body again, and a long list scrolls in the
+   panel. From 560 to 699 px high the note under the preview is hidden. */
 #files {
   display: flex;
   flex-direction: column;
@@ -721,8 +722,9 @@ a {
 
 /* The browser: the project's name with its actions and the tree. Without a
    file it is the whole body, from 768 px wide and 560 px high; with one, in
-   the split layout, the upper half; narrower or shorter it scrolls in the
-   panel with the whole view. */
+   the split layout, the upper half; narrower it keeps its content's height
+   and scrolls in the panel with the whole view; in a short wide window it
+   fills the body with a short list and runs past it with a long one. */
 .browser {
   display: flex;
   flex: 1 1 auto;
@@ -783,8 +785,9 @@ a {
 }
 
 /* Without an opened file the preview region steps aside; from 768 px wide
-   and 560 px high the tree alone fills the body, narrower or shorter the
-   panel scrolls the whole view. */
+   and 560 px high the tree alone fills the body; in a window under that
+   the panel scrolls the whole view — in a short wide one the region fills
+   the body first, and a long list scrolls. */
 .right:not(.preview-mode) .previewarea { display: none; }
 
 /* The line shows only in the split layout with a file open. */
@@ -1363,11 +1366,14 @@ a {
    do: a window under browser zoom can be a fraction of a pixel wide or
    high. */
 @media (max-width: 767.98px), (max-height: 559.98px) {
-  /* Without a file the panel scrolls the whole view, as the application's
-     does: the browser takes only the height of its content and the tree is
-     no scroll box of its own, so a short list keeps the height of its rows
-     and the note follows the list. From 768 px wide and 560 px high the
-     tree fills the body and scrolls inside itself, as before. */
+  /* Without a file, in a window under 768 px wide, the panel scrolls the
+     whole view, as the application's does: the browser takes only the
+     height of its content and the tree is no scroll box of its own, so a
+     short list keeps the height of its rows and the note follows the
+     list. From 768 px wide and 560 px high the tree fills the body and
+     scrolls inside itself, as before; in a window at least 768 px wide and
+     under 560 px high the region grows again, as the rule after this
+     block sets. */
   .right:not(.preview-mode) .browser {
     flex: 0 0 auto;
   }
@@ -1428,6 +1434,18 @@ a {
   .preview-mode .preview-fallback {
     flex: 0 1 auto;
     min-height: 0;
+  }
+}
+
+/* A window at least 768 px wide and under 560 px high: the application's
+   browser region grows to fill the body there while the list is short and
+   runs past it with a long one. Nothing the eye sees depends on the
+   region's height — it has no background and no border, and the note
+   follows the rows — but the mockup is measured against the application,
+   so it grows as the application does. */
+@media (min-width: 768px) and (max-height: 559.98px) {
+  .right:not(.preview-mode) .browser {
+    flex: 1 0 auto;
   }
 }
 
