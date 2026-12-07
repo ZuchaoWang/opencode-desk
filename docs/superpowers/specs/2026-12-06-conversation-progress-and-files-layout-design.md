@@ -1,5 +1,7 @@
 # Conversation progress and Files layout: design
 
+> **Note of 2026-12-07, later the same day.** The layout rule of this design was replaced at the owner's request: with a file open the file browser and the preview each take half of the panel, a line runs between them, and the preview has no buttons of its own because a file downloads from its row's menu. [The design of that change](2026-12-07-files-half-panel-and-row-download-design.md) and [UI design](../../project/ui_design.md#47-files) hold the rule. The text below is kept as it was written.
+
 Short design for the changes requested on 2026-12-06 after using the deployed Desk: a lost-looking prompt, no visible progress during a turn, hidden reasoning, a Files view that shows few files and hides the open file, PDF page buttons below the fold, and no activity times in the Status panel. It is carried by three plans:
 
 - [Read every page of a conversation](../plans/2026-12-06-message-pages.md)
