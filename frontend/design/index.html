@@ -156,41 +156,48 @@
 
   <!-- Sample file tree and preview for the seeded project. -->
   <template id="tpl-files-sample">
-    <div class="foldertitle">
-      <span>▱ &nbsp; Diabetes research</span>
-      <button type="button" class="upload" data-action="upload">↑ <span data-i18n="Upload">Upload</span></button>
-      <input type="file" id="upload" multiple hidden>
+    <div class="browser">
+      <div class="foldertitle">
+        <span>▱ &nbsp; Diabetes research</span>
+        <button type="button" class="upload" data-action="upload">↑ <span data-i18n="Upload">Upload</span></button>
+        <input type="file" id="upload" multiple hidden>
+      </div>
+      <!-- No file is open until one is chosen, and after Back none is: the tree
+           then fills the panel body alone. From 768 px wide and 560 px high (a
+           fraction of a pixel under either bound counts as under it) the body
+           is cut in half, which does not scroll as a whole: the browser — the
+           project's name with its actions and the tree — is the upper half and
+           the opened file the lower half, whatever the length of the tree, a
+           line runs between them from one edge of the panel to the other, and
+           both halves scroll inside themselves. Each file row has the app's
+           menu; the preview has no buttons of its own. Narrower or shorter,
+           the preview alone replaces the browser, shrinking to fit so its page
+           controls stay in view. From 560 to 699 px high the note under the
+           preview is hidden. -->
+      <div class="tree">
+        <button type="button" class="filerow" data-action="toggle-folder" data-folder="references" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
+        <div class="filerow indent" data-parent="references" data-path="references/clinical-studies.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">clinical-studies.pdf</span> <span class="size">2.4 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/evidence.csv"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">evidence.csv</span> <span class="size">48 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/glp1-outcomes.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">glp1-outcomes.pdf</span> <span class="size">1.9 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/sglt2-meta-analysis.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">sglt2-meta-analysis.pdf</span> <span class="size">3.1 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/closed-loop-trials.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">closed-loop-trials.pdf</span> <span class="size">2.7 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/islet-transplantation.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">islet-transplantation.pdf</span> <span class="size">1.2 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/incretin-review.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">incretin-review.md</span> <span class="size">36 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/study-register.csv"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">study-register.csv</span> <span class="size">22 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/search-log.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">search-log.md</span> <span class="size">9 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="references" data-path="references/multi-centre-randomised-trial-of-continuous-glucose-monitoring-in-adults-with-type-2-diabetes.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">multi-centre-randomised-trial-of-continuous-glucose-monitoring-in-adults-with-type-2-diabetes.pdf</span> <span class="size">4.6 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <button type="button" class="filerow" data-action="toggle-folder" data-folder="output" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; output</button>
+        <div class="filerow indent" data-parent="output" data-path="output/diabetes_review.pptx"><button type="button" class="filerowmain" data-action="open-file">▧ &nbsp; <span class="filename">diabetes_review.pptx</span> <span class="size">1.8 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="output" data-path="output/references.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">references.md</span> <span class="size">12 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="output" data-path="output/slides-outline.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">slides-outline.md</span> <span class="size">7 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="output" data-path="output/speaker-notes.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">speaker-notes.md</span> <span class="size">18 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="output" data-path="output/figure-1.png"><button type="button" class="filerowmain" data-action="open-file">▧ &nbsp; <span class="filename">figure-1.png</span> <span class="size">240 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="output" data-path="output/data-summary.csv"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">data-summary.csv</span> <span class="size">31 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow" data-path="research-notes.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">research-notes.md</span> <span class="size">8 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+      </div>
+      <p class="muted spaced" data-i18n="Local version history is saved automatically.">Local version history is saved automatically.</p>
     </div>
-    <!-- No file is open until one is chosen, and after Back none is: the tree
-         then fills the panel body alone. From 768 px wide and 560 px high (a
-         fraction of a pixel under either bound counts as under it) the tree
-         and the opened file share the body, which does not scroll as a whole:
-         the tree takes at most half beside the file and gives way first when
-         the file would keep less than the 240 px its area keeps; both regions
-         scroll inside themselves. Narrower or shorter, the preview alone
-         replaces the tree, shrinking to fit so its page controls stay in
-         view. From 560 to 699 px high the note under the preview is hidden. -->
-    <div class="tree">
-      <button type="button" class="filerow" data-action="toggle-folder" data-folder="references" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/clinical-studies.pdf">▤ &nbsp; clinical-studies.pdf <span class="size">2.4 MB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/evidence.csv">▤ &nbsp; evidence.csv <span class="size">48 KB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/glp1-outcomes.pdf">▤ &nbsp; glp1-outcomes.pdf <span class="size">1.9 MB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/sglt2-meta-analysis.pdf">▤ &nbsp; sglt2-meta-analysis.pdf <span class="size">3.1 MB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/closed-loop-trials.pdf">▤ &nbsp; closed-loop-trials.pdf <span class="size">2.7 MB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/islet-transplantation.pdf">▤ &nbsp; islet-transplantation.pdf <span class="size">1.2 MB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/incretin-review.md">▤ &nbsp; incretin-review.md <span class="size">36 KB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/study-register.csv">▤ &nbsp; study-register.csv <span class="size">22 KB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/search-log.md">▤ &nbsp; search-log.md <span class="size">9 KB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="references" data-path="references/multi-centre-randomised-trial-of-continuous-glucose-monitoring-in-adults-with-type-2-diabetes.pdf">▤ &nbsp; multi-centre-randomised-trial-of-continuous-glucose-monitoring-in-adults-with-type-2-diabetes.pdf <span class="size">4.6 MB</span></button>
-      <button type="button" class="filerow" data-action="toggle-folder" data-folder="output" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; output</button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/diabetes_review.pptx">▧ &nbsp; diabetes_review.pptx <span class="size">1.8 MB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/references.md">▤ &nbsp; references.md <span class="size">12 KB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/slides-outline.md">▤ &nbsp; slides-outline.md <span class="size">7 KB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/speaker-notes.md">▤ &nbsp; speaker-notes.md <span class="size">18 KB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/figure-1.png">▧ &nbsp; figure-1.png <span class="size">240 KB</span></button>
-      <button type="button" class="filerow indent" data-action="open-file" data-parent="output" data-path="output/data-summary.csv">▤ &nbsp; data-summary.csv <span class="size">31 KB</span></button>
-      <button type="button" class="filerow" data-action="open-file" data-path="research-notes.md">▤ &nbsp; research-notes.md <span class="size">8 KB</span></button>
-    </div>
+    <div class="splitline" aria-hidden="true"></div>
     <div class="previewarea">
     <div class="small tight" data-i18n="File preview">File preview</div>
     <div class="preview">
@@ -219,10 +226,6 @@
         </div>
       </div>
       <div class="preview-fallback hidden" data-preview-fallback></div>
-    </div>
-    <div class="fileactions">
-      <button type="button" data-action="copy-path">⧉ <span data-i18n="Copy path">Copy path</span></button>
-      <button type="button" data-action="download">↓ <span data-i18n="Download">Download</span></button>
     </div>
     <p class="muted spaced" data-i18n="Local version history is saved automatically.">Local version history is saved automatically.</p>
     </div>

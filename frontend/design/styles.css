@@ -666,10 +666,13 @@ a {
 }
 
 .panel {
+  /* The padding is a custom property too: the line between the browser and
+     the preview is carried through it to both edges of the panel. */
+  --pad: 18px;
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 18px;
+  padding: var(--pad);
 }
 
 .foldertitle {
@@ -689,18 +692,29 @@ a {
   font-size: 12px;
 }
 
-/* No file is open until one is chosen, and after Back none is: the tree then
-   fills the panel body alone. From 768 px wide and 560 px high the tree and
-   the opened file share the body, which does not scroll as a whole: the tree
-   takes at most half beside the file and gives way first when the file would
-   keep less than the 240 px its area keeps; both regions scroll inside
-   themselves. Narrower or shorter, the preview alone replaces the tree,
-   shrinking to fit so its page controls stay in view. From 560 to 699 px high
-   the note under the preview is hidden. */
+/* No file is open until one is chosen, and after Back none is: the browser
+   then fills the panel body alone. From 768 px wide and 560 px high (a
+   fraction of a pixel under either bound counts as under it) the body is
+   cut in half, which does not scroll as a whole: the browser — the
+   project's name with its actions and the tree — is the upper half and the
+   opened file the lower half, whatever the length of the tree, a line runs
+   between them from one edge of the panel to the other, and both halves
+   scroll inside themselves. Narrower or shorter, the preview alone replaces
+   the browser, shrinking to fit so its page controls stay in view. From 560
+   to 699 px high the note under the preview is hidden. */
 #files {
   display: flex;
   flex-direction: column;
   overflow: auto;
+}
+
+/* The browser: the project's name with its actions and the tree. Without a
+   file it is the whole body; with one, in the split layout, the upper half. */
+.browser {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
 }
 
 #files .foldertitle {
@@ -708,40 +722,104 @@ a {
 }
 
 .tree {
-  flex: 0 1 auto;
-  max-height: 50%;
+  flex: 1 1 auto;
+  min-height: 0;
   overflow: auto;
   margin: 12px 0 16px;
 }
 
+.preview-mode .tree {
+  margin-bottom: 8px;
+}
+
+.preview-mode .browser > .muted.spaced {
+  display: none;
+}
+
+/* With a file open the body is cut in half: the browser and the preview
+   each take exactly half, whatever the length of the tree, and each
+   scrolls inside itself. */
+.preview-mode .browser {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
 .previewarea {
   flex: 1 1 0;
-  min-height: 240px;
+  min-height: 0;
   display: flex;
   flex-direction: column;
+}
+
+/* The line between the two regions: an element of its own, one pixel high,
+   carried through the panel's padding to both edges of the panel. The
+   regions carry no border and no padding of their own: the browser adds
+   those to a region's share, and the halves would differ by them. The
+   space around the line is the tree's margin above it and the label's
+   below. */
+.preview-mode .splitline {
+  display: block;
+  flex: none;
+  height: 1px;
+  margin: 0 calc(-1 * var(--pad));
+  background: var(--line);
+}
+
+.preview-mode .previewarea > .small.tight {
+  margin-top: 8px;
 }
 
 /* In both layouts, without an opened file the tree alone fills the body. */
 .right:not(.preview-mode) .previewarea { display: none; }
 
-.right:not(.preview-mode) .tree {
-  flex: 1 1 auto;
-  max-height: none;
-  min-height: 0;
-}
+/* The line shows only in the split layout with a file open. */
+.splitline { display: none; }
 
 .filerow {
   display: flex;
   align-items: center;
-  gap: 8px;
   width: 100%;
   min-height: 30px;
-  padding: 4px 6px;
-  text-align: left;
+  padding: 0 6px;
   border-radius: 6px;
   font-size: 12px;
   line-height: 20px;
   white-space: nowrap;
+}
+
+.filerow:hover {
+  background: var(--bg-soft);
+}
+
+.filerowmain {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+  text-align: left;
+}
+
+.filerowmain:hover,
+.rowmenubtn:hover {
+  background: none;
+}
+
+/* The row's menu button, the application's ⋯: a button of its own, so it
+   never opens the file. */
+.rowmenubtn {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.rowmenubtn:hover {
+  color: var(--ink);
 }
 
 .filerow .filename {
@@ -952,19 +1030,30 @@ a {
   letter-spacing: 1px;
 }
 
-.fileactions {
-  display: flex;
-  gap: 6px;
-  margin-top: 10px;
+/* The menu of a file row: fixed, so the tree's scroll area does not cut it;
+   its place is set when it opens (app.js). */
+.rowmenu {
+  position: fixed;
+  z-index: 20;
+  min-width: 150px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  box-shadow: 0 6px 20px rgb(38 52 46 / 0.12);
 }
 
-.fileactions button {
-  flex: 1;
-  border: 1px solid #dce4dc;
-  border-radius: 7px;
-  padding: 7px;
-  font-size: 11px;
-  background: #fff;
+.rowmenuitem {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: 5px;
+  font-size: 12px;
+  text-align: left;
+}
+
+.rowmenuitem.danger {
+  color: #a33d31;
 }
 
 .statusbox {
@@ -1249,8 +1338,8 @@ a {
   .app { grid-template-columns: 220px minmax(0, 1fr) 295px; }
   .app.page-mode { grid-template-columns: 220px minmax(0, 1fr); }
   .scroll { padding: 25px 22px; }
-  .righthead,
-  .panel { padding-left: 13px; padding-right: 13px; }
+  .panel { --pad: 13px; }
+  .righthead { padding-left: 13px; padding-right: 13px; }
 }
 
 /* Beside a browser, a window under 560 px high would leave the preview
@@ -1259,11 +1348,14 @@ a {
    do: a window under browser zoom can be a fraction of a pixel wide or
    high. */
 @media (max-width: 767.98px), (max-height: 559.98px) {
-  /* The two actions under the preview stay, as they do in the app. */
-  .preview-mode .foldertitle,
-  .preview-mode .tree,
-  .preview-mode .small.tight,
-  .preview-mode .muted.spaced {
+  .preview-mode .browser,
+  .preview-mode .previewarea > .small.tight,
+  .preview-mode .previewarea > .muted.spaced {
+    display: none;
+  }
+
+  /* No line where the preview stands alone. */
+  .preview-mode .splitline {
     display: none;
   }
 

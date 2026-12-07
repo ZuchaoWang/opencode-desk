@@ -132,7 +132,11 @@
     'Chat': '对话',
     'Home': '主页',
     'Upload': '上传',
-    'Copy path': '复制路径',
+    'Rename': '重命名',
+    'Delete': '删除',
+    'Actions': '操作',
+    'Copy relative path': '复制相对路径',
+    'Copied.': '已复制。',
     'Download': '下载',
     'File preview': '文件预览',
     'Local version history is saved automatically.': '本地版本历史会自动保存。',
@@ -508,6 +512,7 @@
   // --- files and status panel ---
 
   function renderFiles() {
+    closeRowMenu();
     const files = $('#files');
     files.replaceChildren();
 
@@ -518,18 +523,6 @@
     if (view.project && view.project.id === SAMPLE_PROJECT_ID) {
       files.append(template('tpl-files-sample'));
       applyLanguage(files);
-      // A file's name stays on one line and is cut off with an ellipsis, so
-      // that a long name does not make its row taller.
-      files.querySelectorAll('.filerow[data-path]').forEach((row) => {
-        const text = [...row.childNodes].find(
-          (node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
-        );
-        if (!text) return;
-        const [icon, ...name] = text.textContent.split('\u00a0 ');
-        const holder = document.createDocumentFragment();
-        holder.append(`${icon}\u00a0 `, el('span', 'filename', name.join('\u00a0 ').trim()));
-        text.replaceWith(holder);
-      });
       slide = 1;
       const label = files.querySelector('[data-slide]');
       if (label) label.textContent = slideLabel();
@@ -810,6 +803,56 @@
     toast(t('Execution stopped — demo'));
   }
 
+  // --- the menu of a file row ---
+
+  let rowMenu = null;
+
+  function closeRowMenu() {
+    if (!rowMenu) return;
+    rowMenu.menu.remove();
+    rowMenu.button.setAttribute('aria-expanded', 'false');
+    rowMenu = null;
+  }
+
+  // The application's menu: rename, copy relative path and download for a
+  // file, delete for both. Rename and delete only say so: the mockup changes
+  // no files.
+  function openRowMenu(button) {
+    closeRowMenu();
+    const path = button.closest('.filerow')?.dataset.path ?? '';
+    const menu = el('div', 'rowmenu');
+    menu.setAttribute('role', 'menu');
+    for (const [action, label, danger] of [
+      ['rename-entry', 'Rename', false],
+      ['copy-relative-path', 'Copy relative path', false],
+      ['download', 'Download', false],
+      ['delete-entry', 'Delete', true],
+    ]) {
+      const item = el('button', danger ? 'rowmenuitem danger' : 'rowmenuitem', t(label));
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.dataset.action = action;
+      item.dataset.path = path;
+      menu.append(item);
+    }
+    document.body.append(menu);
+    // Under the button, right edges together and inside the window; above
+    // the button when the window ends below it.
+    const box = button.getBoundingClientRect();
+    const { width, height } = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(box.right - width, window.innerWidth - width - 8))}px`;
+    menu.style.top = `${box.bottom + height + 8 > window.innerHeight ? box.top - height - 4 : box.bottom + 4}px`;
+    button.setAttribute('aria-expanded', 'true');
+    rowMenu = { menu, button };
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !rowMenu) return;
+    const button = rowMenu.button;
+    closeRowMenu();
+    button.focus();
+  });
+
   // --- delegated actions ---
 
   const actions = {
@@ -824,9 +867,16 @@
     'panel-status': showStatus,
     stop: stopRun,
     upload: () => $('#upload')?.click(),
-    download: () => toast(`${t('Download')} — ${currentPath.split('/').pop()}`),
+    'row-menu': (node) => openRowMenu(node),
+    download: (node) => {
+      const path = node.dataset.path ?? currentPath;
+      toast(`${t('Download')} — ${path.split('/').pop()}`);
+    },
+    'copy-relative-path': (node) => copyPath(node.dataset.path ?? currentPath),
+    'rename-entry': () => toast(`${t('Rename')} — demo`),
+    'delete-entry': () => toast(`${t('Delete')} — demo`),
     'preview-file': (node) => openSelected(node.dataset.path ?? currentPath),
-    'open-file': (node) => openSelected(node.dataset.path),
+    'open-file': (node) => openSelected(node.closest('.filerow')?.dataset.path),
     'toggle-folder': (node) => toggleFolder(node.dataset.folder, node),
     'toggle-reasoning': (node) => {
       const block = node.closest('[data-reasoning]');
@@ -837,7 +887,6 @@
     'slide-next': () => moveSlide(1),
     'page-prev': () => movePage(-1),
     'page-next': () => movePage(1),
-    'copy-path': () => copyPath(currentPath),
   };
 
   function openSelected(path) {
@@ -947,7 +996,7 @@
   async function copyPath(path) {
     try {
       await navigator.clipboard.writeText(path);
-      toast(`${t('Copy path')}: ${path}`);
+      toast(`${t('Copied.')} ${path}`);
     } catch {
       toast(path);
     }
@@ -955,10 +1004,17 @@
 
   document.addEventListener('click', (event) => {
     const trigger = event.target.closest('[data-action]');
-    if (!trigger) return;
+    // A click anywhere else closes the menu of a file row.
+    if (!trigger) {
+      closeRowMenu();
+      return;
+    }
     const action = actions[trigger.dataset.action];
     if (!action) return;
     event.preventDefault();
+    // An item runs its action and the menu goes with it; the button that
+    // opens a menu has opened its own.
+    if (trigger.dataset.action !== 'row-menu') closeRowMenu();
     action(trigger);
   });
 
