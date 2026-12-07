@@ -44,7 +44,7 @@ Where the download's state shows. A line at the end of the tree, where "Copied."
 ## Decisions
 
 - The Files view has two regions. The browser region holds the project name row, the upload error, the download state and the tree; the preview region holds the label, the preview box and the note. With a file open in the split layout each region takes exactly half of the view's height; without a file the browser region fills the view.
-- The line is the preview region's top border, 1 px in the panel's line colour, from one edge of the panel to the other, like the line under the Files and Status tabs. The panel's padding becomes a custom property so that the Files view can reach the edges.
+- The line is an element of its own between the two regions, 1 px high, in the panel's line colour, from one edge of the panel to the other, like the line under the Files and Status tabs. Neither region carries a border or padding of its own: the browser would add them to that region's share, and the halves would differ. The panel's padding becomes a custom property so that the Files view can reach the edges.
 - The bounds do not change. The two regions share the panel only from 768 px wide and 560 px high; in a narrower or shorter window the preview has the panel to itself with **Back**, and from 560 to 699 px high the note is hidden.
 - The menu of a file row gains Download, after Copy relative path and before Delete, for files only. It uses the fetch the preview used and hands the browser the file under its name. While a download runs, a line under the project name says "Downloading…"; when one fails, that line holds the sentence the preview showed, and it goes at the next attempt. A rejected token ends the session, as everywhere else.
 - The preview loses its row of actions in both layouts. The menu's Copy relative path stays the way to copy a path. On a phone the list is hidden while a file is open, so downloading there means going back to the list first.
@@ -57,3 +57,7 @@ Where the download's state shows. A line at the end of the tree, where "Copied."
 - The distance between the end of the tree's scroll area and the line, and between the line and the label.
 - The sizes a page test measures to show that the halves are equal and the line reaches both edges.
 - How the mockup opens and closes the row's menu.
+
+## Correction of 2026-12-07, during the build
+
+The line was first written down as the preview region's top border, with the space below it as that region's padding. Chromium adds a region's own border and padding on top of its share, so the preview region came out 9 px taller than the browser. The line is an element between the two plain regions instead, as the decision above now says, and each region is exactly half.

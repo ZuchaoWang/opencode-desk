@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Note of execution, 2026-12-07.** The plan is kept as it was written. Three of its statements were corrected while it was carried out. (1) The line is an element of its own between the two regions, and neither region carries a border or padding: as Tasks 1 and 4 first describe it, the preview region came out 9 px taller than the browser. (2) In the mockup the `open-file` action reads the path from the row, where the new markup puts it, and the browser needs `flex: 1 1 0` beside the preview. (3) The file does not keep 140 px at 560 px high: it has about 137 px there once the preview's buttons are gone, against 140 before, and from 600 px up it has more than before. The page test asserts the frame of the file instead.
+
 **Goal:** In a window at least 768 px wide and 560 px high, an open file takes half of the Files panel, with a line between it and the file browser. The menu of a file row gets **Download**, so a file downloads without opening its preview. The preview loses its **Copy path** and **Download** buttons. The mockup and the documents say and show the same.
 
 **Design:** [the design of 2026-12-07](../specs/2026-12-07-files-half-panel-and-row-download-design.md), approved by the owner. Read it first; this plan only names files, code and tests.
