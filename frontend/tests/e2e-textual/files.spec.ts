@@ -319,25 +319,73 @@ test.describe("the file browser", () => {
     // body's top edge is in view at every scroll position, and the list
     // cannot show through it. The line that sticks is the box that wraps
     // the line of text and covers the strip above it; without it, the line
-    // of text is all there is.
-    async function linePlace(page: Page): Promise<{ inside: boolean; flush: boolean } | null> {
-      return page.evaluate(() => {
+    // of text is all there is, and `box` is null. `flowTop` is the box's
+    // top edge in the panel, measured unscrolled: once the box is stuck it
+    // no longer follows the scroll, so its bottom edge is measured against
+    // the tree in the scroll's own coordinates through it.
+    async function linePlace(
+      page: Page,
+      flowTop?: number,
+    ): Promise<{
+      inside: boolean;
+      flush: boolean;
+      box: {
+        flowTop: number;
+        belowText: number;
+        treeGap: number;
+        panelColour: boolean;
+      } | null;
+    } | null> {
+      return page.evaluate((top) => {
         const body = document.getElementById("side-panel-body");
-        const line = document.querySelector(
-          '[class*="treeSection"] [class*="stateLine"], [class*="treeSection"] [role="status"], [class*="treeSection"] [role="alert"]',
-        );
+        const wrapped = document.querySelector('[class*="treeSection"] [class*="stateLine"]');
+        const line =
+          wrapped ??
+          document.querySelector(
+            '[class*="treeSection"] [role="status"], [class*="treeSection"] [role="alert"]',
+          );
         if (body === null || line === null) return null;
         const panel = body.getBoundingClientRect();
-        const box = line.getBoundingClientRect();
+        const lineBox = line.getBoundingClientRect();
+        let box: {
+          flowTop: number;
+          belowText: number;
+          treeGap: number;
+          panelColour: boolean;
+        } | null = null;
+        if (wrapped !== null) {
+          const text = wrapped.firstElementChild;
+          const tree = document.querySelector('[class*="treeScroll"]');
+          if (text !== null && tree !== null) {
+            const textBox = text.getBoundingClientRect();
+            const treeBox = tree.getBoundingClientRect();
+            const slot = document.querySelector('[class*="panelSlot"]');
+            const colour = getComputedStyle(wrapped).backgroundColor;
+            box = {
+              flowTop: top ?? lineBox.top - panel.top,
+              belowText: lineBox.bottom - textBox.bottom,
+              treeGap:
+                top === undefined
+                  ? treeBox.top - lineBox.bottom
+                  : treeBox.top - panel.top + body.scrollTop - (top + lineBox.height),
+              panelColour:
+                slot !== null &&
+                colour === getComputedStyle(slot).backgroundColor &&
+                colour !== "transparent" &&
+                colour !== "rgba(0, 0, 0, 0)",
+            };
+          }
+        }
         return {
           inside:
-            box.top >= panel.top - 1 &&
-            box.left >= panel.left - 1 &&
-            box.right <= panel.right + 1 &&
-            box.bottom <= panel.bottom + 1,
-          flush: Math.abs(box.top - panel.top) <= 1,
+            lineBox.top >= panel.top - 1 &&
+            lineBox.left >= panel.left - 1 &&
+            lineBox.right <= panel.right + 1 &&
+            lineBox.bottom <= panel.bottom + 1,
+          flush: Math.abs(lineBox.top - panel.top) <= 1,
+          box,
         };
-      });
+      }, flowTop);
     }
 
     // The two layouts where the panel's body scrolls the whole Files view —
@@ -410,6 +458,24 @@ test.describe("the file browser", () => {
         expect(await where(page)).toBe(true);
         await page.unroute(rawDownload);
 
+        // In flow the box ends where the tree begins, covers the margin
+        // under the text, and is opaque in the panel's colour; its top edge
+        // in the panel is where the stick begins, kept for the stuck
+        // measurements below.
+        const flow = await linePlace(page);
+        if (flow === null) throw new Error("the line had no box");
+        if (flow.box !== null) {
+          expect(
+            flow.box.belowText,
+            "the box covers the margin under the text",
+          ).toBeGreaterThanOrEqual(10);
+          expect(
+            Math.abs(flow.box.treeGap),
+            "the box ends where the tree begins",
+          ).toBeLessThanOrEqual(1);
+          expect(flow.box.panelColour, "the list does not show through the box").toBe(true);
+        }
+
         // 2. Scrolled to the end, the panel scrolls the whole view, and the
         //    lines stay at its top while the list runs under them.
         await page.evaluate(() => {
@@ -443,10 +509,22 @@ test.describe("the file browser", () => {
         });
         await page.getByRole("menuitem", { name: "Download" }).click();
         await expect(running).toBeVisible();
-        const place = await linePlace(page);
+        const place =
+          flow.box !== null ? await linePlace(page, flow.box.flowTop) : await linePlace(page);
         if (place === null) throw new Error("the running line had no box");
         expect(place.inside, "the running line inside the panel body").toBe(true);
         expect(place.flush, "the running line flush with the body's top").toBe(true);
+        if (place.box !== null) {
+          expect(
+            place.box.belowText,
+            "the stuck box covers the margin under the text",
+          ).toBeGreaterThanOrEqual(10);
+          expect(
+            Math.abs(place.box.treeGap),
+            "the stuck box covers no row of the tree",
+          ).toBeLessThanOrEqual(1);
+          expect(place.box.panelColour, "the list does not show through the box").toBe(true);
+        }
         const rowIs = await last.boundingBox();
         if (rowIs === null) throw new Error("the last row had no box");
         expect(Math.abs(rowIs.y - rowWas.y), "the picked row holds its place").toBeLessThanOrEqual(
@@ -455,10 +533,22 @@ test.describe("the file browser", () => {
         await expect(page).toHaveURL(address);
         release();
         await expect(failed).toHaveText("Could not download. Try again.");
-        const failedPlace = await linePlace(page);
+        const failedPlace =
+          flow.box !== null ? await linePlace(page, flow.box.flowTop) : await linePlace(page);
         if (failedPlace === null) throw new Error("the failure line had no box");
         expect(failedPlace.inside, "the failure line inside the panel body").toBe(true);
         expect(failedPlace.flush, "the failure line flush with the body's top").toBe(true);
+        if (failedPlace.box !== null) {
+          expect(
+            failedPlace.box.belowText,
+            "the stuck box covers the margin under the text",
+          ).toBeGreaterThanOrEqual(10);
+          expect(
+            Math.abs(failedPlace.box.treeGap),
+            "the stuck box covers no row of the tree",
+          ).toBeLessThanOrEqual(1);
+          expect(failedPlace.box.panelColour, "the list does not show through the box").toBe(true);
+        }
         await page.unroute(rawDownload);
       } finally {
         await Promise.allSettled(fillers.map((name) => rm(join(dir, name))));

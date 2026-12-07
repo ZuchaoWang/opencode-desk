@@ -398,13 +398,17 @@
   /* Chromium brings a sticky box to rest a padding's width inside the scroll
      box, so the line is pulled up by the panel's padding. Its top padding
      takes the place of the title's margin and the region's gap: the text
-     stays where it was, and the box covers the strip above it. */
+     stays where it was, and the box covers the strip above it. Its bottom
+     padding takes the place of the region's gap: the box covers the line's
+     own margin under the text too, and ends where the tree begins. */
   .files:not([data-preview-open]) .stateLine {
     position: sticky;
     top: calc(-1 * var(--panel-pad));
     z-index: 1;
     margin-top: -14px;
+    margin-bottom: -4px;
     padding-top: 14px;
+    padding-bottom: 4px;
     background: var(--desk-bg-panel);
   }
 }
