@@ -39,10 +39,11 @@ body {
 }
 
 /* A magnified page pans the visual viewport on a one-finger drag, and that
-   pan is the reader's. `none` above would take it away, so a zoomed page
-   gets it back. The touch guard reads the same state. */
+   pan is the reader's. `none` on the root and `contain` on each scroll area
+   would take it away, so a zoomed page hands the scroll chain back to the
+   document. The touch guard reads the same state and stands down. */
 html[data-zoomed],
-body[data-zoomed] {
+html[data-zoomed] * {
   overscroll-behavior: auto;
 }
 
