@@ -40,55 +40,55 @@ function verticalOverflow(node: HTMLElement): boolean {
   return overflowY === "auto" || overflowY === "scroll";
 }
 
-export function installTouchGuard(): void {
-  document.addEventListener(
-    "touchstart",
-    (event) => {
-      // A second finger is a pinch or a gesture the page does not own.
-      if (event.touches.length !== 1) {
-        gesture = null;
-        return;
-      }
-      const touch = event.touches[0];
-      if (touch === undefined) {
-        gesture = null;
-        return;
-      }
-      gesture = {
-        scroller: verticalScroller(event.target),
-        startX: touch.clientX,
-        startY: touch.clientY,
-        lastY: touch.clientY,
-      };
-    },
-    { passive: true },
-  );
+export function installTouchGuard(): () => void {
+  const onStart = (event: TouchEvent) => {
+    // A second finger is a pinch or a gesture the page does not own.
+    if (event.touches.length !== 1) {
+      gesture = null;
+      return;
+    }
+    const touch = event.touches[0];
+    if (touch === undefined) {
+      gesture = null;
+      return;
+    }
+    gesture = {
+      scroller: verticalScroller(event.target),
+      startX: touch.clientX,
+      startY: touch.clientY,
+      lastY: touch.clientY,
+    };
+  };
 
-  document.addEventListener(
-    "touchmove",
-    (event) => {
-      if (gesture === null || event.touches.length !== 1 || !event.cancelable) return;
-      const touch = event.touches[0];
-      if (touch === undefined) return;
-      const dy = touch.clientY - gesture.lastY;
-      gesture.lastY = touch.clientY;
+  const onMove = (event: TouchEvent) => {
+    if (gesture === null || event.touches.length !== 1 || !event.cancelable) return;
+    const touch = event.touches[0];
+    if (touch === undefined) return;
+    const dy = touch.clientY - gesture.lastY;
+    gesture.lastY = touch.clientY;
 
-      // Mostly horizontal: a horizontal scroll area or the back swipe, neither
-      // of which moves the page vertically.
-      if (Math.abs(touch.clientX - gesture.startX) > Math.abs(touch.clientY - gesture.startY))
-        return;
+    // Mostly horizontal: a horizontal scroll area or the back swipe, neither
+    // of which moves the page vertically.
+    if (Math.abs(touch.clientX - gesture.startX) > Math.abs(touch.clientY - gesture.startY)) return;
 
-      const scroller = gesture.scroller;
-      if (scroller === null || !verticalOverflow(scroller)) {
-        // Nothing under the finger scrolls this way: the page would move.
-        event.preventDefault();
-        return;
-      }
+    const scroller = gesture.scroller;
+    if (scroller === null || !verticalOverflow(scroller)) {
+      // Nothing under the finger scrolls this way: the page would move.
+      event.preventDefault();
+      return;
+    }
 
-      const atTop = scroller.scrollTop <= 0;
-      const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
-      if ((atTop && dy > 0) || (atEnd && dy < 0)) event.preventDefault();
-    },
-    { passive: false },
-  );
+    const atTop = scroller.scrollTop <= 0;
+    const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 1;
+    if ((atTop && dy > 0) || (atEnd && dy < 0)) event.preventDefault();
+  };
+
+  document.addEventListener("touchstart", onStart, { passive: true });
+  document.addEventListener("touchmove", onMove, { passive: false });
+
+  return () => {
+    gesture = null;
+    document.removeEventListener("touchstart", onStart);
+    document.removeEventListener("touchmove", onMove);
+  };
 }

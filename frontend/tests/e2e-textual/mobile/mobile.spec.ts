@@ -255,6 +255,50 @@ test.describe("mobile", () => {
     ).toBe(true);
   });
 
+  test("the login page keeps its own scrolling on a short window", async ({ page }) => {
+    const env = await deskEnv();
+    await page.setViewportSize({ width: 390, height: 240 });
+    await page.goto(`${env.baseUrl}#/login`);
+    await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+
+    const state = await page.evaluate(() => {
+      const doc = document.scrollingElement;
+      const form = document.querySelector("form");
+      if (doc === null || form === null) return null;
+      doc.scrollTop = 80;
+      const scrolled = doc.scrollTop;
+      doc.scrollTop = 0;
+      const touch = (y: number) =>
+        new Touch({ identifier: 1, target: form, clientX: 120, clientY: y });
+      const start = touch(180);
+      form.dispatchEvent(
+        new TouchEvent("touchstart", {
+          touches: [start],
+          targetTouches: [start],
+          changedTouches: [start],
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      const end = touch(100);
+      const move = new TouchEvent("touchmove", {
+        touches: [end],
+        targetTouches: [end],
+        changedTouches: [end],
+        bubbles: true,
+        cancelable: true,
+      });
+      form.dispatchEvent(move);
+      return { scrolled, prevented: move.defaultPrevented };
+    });
+
+    // The guard belongs to the signed-in shell only: the login page still
+    // scrolls when the keyboard leaves it a short window.
+    if (state === null) throw new Error("the login page was not laid out");
+    expect(state.scrolled).toBeGreaterThan(0);
+    expect(state.prevented).toBe(false);
+  });
+
   test("the header's back action returns Home", async ({ page }) => {
     const env = await deskEnv();
     const seed = env.conversations.survey;

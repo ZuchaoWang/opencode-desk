@@ -27,6 +27,7 @@ import styles from "../styles/app.module.css";
 import { type AppRoute, parseAppRoute } from "../utils/path";
 import { AppRoutes } from "./routes";
 import { theme } from "./theme";
+import { installTouchGuard } from "./touch-guard";
 
 const RESIZE_STEP = 16;
 
@@ -122,6 +123,11 @@ function Layout() {
     "--sidebar-width": `${sidebarWidth}px`,
     "--panel-width": `${panelWidth}px`,
   } as CSSProperties;
+
+  // The signed-in shell is the page that must not move under a drag; the
+  // login page, which is outside this layout, keeps its own native scrolling
+  // for the keyboard.
+  useEffect(() => installTouchGuard(), []);
 
   return (
     <div
