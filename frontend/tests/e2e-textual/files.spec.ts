@@ -278,10 +278,15 @@ test.describe("the file browser", () => {
       const saved = page.waitForEvent("download");
       await pickDownload(page, env.files.pdf);
       await expect(running).toBeVisible();
+      // The wait is also where the user clicked: the row's menu trigger shows
+      // a spinner while its bytes are fetched, and the line carries one too.
+      const actions = fileRow(page, env.files.pdf).getByRole("button", { name: "Actions" });
+      await expect(actions).toHaveAttribute("aria-busy", "true");
       expect(await where(page)).toBe(true);
       release();
       expect((await saved).suggestedFilename()).toBe(env.files.pdf);
       await expect(running).toHaveCount(0);
+      await expect(actions).not.toHaveAttribute("aria-busy", "true");
       await page.unroute(rawDownload);
 
       // 2. The server fails and its sentence is not for a missing file: the

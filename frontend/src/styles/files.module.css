@@ -81,6 +81,7 @@
 .treeScroll {
   flex: none;
   margin-bottom: 16px;
+  overscroll-behavior: contain;
 }
 
 .row {
@@ -199,6 +200,14 @@
   font-size: 12.5px;
 }
 
+/* A line under the project's name carries the wait of a download with a
+   spinner, so it reads as a status and not as a file row. */
+.stateLine p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .treeError {
   margin: 4px 0 10px;
   color: #8f3226;
@@ -257,6 +266,7 @@
   min-height: 80px;
   max-height: 60vh;
   overflow: auto;
+  overscroll-behavior: contain;
   padding: 12px;
 }
 

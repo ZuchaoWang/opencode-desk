@@ -32,16 +32,25 @@ function saveBlob(blob: Blob, name: string): void {
 
 export function useFileDownload(projectId: string): {
   state: DownloadState;
+  // The paths whose bytes the browser is fetching now, so the row that
+  // started it shows the wait where the user clicked.
+  downloading: ReadonlySet<string>;
   download: (entry: FileEntry) => Promise<void>;
 } {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const token = useAppSelector((state) => state.auth.token);
-  const [running, setRunning] = useState(0);
+  // Counted per path: a second click on the same row must not end the wait
+  // of the first when it finishes.
+  const [downloading, setDownloading] = useState<ReadonlyMap<string, number>>(() => new Map());
   const [failure, setFailure] = useState<string | null>(null);
 
   const download = async (entry: FileEntry) => {
-    setRunning((count) => count + 1);
+    setDownloading((current) => {
+      const next = new Map(current);
+      next.set(entry.path, (next.get(entry.path) ?? 0) + 1);
+      return next;
+    });
     setFailure(null);
     try {
       const blob = await apiFetchBlob(rawUrl(projectId, entry.path, { download: true }), {
@@ -62,17 +71,25 @@ export function useFileDownload(projectId: string): {
         ),
       );
     } finally {
-      setRunning((count) => count - 1);
+      setDownloading((current) => {
+        const count = current.get(entry.path);
+        if (count === undefined) return current;
+        const next = new Map(current);
+        if (count <= 1) next.delete(entry.path);
+        else next.set(entry.path, count - 1);
+        return next;
+      });
     }
   };
 
   return {
     state:
-      running > 0
+      downloading.size > 0
         ? { status: "running" }
         : failure === null
           ? { status: "idle" }
           : { status: "failed", message: failure },
+    downloading: new Set(downloading.keys()),
     download,
   };
 }

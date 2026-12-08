@@ -8,7 +8,7 @@
 // split layout each takes half of the view; see the style module.
 
 import type { FileEntry } from "@desk/contract";
-import { Button, Modal, TextInput } from "@mantine/core";
+import { Button, Loader, Modal, TextInput } from "@mantine/core";
 import { Component, type FormEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError } from "../../api/client";
@@ -47,7 +47,7 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
   const token = useAppSelector((state) => state.auth.token);
   const projects = useProjectsQuery();
   useFiles(projectId);
-  const { state: downloadState, download } = useFileDownload(projectId);
+  const { state: downloadState, downloading, download } = useFileDownload(projectId);
 
   const projectName =
     projects.data?.projects.find((project) => project.id === projectId)?.name ?? projectId;
@@ -152,6 +152,7 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
               {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
               {downloadState.status === "running" ? (
                 <p className={files.treeEmpty} role="status">
+                  <Loader size={14} aria-hidden="true" />
                   {t("Downloading…")}
                 </p>
               ) : downloadState.status === "failed" ? (
@@ -166,6 +167,7 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
             selectedPath={openPath}
             onOpen={openFile}
             onDownload={(entry) => void download(entry)}
+            downloading={downloading}
             onPreviewPathChanged={changePreviewPath}
             listRef={listRef}
           />

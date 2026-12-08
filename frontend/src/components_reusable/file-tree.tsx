@@ -4,7 +4,7 @@
 // omits hidden entries; every path in this component comes from a listed
 // entry, so there is no way to type an arbitrary path.
 import type { FileEntry } from "@desk/contract";
-import { Button, Menu, Modal, Stack, TextInput } from "@mantine/core";
+import { Button, Loader, Menu, Modal, Stack, TextInput } from "@mantine/core";
 import { IconChevronRight, IconDots, IconFile, IconFolder } from "@tabler/icons-react";
 import { type FormEvent, type RefObject, useRef, useState } from "react";
 import { useDeleteEntryMutation, useFilesQuery, useRenameEntryMutation } from "../api/deskApi";
@@ -26,6 +26,8 @@ interface TreeProps {
   onOpen: (entry: FileEntry) => void;
   // Downloads a file through its row's menu, without opening its preview.
   onDownload: (entry: FileEntry) => void;
+  // The paths whose download is running now; their row shows the wait.
+  downloading: ReadonlySet<string>;
   // After a delete or a rename through the tree: the open preview path closes
   // when its entry is gone, or follows the rename to the new path.
   onPreviewPathChanged: (path: string | null) => void;
@@ -72,6 +74,7 @@ function DirNode({
   selectedPath,
   onOpen,
   onDownload,
+  downloading,
   onDialog,
   triggers,
   copy,
@@ -113,6 +116,7 @@ function DirNode({
       {entries.map((entry) => {
         const open = expanded[entry.path] === true;
         const selected = entry.kind === "file" && entry.path === selectedPath;
+        const busy = entry.kind === "file" && downloading.has(entry.path);
         return (
           <div key={entry.path}>
             <div className={styles.row} data-selected={selected || undefined}>
@@ -153,12 +157,17 @@ function DirNode({
                     type="button"
                     className={styles.rowMenuButton}
                     aria-label={t("Actions")}
+                    aria-busy={busy || undefined}
                     ref={(button) => {
                       if (button === null) triggers.delete(entry.path);
                       else triggers.set(entry.path, button);
                     }}
                   >
-                    <IconDots size={15} aria-hidden="true" />
+                    {busy ? (
+                      <Loader size={14} aria-hidden="true" />
+                    ) : (
+                      <IconDots size={15} aria-hidden="true" />
+                    )}
                   </button>
                 </Menu.Target>
                 <Menu.Dropdown>
@@ -187,6 +196,7 @@ function DirNode({
                 selectedPath={selectedPath}
                 onOpen={onOpen}
                 onDownload={onDownload}
+                downloading={downloading}
                 onDialog={onDialog}
                 triggers={triggers}
                 copy={copy}
@@ -205,6 +215,7 @@ export function FileTree({
   selectedPath,
   onOpen,
   onDownload,
+  downloading,
   onPreviewPathChanged,
   listRef,
 }: TreeProps) {
@@ -233,6 +244,7 @@ export function FileTree({
         selectedPath={selectedPath}
         onOpen={onOpen}
         onDownload={onDownload}
+        downloading={downloading}
         onDialog={setDialog}
         triggers={triggers.current}
         copy={copy}

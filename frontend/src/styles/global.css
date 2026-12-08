@@ -30,6 +30,14 @@ body,
   height: 100%;
 }
 
+html,
+body {
+  /* A drag that reaches the end of a scroll area must not move the page: no
+     rubber-band and no pull-to-refresh. Only a scroll area inside the shell
+     moves. */
+  overscroll-behavior: none;
+}
+
 body {
   margin: 0;
   font-family: var(--desk-font);

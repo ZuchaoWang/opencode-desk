@@ -52,6 +52,7 @@
   flex: 1;
   padding: var(--panel-pad);
   overflow: auto;
+  overscroll-behavior: contain;
 }
 
 @media (min-width: 768px) {

@@ -16,6 +16,7 @@
   min-height: 0;
   padding: 28px 32px 16px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .thread {
@@ -137,6 +138,7 @@
   margin: 0 0 13px;
   padding: 10px 12px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   border-radius: 8px;
   background: var(--desk-bg-soft);
 }
@@ -158,6 +160,7 @@
   max-width: 100%;
   margin: 0 0 13px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
   border-collapse: collapse;
   font-size: 13px;
 }
@@ -178,6 +181,7 @@
   margin: 8px 0 13px;
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
 }
 
 /* --- tool rows --- */

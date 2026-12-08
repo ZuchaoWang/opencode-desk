@@ -144,6 +144,47 @@ test.describe("mobile", () => {
     await expect(page.getByText("Page 2 of 3")).toBeVisible();
   });
 
+  test("the page itself stays put and only its scroll areas move", async ({ page }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    // The transcript mounts once the conversation has loaded; the connection
+    // badge alone can appear before it.
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+
+    const state = await page.evaluate(() => {
+      const transcript = document.querySelector<HTMLElement>('[class*="scroll"]');
+      const content = document.querySelector<HTMLElement>('[class*="content"]');
+      const scrolling = document.scrollingElement;
+      const shell = document.querySelector<HTMLElement>("[data-view]");
+      return {
+        html: getComputedStyle(document.documentElement).overscrollBehaviorY,
+        body: getComputedStyle(document.body).overscrollBehaviorY,
+        transcript: transcript === null ? null : getComputedStyle(transcript).overscrollBehaviorY,
+        content: content === null ? null : getComputedStyle(content).overscrollBehaviorY,
+        beyondViewport: scrolling === null ? -1 : scrolling.scrollHeight - scrolling.clientHeight,
+        shell: shell === null ? -1 : Math.round(shell.getBoundingClientRect().height),
+        viewport: window.innerHeight,
+      };
+    });
+    // Neither the page nor its scroll areas hand a drag to the browser, which
+    // would bounce the whole shell or pull the page down to refresh.
+    expect(state.html).toBe("none");
+    expect(state.body).toBe("none");
+    expect(state.transcript).toBe("contain");
+    expect(state.content).toBe("contain");
+    // No part of the page lies beyond the viewport, so a drag has nothing of
+    // the page to move.
+    expect(state.beyondViewport).toBeLessThanOrEqual(1);
+    expect(state.shell).toBe(state.viewport);
+
+    // A wheel over the header, outside every scroll area, leaves the page
+    // where it is.
+    await page.mouse.move(195, 12);
+    await page.mouse.wheel(0, 600);
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  });
+
   test("the header's back action returns Home", async ({ page }) => {
     const env = await deskEnv();
     const seed = env.conversations.survey;
