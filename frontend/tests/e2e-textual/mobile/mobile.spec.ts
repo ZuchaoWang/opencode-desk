@@ -185,6 +185,76 @@ test.describe("mobile", () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
   });
 
+  test("a vertical drag outside a scroll area is cancelled before the browser moves the page", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+
+    const result = await page.evaluate(() => {
+      const touch = (target: Element, y: number) =>
+        new Touch({ identifier: 1, target, clientX: 120, clientY: y, pageX: 120, pageY: y });
+      // The same gesture shape the browser hands the page: one finger, a
+      // start and a move. Returns whether the page told the browser not to
+      // scroll.
+      const drag = (target: Element, from: number, to: number) => {
+        const start = touch(target, from);
+        target.dispatchEvent(
+          new TouchEvent("touchstart", {
+            touches: [start],
+            targetTouches: [start],
+            changedTouches: [start],
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        const end = touch(target, to);
+        const move = new TouchEvent("touchmove", {
+          touches: [end],
+          targetTouches: [end],
+          changedTouches: [end],
+          bubbles: true,
+          cancelable: true,
+        });
+        target.dispatchEvent(move);
+        return move.defaultPrevented;
+      };
+
+      // A box of its own, tall enough to scroll, so the check of a drag that
+      // is allowed does not depend on the fixture's transcript length.
+      const box = document.createElement("div");
+      box.style.cssText =
+        "position:fixed;top:120px;left:0;width:120px;height:100px;overflow-y:auto";
+      const inner = document.createElement("div");
+      inner.style.height = "500px";
+      box.append(inner);
+      document.body.append(box);
+      box.scrollTop = 50;
+      try {
+        const header = document.querySelector('[class*="header"]');
+        return {
+          outside: header === null ? null : drag(header, 20, 120),
+          inside: drag(inner, 220, 120),
+        };
+      } finally {
+        box.remove();
+      }
+    });
+
+    // The page cancels the drag where only it could move, and leaves the drag
+    // to a scroll area that can still take it.
+    expect(result.outside).toBe(true);
+    expect(result.inside).toBe(false);
+    // The shell still has nothing of its own to scroll.
+    expect(
+      await page.evaluate(
+        () => window.scrollY === 0 && document.documentElement.scrollHeight <= innerHeight + 1,
+      ),
+    ).toBe(true);
+  });
+
   test("the header's back action returns Home", async ({ page }) => {
     const env = await deskEnv();
     const seed = env.conversations.survey;

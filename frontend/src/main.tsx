@@ -3,8 +3,13 @@ import "./styles/global.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
+import { installTouchGuard } from "./app/touch-guard";
 import { store } from "./store";
 import { initAuth } from "./store/auth-slice";
+
+// Keep a vertical drag outside a scroll area from moving the page on the
+// browsers where `overscroll-behavior` does not reach the document (iOS).
+installTouchGuard();
 
 // Validate a stored session before the first protected render. The auth slice
 // moves to `anonymous` on 401 and to `authenticated` on success.
