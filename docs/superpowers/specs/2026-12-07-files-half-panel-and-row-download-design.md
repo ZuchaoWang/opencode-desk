@@ -29,7 +29,11 @@ With a file open on a desktop, the file gets half of the Files panel, whatever t
 
 ## Constraints
 
-- The panel's body does not scroll as a whole: each region scrolls inside itself.
+- In the split layout the panel's body does not scroll as a whole: each region
+  scrolls inside itself. In a narrower or shorter window, without a preview,
+  the whole view scrolls in the panel when the list overflows, the project's
+  name included, and a short list keeps the height of its rows (§4.7 of the
+  UI design).
 - Interface text lives in `frontend/src/i18n/en.ts` and `zh.ts`, the same keys in both. This design needs no new text.
 - The UI specification, the other documents, and the mockup change together with the interface.
 
@@ -43,7 +47,7 @@ Where the download's state shows. A line at the end of the tree, where "Copied."
 
 ## Decisions
 
-- The Files view has two regions. The browser region holds the project name row, the upload error, the download state and the tree; the preview region holds the label, the preview box and the note. With a file open in the split layout each region takes exactly half of the view's height; without a file the browser region fills the view.
+- The Files view has two regions. The browser region holds the project name row, the upload error, the download state and the tree; the preview region holds the label, the preview box and the note. With a file open in the split layout each region takes exactly half of the view's height; without a file the browser region fills the view there. In a narrower or shorter window without a preview the whole view scrolls in the panel, as the UI design says.
 - The line is an element of its own between the two regions, 1 px high, in the panel's line colour, from one edge of the panel to the other, like the line under the Files and Status tabs. Neither region carries a border or padding of its own: the browser would add them to that region's share, and the halves would differ. The panel's padding becomes a custom property so that the Files view can reach the edges.
 - The bounds do not change. The two regions share the panel only from 768 px wide and 560 px high; in a narrower or shorter window the preview has the panel to itself with **Back**, and from 560 to 699 px high the note is hidden.
 - The tree keeps its place when a line under the project's name appears, changes or goes away. In the two layouts where the panel scrolls the whole view, the view scrolls the panel by the height the line adds or removes — the rule a browser's own scroll anchoring follows; where the project's name is in view the line pushes the tree down under it instead. The view scrolls rather than leaving it to the browser: Chromium dropped the adjustment where the box it anchored on was a folder's chevron that had a change of its own since it was last laid out, and Safari has no scroll anchoring.
