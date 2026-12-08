@@ -9,7 +9,7 @@
 
 import type { FileEntry } from "@desk/contract";
 import { Button, Modal, TextInput } from "@mantine/core";
-import { type FormEvent, useRef, useState } from "react";
+import { Component, type FormEvent, type ReactNode, type RefObject, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
@@ -53,6 +53,8 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
     projects.data?.projects.find((project) => project.id === projectId)?.name ?? projectId;
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const titleRef = useRef<HTMLDivElement | null>(null);
+  const listRef = useRef<HTMLDivElement | null>(null);
   const [uploading, setUploading] = useState(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   // Bumped when an upload wrote the path that is open: the preview refetches
@@ -63,6 +65,13 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
   // keeps at the current path.
   const openPathRef = useRef(openPath);
   openPathRef.current = openPath;
+
+  // What the lines under the project's name say, as one value: it changes
+  // whenever their text does, and with it the height they take. The tree
+  // keeps its place then (see `SteadyTree`).
+  const line = `${uploadError ?? ""}\n${
+    downloadState.status === "failed" ? downloadState.message : downloadState.status
+  }`;
 
   const openFile = (entry: FileEntry) => {
     if (chatId !== null) navigate(previewHref(projectId, chatId, entry.path));
@@ -113,56 +122,59 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
   return (
     <div className={files.files} data-preview-open={openPath !== null || undefined}>
       <div className={files.treeSection}>
-        <div className={files.folderTitle}>
-          <p className={files.projectName}>{projectName}</p>
-          <div className={files.folderActions}>
-            <button
-              type="button"
-              className={files.treeButton}
-              disabled={uploading}
-              onClick={() => inputRef.current?.click()}
-            >
-              {uploading ? t("Uploading…") : t("Upload")}
-            </button>
-            <NewFolderButton projectId={projectId} />
+        <SteadyTree line={line} titleRef={titleRef} listRef={listRef}>
+          <div className={files.folderTitle} ref={titleRef}>
+            <p className={files.projectName}>{projectName}</p>
+            <div className={files.folderActions}>
+              <button
+                type="button"
+                className={files.treeButton}
+                disabled={uploading}
+                onClick={() => inputRef.current?.click()}
+              >
+                {uploading ? t("Uploading…") : t("Upload")}
+              </button>
+              <NewFolderButton projectId={projectId} />
+            </div>
           </div>
-        </div>
-        <input
-          ref={inputRef}
-          type="file"
-          multiple
-          hidden
-          onChange={(event) => {
-            void uploadPicked(event.target.files);
-            event.target.value = "";
-          }}
-        />
-        {uploadError !== null || downloadState.status !== "idle" ? (
-          <div className={files.stateLine}>
-            {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
-            {downloadState.status === "running" ? (
-              <p className={files.treeEmpty} role="status">
-                {t("Downloading…")}
-              </p>
-            ) : downloadState.status === "failed" ? (
-              <p className={files.treeError} role="alert">
-                {downloadState.message}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-        <FileTree
-          projectId={projectId}
-          selectedPath={openPath}
-          onOpen={openFile}
-          onDownload={(entry) => void download(entry)}
-          onPreviewPathChanged={changePreviewPath}
-        />
-        {/* Without a file the note closes the browser region; with one it
-            closes the preview region instead (PreviewView). */}
-        {openPath === null ? (
-          <p className={files.note}>{t("Local version history is saved automatically.")}</p>
-        ) : null}
+          <input
+            ref={inputRef}
+            type="file"
+            multiple
+            hidden
+            onChange={(event) => {
+              void uploadPicked(event.target.files);
+              event.target.value = "";
+            }}
+          />
+          {uploadError !== null || downloadState.status !== "idle" ? (
+            <div className={files.stateLine}>
+              {uploadError !== null ? <p className={files.treeError}>{uploadError}</p> : null}
+              {downloadState.status === "running" ? (
+                <p className={files.treeEmpty} role="status">
+                  {t("Downloading…")}
+                </p>
+              ) : downloadState.status === "failed" ? (
+                <p className={files.treeError} role="alert">
+                  {downloadState.message}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          <FileTree
+            projectId={projectId}
+            selectedPath={openPath}
+            onOpen={openFile}
+            onDownload={(entry) => void download(entry)}
+            onPreviewPathChanged={changePreviewPath}
+            listRef={listRef}
+          />
+          {/* Without a file the note closes the browser region; with one it
+              closes the preview region instead (PreviewView). */}
+          {openPath === null ? (
+            <p className={files.note}>{t("Local version history is saved automatically.")}</p>
+          ) : null}
+        </SteadyTree>
       </div>
       {openPath !== null ? (
         <>
@@ -177,6 +189,84 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
       ) : null}
     </div>
   );
+}
+
+// The box that scrolls the element: the tree's own box in the split layout,
+// the panel's body in the two layouts where the whole view scrolls.
+function scrollingBoxOf(element: HTMLElement): HTMLElement | null {
+  for (let node: HTMLElement | null = element; node !== null; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === "auto" || overflowY === "scroll") return node;
+  }
+  return null;
+}
+
+// Where the tree begins on the screen, counted from the visible top of the
+// box that scrolls it, and whether the project's name was in view.
+interface TreePlace {
+  top: number;
+  nameInView: boolean;
+}
+
+interface SteadyTreeProps {
+  line: string;
+  titleRef: RefObject<HTMLDivElement | null>;
+  listRef: RefObject<HTMLDivElement | null>;
+  children: ReactNode;
+}
+
+// Holds the tree where it was on the screen when the lines under the
+// project's name change their height: in the two layouts where the panel
+// scrolls the whole view (a phone, a window under 560 px high) they take
+// their height from that scroll. A browser's own scroll anchoring does not
+// always give it back — Chromium skips one adjustment where the box it
+// anchored on, a folder's chevron, has a change of its own since it was last
+// laid out, and Safari has no scroll anchoring at all. React reads the
+// screen before it changes the DOM and hands the reading back after, which
+// no hook does, so this is a class.
+class SteadyTree extends Component<SteadyTreeProps, Record<string, never>> {
+  override getSnapshotBeforeUpdate(previous: SteadyTreeProps): TreePlace | null {
+    return previous.line === this.props.line ? null : this.place();
+  }
+
+  override componentDidUpdate(
+    _previous: SteadyTreeProps,
+    _state: Readonly<Record<string, never>>,
+    before: TreePlace | null,
+  ): void {
+    if (before === null) return;
+    // The shift is what is left after anything the browser adjusted itself:
+    // where it already kept the tree, the reading is where it was.
+    const after = this.place();
+    // Where the name was in view the lines push the tree down under it, as a
+    // browser that adjusts does: the name stays and the rows move with it.
+    if (after === null || after.top === before.top || before.nameInView) return;
+    const list = this.props.listRef.current;
+    const box = list === null ? null : scrollingBoxOf(list);
+    if (box !== null) box.scrollTop += after.top - before.top;
+  }
+
+  // The reading, against the box that scrolls the tree. Null when the view
+  // is not laid out — a preview has the panel, and the name has no box — or
+  // when no box scrolls the tree.
+  private place(): TreePlace | null {
+    const list = this.props.listRef.current;
+    const title = this.props.titleRef.current;
+    if (list === null || title === null) return null;
+    const box = scrollingBoxOf(list);
+    if (box === null) return null;
+    const titleBox = title.getBoundingClientRect();
+    if (titleBox.height === 0) return null;
+    const edge = box.getBoundingClientRect().top + box.clientTop;
+    return {
+      top: list.getBoundingClientRect().top - edge,
+      nameInView: titleBox.bottom > edge,
+    };
+  }
+
+  override render(): ReactNode {
+    return this.props.children;
+  }
 }
 
 function NewFolderButton({ projectId }: { projectId: string }) {

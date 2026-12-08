@@ -6,7 +6,7 @@
 import type { FileEntry } from "@desk/contract";
 import { Button, Menu, Modal, Stack, TextInput } from "@mantine/core";
 import { IconChevronRight, IconDots, IconFile, IconFolder } from "@tabler/icons-react";
-import { type FormEvent, useRef, useState } from "react";
+import { type FormEvent, type RefObject, useRef, useState } from "react";
 import { useDeleteEntryMutation, useFilesQuery, useRenameEntryMutation } from "../api/deskApi";
 import { useCopy } from "../hooks/use-copy";
 import { useTranslation } from "../hooks/use-language";
@@ -29,6 +29,9 @@ interface TreeProps {
   // After a delete or a rename through the tree: the open preview path closes
   // when its entry is gone, or follows the rename to the new path.
   onPreviewPathChanged: (path: string | null) => void;
+  // The box that holds the list; the Files view keeps the tree's place in it
+  // when the lines above change height.
+  listRef?: RefObject<HTMLDivElement | null>;
 }
 
 // The label for a locally rejected name. The server's own sentences answer the
@@ -73,7 +76,7 @@ function DirNode({
   triggers,
   copy,
   isRoot,
-}: Omit<TreeProps, "onPreviewPathChanged"> & {
+}: Omit<TreeProps, "onPreviewPathChanged" | "listRef"> & {
   path: string;
   depth: number;
   onDialog: (dialog: Dialog) => void;
@@ -203,6 +206,7 @@ export function FileTree({
   onOpen,
   onDownload,
   onPreviewPathChanged,
+  listRef,
 }: TreeProps) {
   const { t } = useTranslation();
   const { copied, copy } = useCopy();
@@ -221,7 +225,7 @@ export function FileTree({
   };
 
   return (
-    <div className={styles.treeScroll}>
+    <div className={styles.treeScroll} ref={listRef}>
       <DirNode
         projectId={projectId}
         path=""

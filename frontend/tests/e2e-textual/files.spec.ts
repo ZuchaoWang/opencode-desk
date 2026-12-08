@@ -1,4 +1,4 @@
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { deskEnv } from "./fixtures";
@@ -565,6 +565,201 @@ test.describe("the file browser", () => {
       page,
     }) => {
       await theLinesStayInView(page, 1280, 540);
+    });
+
+    // A tree long enough to scroll and whose first row is a top-level folder,
+    // so that a scroll can cut that row with the panel's top edge. There a
+    // browser's own scroll anchoring does not keep the rows: Chromium anchors
+    // on the folder's chevron, whose own change still counts as a reason to
+    // skip one adjustment, and Safari has no scroll anchoring at all. Made
+    // before the page reads the listing and removed after, also by a test
+    // that fails midway.
+    interface LongTree {
+      dir: string;
+      folders: string[];
+      files: string[];
+      picked: string;
+    }
+
+    async function aTreeThatScrolls(): Promise<LongTree> {
+      const env = await deskEnv();
+      const dir = env.dirOf("demo", env.projects.statistics);
+      const folders = ["aa-outer", "aa-outer/bb-inner"];
+      const files: string[] = [];
+      for (const [folder, prefix] of [
+        ["aa-outer/bb-inner", "inner"],
+        ["aa-outer", "outer"],
+      ] as const) {
+        for (let index = 1; index <= 5; index += 1) {
+          files.push(join(folder, `${prefix}-${String(index).padStart(2, "0")}.txt`));
+        }
+      }
+      for (let index = 1; index <= 45; index += 1) {
+        files.push(`zz-scroll-${String(index).padStart(2, "0")}.txt`);
+      }
+      await Promise.all(folders.map((folder) => mkdir(join(dir, folder), { recursive: true })));
+      await Promise.all(
+        files.map((name) => writeFile(join(dir, name), "Scroll filler.\n", "utf8")),
+      );
+      return { dir, folders, files, picked: "outer-03.txt" };
+    }
+
+    async function theTreeRemoved(tree: LongTree): Promise<void> {
+      await Promise.allSettled(tree.files.map((name) => rm(join(tree.dir, name))));
+      await Promise.allSettled(
+        [...tree.folders]
+          .reverse()
+          .map((folder) => rm(join(tree.dir, folder), { recursive: true, force: true })),
+      );
+    }
+
+    // The Files view with both folders open, so that rows of open folders sit
+    // among the rows, and the tree read after each opening.
+    async function theTreeOpened(page: Page): Promise<void> {
+      const env = await deskEnv();
+      await login(page, env);
+      await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+      // On the phone layout the conversation opens on the chat, and the Files
+      // view is a link of the bottom navigation.
+      const filesLink = page
+        .getByRole("navigation", { name: "Conversation views" })
+        .getByRole("link", { name: "Files" });
+      if (await filesLink.isVisible()) await filesLink.click();
+      await expect(fileRow(page, env.files.pdf)).toBeVisible();
+      await fileRow(page, "aa-outer").locator('[class*="rowMain"]').click();
+      await expect(fileRow(page, "bb-inner")).toBeVisible();
+      await fileRow(page, "bb-inner").locator('[class*="rowMain"]').click();
+      await expect(fileRow(page, "inner-01.txt")).toBeVisible();
+      await expect(fileRow(page, "outer-01.txt")).toBeVisible();
+    }
+
+    // With a long list the panel scrolls the whole view, and the line of a
+    // download takes its height from that scroll: the tree keeps its place,
+    // while the line comes and once it has gone.
+    async function theTreeHoldsItsPlace(page: Page, width: number, height: number): Promise<void> {
+      const tree = await aTreeThatScrolls();
+      await page.setViewportSize({ width, height });
+      try {
+        await theTreeOpened(page);
+        // The first row of the tree is the top-level folder; its top edge
+        // goes 10 px above the panel's visible top, a position a scroll of a
+        // long list reaches (and one where Chromium's anchoring gives up).
+        const placed = await page.evaluate(() => {
+          const body = document.getElementById("side-panel-body");
+          const first = body === null ? null : body.querySelector('[class*="rowMain"]');
+          const name = document.querySelector('[class*="treeSection"] [class*="projectName"]');
+          if (body === null || first === null || name === null) return null;
+          const edge = () => body.getBoundingClientRect().top + body.clientTop;
+          body.scrollTop += first.getBoundingClientRect().top - edge() + 10;
+          return {
+            rowTop: first.getBoundingClientRect().top - edge(),
+            nameOut: name.getBoundingClientRect().bottom <= edge(),
+            scrolls: body.scrollHeight > body.clientHeight,
+          };
+        });
+        if (placed === null) throw new Error("the panel or the tree is missing");
+        expect(placed.scrolls, "the panel scrolls the whole view").toBe(true);
+        expect(placed.rowTop, "the folder's row crosses the top edge").toBeLessThan(-8);
+        expect(placed.nameOut, "the project's name is out of view").toBe(true);
+
+        const picked = fileRow(page, tree.picked);
+        await picked.getByRole("button", { name: "Actions" }).click();
+        const pickedAt = await picked.boundingBox();
+        if (pickedAt === null) throw new Error("the picked row had no box");
+
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route(rawDownload, async (route) => {
+          await held;
+          await route.continue();
+        });
+        const saved = page.waitForEvent("download");
+        const running = page.getByText("Downloading…", { exact: true });
+        await page.getByRole("menuitem", { name: "Download" }).click();
+        await expect(running).toBeVisible();
+        const whileRunning = await picked.boundingBox();
+        if (whileRunning === null) throw new Error("the picked row had no box");
+        expect(
+          Math.abs(whileRunning.y - pickedAt.y),
+          "the picked row holds its place while the line runs",
+        ).toBeLessThanOrEqual(1);
+
+        release();
+        expect((await saved).suggestedFilename()).toBe(tree.picked);
+        await expect(running).toHaveCount(0);
+        const afterTheLine = await picked.boundingBox();
+        if (afterTheLine === null) throw new Error("the picked row had no box");
+        expect(
+          Math.abs(afterTheLine.y - pickedAt.y),
+          "the picked row holds its place once the line is gone",
+        ).toBeLessThanOrEqual(1);
+        await page.unroute(rawDownload);
+      } finally {
+        await theTreeRemoved(tree);
+      }
+    }
+
+    test("at a phone's size the tree holds its place when the line of a download comes and goes", async ({
+      page,
+    }) => {
+      await theTreeHoldsItsPlace(page, 390, 844);
+    });
+
+    test("in a short wide window the tree holds its place when the line of a download comes and goes", async ({
+      page,
+    }) => {
+      await theTreeHoldsItsPlace(page, 1280, 540);
+    });
+
+    // Unscrolled, the project's name is in view: the line takes its height
+    // from the view there and pushes the tree down under the name, as a
+    // browser that adjusts does. The view must not scroll in that case.
+    test("at the top of the list the line of a download pushes the tree down under the project's name", async ({
+      page,
+    }) => {
+      const tree = await aTreeThatScrolls();
+      await page.setViewportSize({ width: 1280, height: 540 });
+      try {
+        await theTreeOpened(page);
+        await page.evaluate(() => {
+          const body = document.getElementById("side-panel-body");
+          if (body !== null) body.scrollTop = 0;
+        });
+        const name = page.locator('[class*="treeSection"] [class*="projectName"]');
+        const picked = fileRow(page, tree.picked);
+        await picked.getByRole("button", { name: "Actions" }).click();
+        const nameAt = await name.boundingBox();
+        const pickedAt = await picked.boundingBox();
+        if (nameAt === null || pickedAt === null) throw new Error("a box is missing");
+
+        let release = () => {};
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await page.route(rawDownload, async (route) => {
+          await held;
+          await route.continue();
+        });
+        const saved = page.waitForEvent("download");
+        await page.getByRole("menuitem", { name: "Download" }).click();
+        await expect(page.getByText("Downloading…", { exact: true })).toBeVisible();
+        const nameNow = await name.boundingBox();
+        const pickedNow = await picked.boundingBox();
+        if (nameNow === null || pickedNow === null) throw new Error("a box is missing");
+        expect(Math.abs(nameNow.y - nameAt.y), "the project's name stays").toBeLessThanOrEqual(1);
+        expect(pickedNow.y - pickedAt.y, "the tree moves down under the line").toBeGreaterThan(30);
+        const scrolled = await page.evaluate(
+          () => document.getElementById("side-panel-body")?.scrollTop ?? 0,
+        );
+        expect(scrolled, "the panel stays at the top").toBeLessThanOrEqual(1);
+        release();
+        await saved;
+        await page.unroute(rawDownload);
+      } finally {
+        await theTreeRemoved(tree);
+      }
     });
 
     test("a rejected token during a download ends the session", async ({ page }) => {
