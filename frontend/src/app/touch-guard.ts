@@ -99,6 +99,45 @@ export function installZoomWatcher(): () => void {
   };
 }
 
+// Whether the page runs as the installed app rather than a browser tab. iOS
+// reports it as `navigator.standalone`; other browsers use the display-mode
+// media query.
+function isStandaloneApp(): boolean {
+  const standalone = (navigator as Navigator & { standalone?: boolean }).standalone;
+  return standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+}
+
+// The installed app turns zoom off. The viewport meta states the limit for
+// browsers that honor it, `touch-action` on the root removes pinch and
+// double-tap, and Safari's own gesture events are the only reliable route on
+// iOS, which has ignored the viewport limits since iOS 10. A browser tab is
+// left alone: it keeps zoom, and the watcher above lets a zoomed reader pan.
+export function installStandaloneZoomBlock(): () => void {
+  if (!isStandaloneApp()) return () => {};
+
+  const root = document.documentElement;
+  root.dataset.standalone = "true";
+  const meta = document.querySelector('meta[name="viewport"]');
+  const previous = meta?.getAttribute("content") ?? null;
+  meta?.setAttribute(
+    "content",
+    "width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no",
+  );
+
+  const block = (event: Event) => {
+    event.preventDefault();
+  };
+  document.addEventListener("gesturestart", block, { passive: false });
+  document.addEventListener("gesturechange", block, { passive: false });
+
+  return () => {
+    document.removeEventListener("gesturestart", block);
+    document.removeEventListener("gesturechange", block);
+    delete root.dataset.standalone;
+    if (meta !== null && previous !== null) meta.setAttribute("content", previous);
+  };
+}
+
 export function installTouchGuard(): () => void {
   const onStart = (event: TouchEvent) => {
     // A second finger is a pinch or a gesture the page does not own.

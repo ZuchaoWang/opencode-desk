@@ -3,7 +3,7 @@ import "./styles/global.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { App } from "./app/App";
-import { installZoomWatcher } from "./app/touch-guard";
+import { installStandaloneZoomBlock, installZoomWatcher } from "./app/touch-guard";
 import { store } from "./store";
 import { initAuth } from "./store/auth-slice";
 
@@ -11,6 +11,9 @@ import { initAuth } from "./store/auth-slice";
 // reader needs, so mark the document whenever the page is zoomed. This runs
 // on the login page too, where the guard itself is not installed.
 installZoomWatcher();
+// The installed app turns pinch and double-tap zoom off; a browser tab keeps
+// them. Safari needs its own gesture events cancelled.
+installStandaloneZoomBlock();
 
 // Validate a stored session before the first protected render. The auth slice
 // moves to `anonymous` on 401 and to `authenticated` on success.

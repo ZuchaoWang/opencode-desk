@@ -255,76 +255,130 @@ test.describe("mobile", () => {
     ).toBe(true);
   });
 
-  // A trusted one-finger swipe, the kind the browser turns into a scroll. A
-  // browser only pans the magnified view for a gesture it trusts, so the zoom
-  // test drives CDP rather than dispatching synthetic events.
-  test.describe("trusted touch", () => {
-    test.use({ isMobile: true, hasTouch: true });
-
-    test("a magnified page pans over the transcript, and still holds at normal size", async ({
-      page,
-    }) => {
-      const env = await deskEnv();
-      await login(page, env);
-      await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
-      await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
-
-      const cdp = await page.context().newCDPSession(page);
-      const swipe = async (from: number, to: number) => {
-        const send = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
-          cdp.send("Input.dispatchTouchEvent", {
-            type,
-            touchPoints: y === undefined ? [] : [{ x: 100, y }],
-          });
-        await send("touchStart", from);
-        for (let step = 1; step <= 12; step += 1) {
-          await send("touchMove", from + ((to - from) * step) / 12);
-        }
-        await send("touchEnd");
-      };
-      const viewport = () =>
-        page.evaluate(() => ({
-          scale: window.visualViewport?.scale ?? 1,
-          top: window.visualViewport?.offsetTop ?? 0,
-          root: getComputedStyle(document.documentElement).overscrollBehaviorY,
-          marked: document.documentElement.dataset.zoomed === "true",
-          page: window.scrollY,
-        }));
-
-      try {
-        // Pinch to double size.
-        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
-        await page.waitForFunction(() => document.documentElement.dataset.zoomed === "true");
-        const zoomedBefore = await viewport();
-
-        // The reader's swipe starts over the transcript, where one naturally
-        // swipes; every inner box must let the chain reach the document.
-        await swipe(300, 90);
-        await page.waitForTimeout(300);
-        const zoomedAfter = await viewport();
-
-        expect(zoomedBefore.scale).toBeGreaterThan(1.5);
-        expect(zoomedAfter.root).toBe("auto");
-        expect(zoomedAfter.top).toBeGreaterThan(zoomedBefore.top);
-
-        // Back at normal zoom a trusted drag on the header, outside every
-        // scroll area, must still leave the page where it is.
-        await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 });
-        await page.waitForFunction(() => document.documentElement.dataset.zoomed !== "true");
-        const normalBefore = await viewport();
-        await swipe(18, 200);
-        await page.waitForTimeout(300);
-        const normalAfter = await viewport();
-
-        expect(normalBefore.root).toBe("none");
-        expect(normalAfter).toEqual(normalBefore);
-      } finally {
-        await cdp
-          .send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 })
-          .catch(() => undefined);
-        await cdp.detach();
-      }
+  test("the installed app turns pinch and double-tap zoom off", async ({ page }) => {
+    const env = await deskEnv();
+    // iOS reports an installed home-screen app this way; Chromium and Android
+    // use the display-mode media query, which follows the manifest.
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { value: true, configurable: true });
     });
+    await page.goto(`${env.baseUrl}#/login`);
+    await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+
+    const state = await page.evaluate(() => {
+      const meta = document.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? "";
+      const gesture = new Event("gesturestart", { bubbles: true, cancelable: true });
+      document.dispatchEvent(gesture);
+      return {
+        meta,
+        standalone: document.documentElement.dataset.standalone === "true",
+        touchAction: getComputedStyle(document.documentElement).touchAction,
+        gestureBlocked: gesture.defaultPrevented,
+      };
+    });
+
+    // The viewport asks for no zoom; `touch-action` allows panning only; and
+    // Safari's pinch event is cancelled for the browsers that ignore both.
+    expect(state.meta).toContain("maximum-scale=1");
+    expect(state.meta).toContain("user-scalable=no");
+    expect(state.standalone).toBe(true);
+    expect(state.touchAction).toContain("pan-x");
+    expect(state.touchAction).toContain("pan-y");
+    expect(state.touchAction).not.toContain("pinch-zoom");
+    expect(state.gestureBlocked).toBe(true);
+  });
+
+  test("a browser tab keeps pinch zoom", async ({ page }) => {
+    const env = await deskEnv();
+    await page.goto(`${env.baseUrl}#/login`);
+    await expect(page.getByRole("button", { name: "Log in" })).toBeVisible();
+
+    const state = await page.evaluate(() => {
+      const meta = document.querySelector('meta[name="viewport"]')?.getAttribute("content") ?? "";
+      const gesture = new Event("gesturestart", { bubbles: true, cancelable: true });
+      document.dispatchEvent(gesture);
+      return {
+        meta,
+        standalone: document.documentElement.dataset.standalone === "true",
+        touchAction: getComputedStyle(document.documentElement).touchAction,
+        gestureBlocked: gesture.defaultPrevented,
+      };
+    });
+
+    // A reader in the browser keeps the zoom the browser offers; the fallback
+    // below lets them pan a magnified page instead of being trapped.
+    expect(state.meta).not.toContain("maximum-scale");
+    expect(state.meta).not.toContain("user-scalable=no");
+    expect(state.standalone).toBe(false);
+    expect(state.touchAction).toBe("auto");
+    expect(state.gestureBlocked).toBe(false);
+  });
+
+  test("if a browser still magnifies the page, it is not held in place", async ({ page }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+
+    // The page asks for no zoom, so CDP's page scale is clamped and cannot
+    // stand in for a browser that ignores the request (iOS does). Report the
+    // same scale the watcher would see and let it decide.
+    const setScale = async (value: number) => {
+      await page.evaluate((scale) => {
+        const viewport = window.visualViewport;
+        if (viewport === null) return;
+        Object.defineProperty(viewport, "scale", { value: scale, configurable: true });
+        viewport.dispatchEvent(new Event("resize"));
+      }, value);
+    };
+
+    const state = () =>
+      page.evaluate(() => ({
+        marked: document.documentElement.dataset.zoomed === "true",
+        root: getComputedStyle(document.documentElement).overscrollBehaviorY,
+      }));
+
+    // A synthetic one-finger drag returns whether the page told the browser
+    // not to scroll.
+    const dragHeader = () =>
+      page.evaluate(() => {
+        const header = document.querySelector('[class*="header"]');
+        if (header === null) return null;
+        const touch = (y: number) =>
+          new Touch({ identifier: 1, target: header, clientX: 120, clientY: y });
+        const start = touch(200);
+        header.dispatchEvent(
+          new TouchEvent("touchstart", {
+            touches: [start],
+            targetTouches: [start],
+            changedTouches: [start],
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        const end = touch(100);
+        const move = new TouchEvent("touchmove", {
+          touches: [end],
+          targetTouches: [end],
+          changedTouches: [end],
+          bubbles: true,
+          cancelable: true,
+        });
+        header.dispatchEvent(move);
+        return move.defaultPrevented;
+      });
+
+    // Magnified: the root hands the pan back and the guard stands down.
+    await setScale(2);
+    await page.waitForFunction(() => document.documentElement.dataset.zoomed === "true");
+    expect(await state()).toEqual({ marked: true, root: "auto" });
+    expect(await dragHeader()).toBe(false);
+
+    // Normal: the page is held still again.
+    await setScale(1);
+    await page.waitForFunction(() => document.documentElement.dataset.zoomed !== "true");
+    expect(await state()).toEqual({ marked: false, root: "none" });
+    expect(await dragHeader()).toBe(true);
   });
 
   test("the login page keeps its own scrolling on a short window", async ({ page }) => {

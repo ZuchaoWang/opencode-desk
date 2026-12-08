@@ -78,3 +78,11 @@ button {
   outline: 2px solid #34816b;
   outline-offset: 2px;
 }
+
+/* The installed app is the one that turns zoom off: a reader of the browser
+   tab keeps pinch zoom, and the visual-viewport fallback below lets them pan.
+   Panning and inner scrolling stay the browser's in both. */
+html[data-standalone],
+html[data-standalone] body {
+  touch-action: pan-x pan-y;
+}
