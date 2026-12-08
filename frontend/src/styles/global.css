@@ -38,6 +38,14 @@ body {
   overscroll-behavior: none;
 }
 
+/* A magnified page pans the visual viewport on a one-finger drag, and that
+   pan is the reader's. `none` above would take it away, so a zoomed page
+   gets it back. The touch guard reads the same state. */
+html[data-zoomed],
+body[data-zoomed] {
+  overscroll-behavior: auto;
+}
+
 body {
   margin: 0;
   font-family: var(--desk-font);

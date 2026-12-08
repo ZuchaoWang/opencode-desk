@@ -255,6 +255,76 @@ test.describe("mobile", () => {
     ).toBe(true);
   });
 
+  test("a magnified page keeps the pan of its visual viewport", async ({ page }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+    await expect(page.getByLabel("Message", { exact: true })).toBeVisible();
+
+    // Pinch to double size. A reader zoomed in needs the one-finger pan of
+    // the visual viewport, which is also the drag the guard cancels at normal
+    // zoom.
+    const cdp = await page.context().newCDPSession(page);
+    try {
+      await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
+      await page.waitForFunction(() => (window.visualViewport?.scale ?? 1) > 1.5);
+
+      const zoomed = await page.evaluate(() => {
+        const header = document.querySelector('[class*="header"]');
+        let prevented: boolean | null = null;
+        if (header !== null) {
+          const touch = (y: number) =>
+            new Touch({ identifier: 1, target: header, clientX: 120, clientY: y });
+          const start = touch(200);
+          header.dispatchEvent(
+            new TouchEvent("touchstart", {
+              touches: [start],
+              targetTouches: [start],
+              changedTouches: [start],
+              bubbles: true,
+              cancelable: true,
+            }),
+          );
+          const end = touch(100);
+          const move = new TouchEvent("touchmove", {
+            touches: [end],
+            targetTouches: [end],
+            changedTouches: [end],
+            bubbles: true,
+            cancelable: true,
+          });
+          header.dispatchEvent(move);
+          prevented = move.defaultPrevented;
+        }
+        return {
+          scale: window.visualViewport?.scale ?? 1,
+          marked: document.documentElement.dataset.zoomed === "true",
+          html: getComputedStyle(document.documentElement).overscrollBehaviorY,
+          prevented,
+        };
+      });
+
+      // The guard stands down and the root hands the pan back.
+      expect(zoomed.scale).toBeGreaterThan(1.5);
+      expect(zoomed.marked).toBe(true);
+      expect(zoomed.html).toBe("auto");
+      expect(zoomed.prevented).toBe(false);
+    } finally {
+      await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 1 }).catch(() => undefined);
+      await cdp.detach();
+    }
+
+    // Back at normal zoom the page is held still again. The watcher checks
+    // each frame while magnified, so the marker clears without a resize.
+    await page.waitForFunction(() => document.documentElement.dataset.zoomed !== "true");
+    const normal = await page.evaluate(() => ({
+      marked: document.documentElement.dataset.zoomed === "true",
+      html: getComputedStyle(document.documentElement).overscrollBehaviorY,
+    }));
+    expect(normal.marked).toBe(false);
+    expect(normal.html).toBe("none");
+  });
+
   test("the login page keeps its own scrolling on a short window", async ({ page }) => {
     const env = await deskEnv();
     await page.setViewportSize({ width: 390, height: 240 });

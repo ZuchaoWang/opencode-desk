@@ -40,6 +40,65 @@ function verticalOverflow(node: HTMLElement): boolean {
   return overflowY === "auto" || overflowY === "scroll";
 }
 
+// Whether the page is magnified. A zoomed reader pans the visual viewport,
+// which is also the overscroll effect the page suppresses at normal zoom, so
+// the guard and the root CSS leave that pan alone.
+function isZoomed(): boolean {
+  return window.visualViewport !== null && window.visualViewport.scale > 1.01;
+}
+
+// Marks the document while the page is magnified, so the root CSS can give a
+// zoomed reader back the pan that `overscroll-behavior: none` would remove.
+// Runs on every signed-in and signed-out page, because the root rule is
+// global. While magnified it checks each frame, because a zoom-out does not
+// always send a resize or a scroll.
+export function installZoomWatcher(): () => void {
+  const viewport = window.visualViewport;
+  if (viewport === null) return () => {};
+  let frame = 0;
+
+  const mark = (value: boolean) => {
+    if (value) {
+      document.documentElement.dataset.zoomed = "true";
+      document.body.dataset.zoomed = "true";
+    } else {
+      delete document.documentElement.dataset.zoomed;
+      delete document.body.dataset.zoomed;
+    }
+  };
+
+  const tick = () => {
+    if (viewport.scale > 1.01) {
+      mark(true);
+      frame = requestAnimationFrame(tick);
+    } else {
+      frame = 0;
+      mark(false);
+    }
+  };
+
+  const apply = () => {
+    if (viewport.scale > 1.01) {
+      mark(true);
+      if (frame === 0) frame = requestAnimationFrame(tick);
+    } else {
+      if (frame !== 0) cancelAnimationFrame(frame);
+      frame = 0;
+      mark(false);
+    }
+  };
+
+  apply();
+  viewport.addEventListener("resize", apply);
+  viewport.addEventListener("scroll", apply);
+  return () => {
+    if (frame !== 0) cancelAnimationFrame(frame);
+    viewport.removeEventListener("resize", apply);
+    viewport.removeEventListener("scroll", apply);
+    mark(false);
+  };
+}
+
 export function installTouchGuard(): () => void {
   const onStart = (event: TouchEvent) => {
     // A second finger is a pinch or a gesture the page does not own.
@@ -66,6 +125,10 @@ export function installTouchGuard(): () => void {
     if (touch === undefined) return;
     const dy = touch.clientY - gesture.lastY;
     gesture.lastY = touch.clientY;
+
+    // A magnified page pans the visual viewport on a one-finger drag. That
+    // pan is the reader's, not the page drag this guard exists to stop.
+    if (isZoomed()) return;
 
     // Mostly horizontal: a horizontal scroll area or the back swipe, neither
     // of which moves the page vertically.
