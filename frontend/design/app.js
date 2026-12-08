@@ -235,6 +235,43 @@
     toastTimer = setTimeout(() => node.remove(), 2300);
   }
 
+  // Where the tree begins, against the box that scrolls it, and whether the
+  // project's name is in view: the two readings that keep the tree in place
+  // when the line above it changes height, as the application's view does.
+  function treePlace() {
+    const panel = $('#files');
+    const tree = panel?.querySelector('.tree');
+    const title = panel?.querySelector('.foldertitle');
+    if (!panel || !tree || !title) return null;
+    let box = tree;
+    while (box !== null) {
+      const { overflowY } = getComputedStyle(box);
+      if (overflowY === 'auto' || overflowY === 'scroll') break;
+      box = box.parentElement;
+    }
+    if (box === null) return null;
+    const edge = box.getBoundingClientRect().top + box.clientTop;
+    return {
+      box,
+      top: tree.getBoundingClientRect().top - edge,
+      nameInView: title.getBoundingClientRect().bottom > edge,
+    };
+  }
+
+  // The tree keeps its place when the line appears or goes away: the view
+  // scrolls by the shift that is left after the browser's own adjustment,
+  // unless the project's name is in view, where the line pushes the tree
+  // down under the name. The application does the same; Chromium drops its
+  // scroll anchoring when the anchor is a folder's chevron, and a browser
+  // without anchoring would move the rows by the line's height.
+  function holdTree(change) {
+    const before = treePlace();
+    change();
+    const after = treePlace();
+    if (!before || !after || after.top === before.top || before.nameInView) return;
+    before.box.scrollTop += after.top - before.top;
+  }
+
   // The line of a download, where the application reports one: under the
   // project's name, above the tree, while the download runs. The prototype
   // downloads nothing; the line stands for about a second.
@@ -242,10 +279,14 @@
   function showDownloadLine() {
     const line = $('#files [data-download-line]');
     if (!line) return;
-    line.hidden = false;
+    holdTree(() => {
+      line.hidden = false;
+    });
     clearTimeout(downloadTimer);
     downloadTimer = setTimeout(() => {
-      line.hidden = true;
+      holdTree(() => {
+        line.hidden = true;
+      });
     }, 1000);
   }
 
