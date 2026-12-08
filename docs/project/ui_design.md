@@ -50,7 +50,7 @@ On mobile, the top-left button on a project page, New Project, Settings, New Cha
 
 While a conversation or New Chat is open, bottom navigation switches between Chat, Files, and Status. The mobile app can be installed from the browser; it needs a connection to load projects and conversations.
 
-The page itself stays put. A drag that reaches the end of a view's scroll area does not move the header, the bottom navigation, or the page behind them, and does not start the browser's pull-to-refresh; only the view's own scroll area moves.
+The page itself stays put. A drag that reaches the end of a view's scroll area does not move the header, the bottom navigation, or the page behind them, and does not start the browser's pull-to-refresh; only the view's own scroll area moves. A magnified page is the exception: a one-finger drag pans the visual viewport, so a zoomed reader can reach content outside the magnified view.
 
 ## 3. Navigation
 
