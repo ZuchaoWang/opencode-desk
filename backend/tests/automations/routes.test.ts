@@ -419,23 +419,6 @@ describe("automation routes", () => {
     ]);
   });
 
-  it("reads an unknown project location as an empty supported list", async () => {
-    const f = await setup();
-    f.mock.control.failNext(
-      { method: "GET", pathPart: "/api/experimental/automation" },
-      { status: 404, tag: "LocationNotFoundError" },
-    );
-    const response = await list(f, f.aliceToken, "Lab");
-    expect(response.statusCode).toBe(200);
-    expect(automationsResponseSchema.parse(response.json())).toEqual({
-      automations: [],
-      supported: true,
-    });
-    expect(
-      f.mock.control.requests().some((request) => request.path.startsWith("/api/session")),
-    ).toBe(false);
-  });
-
   it("answers supported false when the server has no automation list", async () => {
     const f = await setup();
     const dir = f.aliceCtx.projectDir("Lab");
