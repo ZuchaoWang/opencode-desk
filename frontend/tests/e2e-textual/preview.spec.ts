@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { type DeskEnv, deskEnv, wavBytes, webmBytes } from "./fixtures";
+import { type DeskEnv, deskEnv, portraitWebmBytes, wavBytes, webmBytes } from "./fixtures";
 import {
   CONSOLE_RESOURCE,
   control,
@@ -515,6 +515,7 @@ test.describe("media previews", () => {
     }
     const dir = env.dirOf("demo", project);
     await writeFile(join(dir, "clip.webm"), webmBytes);
+    await writeFile(join(dir, "portrait.webm"), portraitWebmBytes);
     await writeFile(join(dir, "tone.wav"), wavBytes);
     await writeFile(join(dir, "broken.webm"), "not a video");
     await writeFile(join(dir, "clip.mp4"), webmBytes);
@@ -529,48 +530,60 @@ test.describe("media previews", () => {
     await openConversation(page, env, project, id);
   });
 
-  test("WebM loads in the split preview and fits on a phone", async ({ page }) => {
-    await openFile(page, "clip.webm");
-    const body = page.locator('[class*="previewBody"]');
-    const video = body.locator("video[controls]");
-    await expect(video).toHaveAttribute("src", /^blob:/);
-    await expect(body.locator('[class*="loader"]')).toHaveCount(0);
-    await expect(page.locator('[class*="splitLine"]')).toBeVisible();
-    await expect
-      .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
-      .toBeGreaterThanOrEqual(2);
-    await expect(video).toHaveJSProperty("videoWidth", 160);
-    expect(await video.evaluate((v: HTMLVideoElement) => v.duration)).toBeGreaterThan(0);
+  for (const [title, name, videoWidth, videoHeight] of [
+    ["WebM loads in the split preview and fits on a phone", "clip.webm", 160, 90],
+    ["a tall WebM fits inside the preview without scrolling", "portrait.webm", 90, 160],
+  ] as const) {
+    test(title, async ({ page }) => {
+      await openFile(page, name);
+      const body = page.locator('[class*="previewBody"]');
+      const video = body.locator("video[controls]");
+      await expect(video).toHaveAttribute("src", /^blob:/);
+      await expect(body.locator('[class*="loader"]')).toHaveCount(0);
+      await expect(page.locator('[class*="splitLine"]')).toBeVisible();
+      await expect
+        .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
+        .toBeGreaterThanOrEqual(2);
+      expect(await video.evaluate((v: HTMLVideoElement) => v.duration)).toBeGreaterThan(0);
 
-    for (const [width, height] of [
-      [1280, 800],
-      [1280, 560],
-      [812, 375],
-      [568, 320],
-      [390, 844],
-    ] as const) {
-      await page.setViewportSize({ width, height });
-      await expect(video).toBeVisible();
-      const fits = await video.evaluate((v) => {
-        const body = v.parentElement;
-        const panel = document.getElementById("side-panel-body");
-        if (!body || !panel) return false;
-        const box = v.getBoundingClientRect();
-        const bounds = panel.getBoundingClientRect();
-        return (
-          box.left >= bounds.left &&
-          box.right <= bounds.right &&
-          box.bottom <= bounds.bottom &&
-          body.scrollWidth <= body.clientWidth &&
-          body.scrollHeight <= body.clientHeight + 1
-        );
-      });
-      expect(fits, `${width}×${height}`).toBe(true);
-    }
-    await expect(fileRow(page, "clip.webm")).toBeHidden();
-    await page.getByRole("button", { name: "Back to files" }).click();
-    await expect(fileRow(page, "clip.webm")).toBeVisible();
-  });
+      let backToList = false;
+      for (const [width, height] of [
+        [1280, 800],
+        [1280, 560],
+        [812, 375],
+        [568, 320],
+        [390, 844],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        if (backToList) await openFile(page, name);
+        await expect(video).toBeVisible();
+        await expect(video).toHaveJSProperty("videoWidth", videoWidth);
+        await expect(video).toHaveJSProperty("videoHeight", videoHeight);
+        const fits = await video.evaluate((v) => {
+          const body = v.parentElement;
+          const panel = document.getElementById("side-panel-body");
+          if (!body || !panel) return false;
+          const box = v.getBoundingClientRect();
+          const bounds = panel.getBoundingClientRect();
+          return (
+            box.left >= bounds.left &&
+            box.right <= bounds.right &&
+            box.top >= bounds.top &&
+            box.bottom <= bounds.bottom &&
+            body.scrollWidth <= body.clientWidth &&
+            body.scrollHeight <= body.clientHeight
+          );
+        });
+        expect(fits, `${width}×${height}`).toBe(true);
+        backToList = width < 768 || height < 560;
+        if (backToList) {
+          await expect(fileRow(page, name)).toBeHidden();
+          await page.getByRole("button", { name: "Back to files" }).click();
+          await expect(fileRow(page, name)).toBeVisible();
+        }
+      }
+    });
+  }
 
   test("WAV loads in the audio player", async ({ page }) => {
     await openFile(page, "tone.wav");
