@@ -18,8 +18,11 @@ export interface ConversationState {
   // only — the whole slice is dropped on a session's end or a sign-out.
   drafts: Record<string, string>;
   // How many `files.changed` events arrived per project. The file browser and
-  // the open preview watch their project's count and refetch when it moves.
+  // non-media previews refetch when their project's count moves.
   filesVersions: Record<string, number>;
+  // Events per [project, path]. Media previews watch their own path and the
+  // project's null path so unrelated writes do not interrupt playback.
+  filePathVersions: Record<string, number>;
   // How many turn ends the stream reported (a `conversation.updated` whose
   // summary goes idle). The file browser refetches on each one, because the
   // agent may have written files during the turn.
@@ -45,6 +48,7 @@ export const initialConversationState: ConversationState = {
   openId: null,
   drafts: {},
   filesVersions: {},
+  filePathVersions: {},
   turnEnds: 0,
   holdsPieces: {},
   lastChangeAt: {},
@@ -403,9 +407,12 @@ const conversationSlice = createSlice({
         case "conversation.deleted":
           removeConversation(state, event.id);
           break;
-        case "files.changed":
+        case "files.changed": {
           state.filesVersions[event.project] = (state.filesVersions[event.project] ?? 0) + 1;
+          const key = JSON.stringify([event.project, event.path]);
+          state.filePathVersions[key] = (state.filePathVersions[key] ?? 0) + 1;
           break;
+        }
         case "message.updated":
           applyMessage(state, { conversationId: event.conversationId, message: event.message });
           break;

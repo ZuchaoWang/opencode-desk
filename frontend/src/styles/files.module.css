@@ -301,6 +301,19 @@
   height: auto;
 }
 
+/* A tall video shrinks with the preview, including on a phone in landscape. */
+.previewBody:has(> .previewMedia) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.previewMedia {
+  width: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
 .previewText {
   margin: 0;
   font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
