@@ -356,6 +356,114 @@ export const renameRequestSchema = z.object({
   name: z.string().min(1).max(FILE_NAME_MAX_LENGTH),
 });
 
+// --- project status: Git repository and automations (read-only) -------------------
+
+// The remote a Git repository fetches from.
+export const gitRemoteSchema = z.object({
+  name: z.string().min(1),
+  // The remote's fetch address as text, with any credentials, query string and
+  // fragment removed ("github.com/nemo/research"); null when the address
+  // cannot be shown safely.
+  label: z.string().min(1).nullable(),
+  // A web address for the remote. Only an http or https address has one.
+  href: z.url().nullable(),
+});
+export type GitRemote = z.infer<typeof gitRemoteSchema>;
+
+export const gitCommitSchema = z.object({
+  hash: z.string().regex(/^[0-9a-f]{40}([0-9a-f]{24})?$/),
+  shortHash: z.string().regex(/^[0-9a-f]{4,64}$/),
+  committedAt: z.number().int().nonnegative(),
+  subject: z.string(),
+});
+export type GitCommit = z.infer<typeof gitCommitSchema>;
+
+// Uncommitted changes in the work tree. An untracked file counts as `added`,
+// and a path changed both in the index and in the work tree counts once.
+export const gitChangesSchema = z.object({
+  modified: z.number().int().nonnegative(),
+  added: z.number().int().nonnegative(),
+  deleted: z.number().int().nonnegative(),
+  conflicts: z.number().int().nonnegative(),
+});
+export type GitChanges = z.infer<typeof gitChangesSchema>;
+
+// What the project root's own Git repository looks like right now. Desk reads
+// it without contacting any remote, so `ahead` and `behind` compare with the
+// remote-tracking branch as it was last fetched.
+export const projectGitSchema = z.discriminatedUnion("state", [
+  // The project root holds no `.git` directory.
+  z.object({ state: z.literal("none") }),
+  // A repository is there, and Git could not read it.
+  z.object({ state: z.literal("unavailable") }),
+  z.object({
+    state: z.literal("ready"),
+    // The checked-out branch; null on a detached HEAD.
+    branch: z.string().nullable(),
+    // The remote-tracking branch of the current branch, such as "origin/main".
+    // Null when the branch tracks none.
+    upstream: z.string().nullable(),
+    // Commits the branch has that the upstream lacks, and the other way round.
+    // Null when the two cannot be compared.
+    ahead: z.number().int().nonnegative().nullable(),
+    behind: z.number().int().nonnegative().nullable(),
+    // The remote the current branch tracks; without an upstream, the only
+    // remote when there is exactly one. Null when there is none to name.
+    remote: gitRemoteSchema.nullable(),
+    remoteCount: z.number().int().nonnegative(),
+    // Null before the first commit and when Git could not report them.
+    changes: gitChangesSchema.nullable(),
+    // The commit the current branch points at; null before the first commit.
+    commit: gitCommitSchema.nullable(),
+  }),
+]);
+export type ProjectGit = z.infer<typeof projectGitSchema>;
+
+export const projectGitResponseSchema = z.object({ git: projectGitSchema });
+
+// An OpenCode automation as the interface shows it. What it does is named by
+// kind only: its prompt, code, command and output never leave the backend.
+export const automationTriggerSchema = z.discriminatedUnion("type", [
+  // `at` is an instant or a wall-clock time, as OpenCode stores it.
+  z.object({ type: z.literal("at"), at: z.string() }),
+  // `every` is a duration such as "90 seconds" or "2 hours".
+  z.object({ type: z.literal("every"), every: z.string() }),
+  // `cron` is a cron expression such as "0 9 * * 1-5".
+  z.object({ type: z.literal("cron"), cron: z.string() }),
+  // An event of a connected MCP server.
+  z.object({ type: z.literal("event"), server: z.string(), event: z.string() }),
+]);
+export type AutomationTrigger = z.infer<typeof automationTriggerSchema>;
+
+export const automationSchema = z.object({
+  id: z.string().regex(/^aut_/),
+  name: z.string(),
+  status: z.enum(["active", "paused", "done"]),
+  trigger: automationTriggerSchema,
+  // The time zone the schedule is written in.
+  timeZone: z.string(),
+  action: z.enum(["prompt", "code", "shell"]),
+  // Epoch milliseconds; null when OpenCode records none.
+  nextDueAt: z.number().int().nonnegative().nullable(),
+  lastRunAt: z.number().int().nonnegative().nullable(),
+  lastOutcome: z.enum(["fired", "late", "skipped", "disabled", "failed", "expired"]).nullable(),
+  runCount: z.number().int().nonnegative(),
+  expiresAt: z.number().int().nonnegative().nullable(),
+  // The conversation that created the automation, when it is a conversation
+  // of this project.
+  conversation: z.object({ id: SESSION_ID, title: z.string() }).nullable(),
+  createdAt: z.number().int().nonnegative(),
+  updatedAt: z.number().int().nonnegative(),
+});
+export type Automation = z.infer<typeof automationSchema>;
+
+export const automationsResponseSchema = z.object({
+  automations: z.array(automationSchema),
+  // False when the user's OpenCode server has no automation list; the array
+  // is then empty.
+  supported: z.boolean(),
+});
+
 // --- live events (server-sent events, one JSON object per `data:` line) -----------
 
 export const deskEventSchema = z.discriminatedUnion("type", [

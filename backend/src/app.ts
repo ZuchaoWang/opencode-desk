@@ -4,6 +4,7 @@ import fastifyStatic from "@fastify/static";
 import fastify, { type FastifyError, type FastifyInstance } from "fastify";
 import { ZodError } from "zod";
 import { authPlugin, meResponse } from "./auth/plugin.js";
+import { automationRoutes } from "./automations/routes.js";
 import { userContext } from "./common/config.js";
 import { DeskError, formatZodError } from "./common/errors.js";
 import { applySecurityHeaders, jsonError } from "./common/http.js";
@@ -13,6 +14,7 @@ import { EventsHub } from "./events/hub.js";
 import { eventRoutes } from "./events/routes.js";
 import { type FileHooks, filesRoutes } from "./files/routes.js";
 import { createFileService } from "./files/service.js";
+import { gitRoutes } from "./git/routes.js";
 import { catchUp, type SnapshotLog, snapshotProject } from "./git/snapshot.js";
 import { previewRoutes } from "./previews/routes.js";
 import { projectRoutes } from "./projects/routes.js";
@@ -249,6 +251,8 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   });
 
   await app.register(projectRoutes, { projects, conversations });
+  await app.register(gitRoutes);
+  await app.register(automationRoutes, { conversations, projects });
   await app.register(conversationRoutes, { conversations, hub });
   await app.register(filesRoutes, {
     files,

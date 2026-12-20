@@ -28,7 +28,8 @@ describe("security header constants", () => {
   it("matches the documented HTML content security policy", () => {
     expect(HTML_CSP).toBe(
       "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-        "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; " +
+        "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; " +
+        "connect-src 'self'; " +
         "worker-src 'self' blob:; object-src 'none'; base-uri 'none'; " +
         "form-action 'self'; frame-ancestors 'none'",
     );

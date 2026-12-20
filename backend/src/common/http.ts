@@ -5,7 +5,8 @@ import type { FastifyReply } from "fastify";
 // raw file and preview responses (later tasks) swap in the sandbox CSP.
 export const HTML_CSP =
   "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
-  "img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; " +
+  "img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; " +
+  "connect-src 'self'; " +
   "worker-src 'self' blob:; object-src 'none'; base-uri 'none'; " +
   "form-action 'self'; frame-ancestors 'none'";
 
