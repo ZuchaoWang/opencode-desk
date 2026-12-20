@@ -124,8 +124,7 @@ describe("project Git route", () => {
       upstream: null,
       ahead: null,
       behind: null,
-      remote: null,
-      remoteCount: 0,
+      remotes: [],
       changes: { modified: 0, added: 0, deleted: 0, conflicts: 0 },
       commit: { subject: "route commit" },
     });

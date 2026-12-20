@@ -26,10 +26,11 @@ import { type HeadState, readHead, readRef } from "./publish.js";
 
 // A read-only summary of the project root's own Git repository. Git never runs
 // against that repository as a repository: Desk reads `.git/config`, `HEAD`,
-// the upstream ref and the index through descriptors it opened itself, and
-// runs the few read-only commands in a private repository with the fixed
-// configuration, confined to the project as read-only. The project's own
-// configuration, hooks, filters, refs and logs never govern a command.
+// the upstream ref, the index and the shallow boundary through descriptors it
+// opened itself, and runs the few read-only commands in a private repository
+// with the fixed configuration, confined to the project as read-only. The
+// project's own configuration, hooks, filters, refs and logs never govern a
+// command.
 
 export interface GitSummaryLog {
   warn(message: string): void;
@@ -56,6 +57,7 @@ const CONFIG_MAX = 1024 * 1024;
 // Same caps as the snapshot's copy of the project-controlled repository files.
 const INDEX_MAX = 64 * 1024 * 1024;
 const EXCLUDE_MAX = 16 * 1024 * 1024;
+const SHALLOW_MAX = 16 * 1024 * 1024;
 
 // The same hardening flags the snapshot runs with. The private repository's
 // configuration already lacks every project-defined command, and the fixed
@@ -85,6 +87,7 @@ const CONFIG_PATTERN =
 const GIT = Buffer.from(".git");
 const CONFIG = Buffer.from("config");
 const INDEX = Buffer.from("index");
+const SHALLOW = Buffer.from("shallow");
 const INFO = Buffer.from("info");
 const EXCLUDE = Buffer.from("exclude");
 const BRANCH_PREFIX = Buffer.from("refs/heads/");
@@ -442,6 +445,35 @@ function privateConfig(core: Map<string, Buffer | null>): string {
   return content;
 }
 
+async function readShallow(gitFd: number): Promise<Buffer | null> {
+  let handle: FileHandle;
+  try {
+    handle = await openFileChain(gitFd, SHALLOW);
+  } catch (error) {
+    if (isPathChanged(error, "ENOENT")) return null;
+    throw failure("shallow", "no exit status (the file cannot be read)");
+  }
+  try {
+    let stat: BigIntStats;
+    try {
+      stat = await handle.stat({ bigint: true });
+    } catch {
+      throw failure("shallow", "no exit status (the file cannot be read)");
+    }
+    if (!stat.isFile()) throw failure("shallow", "no exit status (not a regular file)");
+    if (stat.size > BigInt(SHALLOW_MAX)) {
+      throw failure("shallow", "no exit status (larger than 16 MiB)");
+    }
+    try {
+      return await handle.readFile();
+    } catch {
+      throw failure("shallow", "no exit status (the file cannot be read)");
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 async function writePrivateRepository(
   privateDir: string,
   gitFd: number,
@@ -466,13 +498,12 @@ async function writePrivateRepository(
   try {
     indexEntry = await lstatChain(gitFd, [INDEX]);
   } catch (error) {
-    if (!isPathChanged(error, "ENOENT") || head.id !== null) {
-      throw failure(
-        "index",
-        head.id === null
-          ? "no exit status (the index cannot be read)"
-          : "no exit status (the repository has no index)",
-      );
+    if (isPathChanged(error, "ENOENT")) {
+      if (head.id !== null) {
+        throw failure("index", "no exit status (the repository has no index)");
+      }
+    } else {
+      throw failure("index", "no exit status (the index cannot be read)");
     }
   }
   if (indexEntry !== null) {
@@ -494,6 +525,13 @@ async function writePrivateRepository(
       // depend on it.
     }
     usedIndex = indexEntry;
+  }
+
+  // A shallow clone's boundary only lives in this file; without the copy the
+  // private repository cannot parse commits whose parent is outside it.
+  const shallow = await readShallow(gitFd);
+  if (shallow !== null) {
+    await writeFile(join(privateDir, "shallow"), shallow, { mode: 0o644 });
   }
 
   try {
@@ -1031,7 +1069,7 @@ async function summarize(
       const status = parseStatus(statusResult.stdout);
       // The private repository carries the HEAD Desk read: a branch without a
       // commit stays without one, and a commit must be the one Git describes.
-      if ((status.oid === null) !== (head.id === null)) throw malformedStatus();
+      if (status.oid !== head.id) throw malformedStatus();
       const changes = status.changes;
 
       if (status.oid !== null) {
@@ -1098,14 +1136,16 @@ async function summarize(
         return null;
       }
       if (!sameHead(head, headAfter)) return null;
-      if (usedIndex !== null) {
-        let indexAfter: BigIntStats;
-        try {
-          indexAfter = await lstatChain(gitHandle.fd, [INDEX]);
-        } catch {
-          return null;
-        }
-        if (!sameIndex(usedIndex, indexAfter)) return null;
+      let indexAfter: BigIntStats | null = null;
+      try {
+        indexAfter = await lstatChain(gitHandle.fd, [INDEX]);
+      } catch (error) {
+        if (!isPathChanged(error, "ENOENT")) return null;
+      }
+      if (usedIndex === null) {
+        if (indexAfter !== null) return null;
+      } else if (indexAfter === null || !sameIndex(usedIndex, indexAfter)) {
+        return null;
       }
 
       return {
