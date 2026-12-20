@@ -35,9 +35,21 @@ export interface GitSummaryLog {
   warn(message: string): void;
 }
 
+export interface GitSummaryOptions {
+  log?: GitSummaryLog;
+  timeoutMs?: number;
+}
+
+export type GitSummaryArgument = GitSummaryLog | GitSummaryOptions;
+
+const READ_TIMEOUT_MS = 15_000;
+const REMOVAL_WARNING = "git summary: the private repository was not removed";
+
 // The child always sees the project directory descriptor as fd 3; input
 // descriptors (the config copy for one command) follow it.
 const PROJECT_FD = 3;
+// The per-command ceiling; the whole read has its own deadline of
+// `READ_TIMEOUT_MS` by default and each command gets what remains of it.
 const GIT_TIMEOUT_MS = 15_000;
 const GIT_MAX_BUFFER = 8 * 1024 * 1024;
 const CONFIG_MAX = 1024 * 1024;
@@ -68,7 +80,7 @@ const HARDENING_FLAGS = [
 ];
 
 const CONFIG_PATTERN =
-  "^(remote\\..*\\.url|branch\\..*\\.(remote|merge)|core\\.(filemode|symlinks|ignorecase|autocrlf|eol|precomposeunicode))$";
+  "^(remote\\..*\\.(url|fetch)|branch\\..*\\.(remote|merge)|core\\.(filemode|symlinks|ignorecase|autocrlf|eol|precomposeunicode))$";
 
 const GIT = Buffer.from(".git");
 const CONFIG = Buffer.from("config");
@@ -76,7 +88,6 @@ const INDEX = Buffer.from("index");
 const INFO = Buffer.from("info");
 const EXCLUDE = Buffer.from("exclude");
 const BRANCH_PREFIX = Buffer.from("refs/heads/");
-const UPSTREAM_PREFIX = Buffer.from("refs/remotes/");
 const DOT_LOCK = Buffer.from(".lock");
 const DOT = Buffer.from(".");
 const REF_FORBIDDEN = new Set([0x20, 0x7e, 0x5e, 0x3a, 0x3f, 0x2a, 0x5b, 0x5c]);
@@ -133,14 +144,27 @@ function commandSucceeded(result: GitResult): boolean {
   );
 }
 
+function timedOutResult(): GitResult {
+  return {
+    code: 1,
+    stdout: Buffer.alloc(0),
+    signal: null,
+    timedOut: true,
+    tooLarge: false,
+    spawnError: false,
+  };
+}
+
 function spawnGit(
   privateDir: string,
   workTree: string,
   projectFd: number,
   args: string[],
   environment: Record<string, string>,
+  timeoutMs: number,
   options: SpawnOptions = {},
 ): Promise<GitResult> {
+  if (timeoutMs <= 0) return Promise.resolve(timedOutResult());
   return new Promise((resolvePromise) => {
     const extraFds = [projectFd, ...(options.extraFds ?? [])];
     const command = [
@@ -169,10 +193,13 @@ function spawnGit(
     let timedOut = false;
     let spawnError = false;
     let settled = false;
-    const timer = setTimeout(() => {
-      timedOut = true;
-      child.kill("SIGKILL");
-    }, GIT_TIMEOUT_MS);
+    const timer = setTimeout(
+      () => {
+        timedOut = true;
+        child.kill("SIGKILL");
+      },
+      Math.min(GIT_TIMEOUT_MS, timeoutMs),
+    );
     const finish = (code: number | null, signal: string | null): void => {
       if (settled) return;
       settled = true;
@@ -256,6 +283,7 @@ async function readConfig(
   privateDir: string,
   workTree: string,
   realGitDir: string,
+  deadline: number,
 ): Promise<ConfigData> {
   let handle: FileHandle;
   try {
@@ -290,6 +318,7 @@ async function readConfig(
         CONFIG_PATTERN,
       ],
       privateEnvironment(privateDir, workTree, realGitDir),
+      deadline - Date.now(),
       { extraFds: [handle.fd] },
     );
     if (
@@ -332,8 +361,11 @@ function normalizeEol(value: Buffer | null): string | null {
 }
 
 interface ParsedConfig {
-  // Last value of `remote.<name>.url`, keyed by the latin1 bytes of the name.
+  // First non-empty value of `remote.<name>.url`, keyed by the latin1 bytes
+  // of the name. A remote whose first value is empty has no entry here.
   remotes: Map<string, Buffer>;
+  // All `remote.<name>.fetch` values in configuration order.
+  remoteFetch: Map<string, Buffer[]>;
   branchRemote: Map<string, Buffer>;
   branchMerge: Map<string, Buffer>;
   core: Map<string, Buffer | null>;
@@ -341,6 +373,8 @@ interface ParsedConfig {
 
 function parseConfig(config: ConfigData): ParsedConfig {
   const remotes = new Map<string, Buffer>();
+  const remoteUrlSeen = new Set<string>();
+  const remoteFetch = new Map<string, Buffer[]>();
   const branchRemote = new Map<string, Buffer>();
   const branchMerge = new Map<string, Buffer>();
   const core = new Map<string, Buffer | null>();
@@ -348,8 +382,20 @@ function parseConfig(config: ConfigData): ParsedConfig {
     if (key.startsWith("remote.") && key.endsWith(".url")) {
       const name = key.slice("remote.".length, -".url".length);
       if (name.length === 0) continue;
-      if (value === null || value.length === 0) remotes.delete(name);
-      else remotes.set(name, value);
+      // Git fetches from the first configured URL; later values do not
+      // replace it, and an empty first value means the remote has no address.
+      if (!remoteUrlSeen.has(name)) {
+        remoteUrlSeen.add(name);
+        if (value !== null && value.length > 0) remotes.set(name, value);
+      }
+      continue;
+    }
+    if (key.startsWith("remote.") && key.endsWith(".fetch")) {
+      const name = key.slice("remote.".length, -".fetch".length);
+      if (name.length === 0) continue;
+      const values = remoteFetch.get(name) ?? [];
+      values.push(value === null ? Buffer.alloc(0) : value);
+      remoteFetch.set(name, values);
       continue;
     }
     if (key.startsWith("branch.") && key.endsWith(".remote")) {
@@ -378,7 +424,7 @@ function parseConfig(config: ConfigData): ParsedConfig {
       }
     }
   }
-  return { remotes, branchRemote, branchMerge, core };
+  return { remotes, remoteFetch, branchRemote, branchMerge, core };
 }
 
 function privateConfig(core: Map<string, Buffer | null>): string {
@@ -401,7 +447,7 @@ async function writePrivateRepository(
   gitFd: number,
   head: HeadState,
   core: Map<string, Buffer | null>,
-): Promise<void> {
+): Promise<BigIntStats | null> {
   await writeFile(join(privateDir, "config"), privateConfig(core), { mode: 0o644 });
   await writeFile(
     join(privateDir, "HEAD"),
@@ -411,6 +457,7 @@ async function writePrivateRepository(
   await mkdir(join(privateDir, "refs"), { recursive: true });
   await mkdir(join(privateDir, "objects"), { recursive: true });
 
+  let usedIndex: BigIntStats | null = null;
   if (head.id !== null) {
     // A status needs the project's index byte for byte. Missing, non-regular
     // and oversized indexes are refused; a split index is caught by Git when
@@ -441,6 +488,7 @@ async function writePrivateRepository(
       // Timestamp preservation only avoids extra hashing; correctness does not
       // depend on it.
     }
+    usedIndex = indexEntry;
   }
 
   try {
@@ -450,7 +498,7 @@ async function writePrivateRepository(
       try {
         exclude = await readFileChain(info.fd, EXCLUDE, EXCLUDE_MAX, "repository info/exclude");
       } catch (error) {
-        if (isPathChanged(error, "ENOENT") || isPathChanged(error, "ELOOP")) return;
+        if (isPathChanged(error, "ENOENT") || isPathChanged(error, "ELOOP")) return usedIndex;
         throw failure("exclude", "no exit status (info/exclude cannot be read)");
       }
       await mkdir(join(privateDir, "info"));
@@ -464,6 +512,7 @@ async function writePrivateRepository(
       throw failure("exclude", "no exit status (info/exclude cannot be read)");
     }
   }
+  return usedIndex;
 }
 
 interface ParsedStatus {
@@ -552,7 +601,7 @@ function parseStatus(output: Buffer): ParsedStatus {
       const y = xy.readUInt8(1);
       let rank: number;
       if (x === 0x44 || y === 0x44) rank = DELETED_RANK;
-      else if (x === 0x41) rank = ADDED_RANK;
+      else if (x === 0x41 || y === 0x41) rank = ADDED_RANK;
       else rank = MODIFIED_RANK;
       const key = path.toString("latin1");
       const current = categories.get(key);
@@ -622,15 +671,17 @@ function parseLogOutput(output: Buffer, expectedOid: string): GitCommit | null {
   return { hash, shortHash, committedAt: milliseconds, subject };
 }
 
-function usableRef(ref: Buffer, prefix: Buffer): boolean {
-  if (ref.length <= prefix.length) return false;
-  if (!ref.subarray(0, prefix.length).equals(prefix)) return false;
-  const name = ref.subarray(prefix.length);
-  if (name[0] === 0x2e || name[name.length - 1] === 0x2e) return false;
-  if (name.some((byte) => byte < 0x20 || byte === 0x7f || REF_FORBIDDEN.has(byte))) return false;
-  const text = name.toString("latin1");
+function validRefName(ref: Buffer): boolean {
+  if (ref.length === 0) return false;
+  const text = ref.toString("latin1");
+  if (text === "@") return false;
+  if (ref[0] === 0x2f || ref[ref.length - 1] === 0x2f) return false;
+  if (ref[ref.length - 1] === 0x2e) return false;
+  for (const byte of ref) {
+    if (byte < 0x20 || byte === 0x7f || REF_FORBIDDEN.has(byte)) return false;
+  }
   if (text.includes("..") || text.includes("@{")) return false;
-  return splitPath(name).every(
+  return splitPath(ref).every(
     (part) =>
       part.length > 0 &&
       part[0] !== 0x2e &&
@@ -639,6 +690,87 @@ function usableRef(ref: Buffer, prefix: Buffer): boolean {
         part.subarray(part.length - DOT_LOCK.length).equals(DOT_LOCK)
       ),
   );
+}
+
+function countStars(value: string): number {
+  let count = 0;
+  for (const char of value) if (char === "*") count += 1;
+  return count;
+}
+
+type RefSpec =
+  | { kind: "skip" }
+  | {
+      kind: "mapping";
+      source: string;
+      destination: string;
+      sourceWildcard: boolean;
+    };
+
+function parseRefSpec(value: string): RefSpec | null {
+  if (value.startsWith("^")) return { kind: "skip" };
+  let rest = value;
+  if (rest.startsWith("+")) rest = rest.slice(1);
+  const colon = rest.indexOf(":");
+  if (colon < 0) return { kind: "skip" };
+  if (rest.indexOf(":", colon + 1) >= 0) return null;
+  const source = rest.slice(0, colon);
+  const rawDestination = rest.slice(colon + 1);
+  if (rawDestination === "") return { kind: "skip" };
+  if (source === "") return null;
+  const sourceStars = countStars(source);
+  const destinationStars = countStars(rawDestination);
+  if (sourceStars > 1 || destinationStars > 1) return null;
+  if (sourceStars === 1 && destinationStars !== 1) return null;
+  if (sourceStars === 0 && destinationStars !== 0) return null;
+  const destination = rawDestination.startsWith("refs/")
+    ? rawDestination
+    : `refs/heads/${rawDestination}`;
+  const sourceCheck = Buffer.from(source.replaceAll("*", "x"), "latin1");
+  const destinationCheck = Buffer.from(destination.replaceAll("*", "x"), "latin1");
+  if (!validRefName(sourceCheck) || !validRefName(destinationCheck)) return null;
+  return {
+    kind: "mapping",
+    source,
+    destination,
+    sourceWildcard: sourceStars === 1,
+  };
+}
+
+function resolveTrackingRef(mergeRef: Buffer, fetchValues: Buffer[] | undefined): Buffer | null {
+  if (fetchValues === undefined || fetchValues.length === 0) return null;
+  if (!validRefName(mergeRef)) return null;
+  const mergeText = mergeRef.toString("latin1");
+  const specs: Extract<RefSpec, { kind: "mapping" }>[] = [];
+  for (const raw of fetchValues) {
+    const parsed = parseRefSpec(raw.toString("latin1"));
+    if (parsed === null) return null;
+    if (parsed.kind === "mapping") specs.push(parsed);
+  }
+  for (const spec of specs) {
+    let matched: string | null = null;
+    if (spec.sourceWildcard) {
+      const starIndex = spec.source.indexOf("*");
+      const prefix = spec.source.slice(0, starIndex);
+      const suffix = spec.source.slice(starIndex + 1);
+      if (
+        mergeText.length >= prefix.length + suffix.length &&
+        mergeText.startsWith(prefix) &&
+        mergeText.endsWith(suffix)
+      ) {
+        matched = mergeText.slice(prefix.length, mergeText.length - suffix.length);
+      }
+    } else if (mergeText === spec.source) {
+      matched = "";
+    }
+    if (matched === null) continue;
+    const destinationText = spec.sourceWildcard
+      ? spec.destination.replace("*", matched)
+      : spec.destination;
+    const resolved = Buffer.from(destinationText, "latin1");
+    return validRefName(resolved) ? resolved : null;
+  }
+  return null;
 }
 
 function parseCounts(output: Buffer): [number, number] | null {
@@ -764,13 +896,13 @@ function findUpstream(head: HeadState, config: ParsedConfig): UpstreamInfo | nul
   const branch = mergeValue.subarray(BRANCH_PREFIX.length);
   if (branch.length === 0) return null;
   const upstream = Buffer.concat([remoteValue, Buffer.from("/"), branch]);
-  const ref = Buffer.concat([UPSTREAM_PREFIX, remoteValue, Buffer.from("/"), branch]);
-  const valid = usableRef(ref, UPSTREAM_PREFIX);
+  const remoteKey = remoteValue.toString("latin1");
+  const ref = resolveTrackingRef(mergeValue, config.remoteFetch.get(remoteKey));
   return {
-    remoteKey: remoteValue.toString("latin1"),
+    remoteKey,
     remoteName: remoteValue.toString("utf8"),
     upstream: upstream.toString("utf8"),
-    ref: valid ? ref : null,
+    ref,
   };
 }
 
@@ -780,7 +912,29 @@ function makeRemote(name: string, url: Buffer | undefined): GitRemote {
   return { name, label: display.label, href: display.href };
 }
 
-async function summarize(handle: ProjectHandle): Promise<ProjectGit> {
+function sameHead(a: HeadState, b: HeadState): boolean {
+  if (a.id !== b.id) return false;
+  if (a.ref === null || b.ref === null) return a.ref === b.ref;
+  return a.ref.equals(b.ref);
+}
+
+function sameIndex(a: BigIntStats, b: BigIntStats): boolean {
+  return (
+    a.dev === b.dev &&
+    a.ino === b.ino &&
+    a.size === b.size &&
+    a.mtimeNs === b.mtimeNs &&
+    a.ctimeNs === b.ctimeNs
+  );
+}
+
+// One attempt of the summary. Returns null when HEAD or the index moved while
+// the attempt ran, so the caller can start the whole read over.
+async function summarize(
+  handle: ProjectHandle,
+  log: GitSummaryLog | undefined,
+  deadline: number,
+): Promise<ProjectGit | null> {
   let entry: BigIntStats;
   try {
     entry = await lstatChain(handle.fd, [GIT]);
@@ -838,12 +992,12 @@ async function summarize(handle: ProjectHandle): Promise<ProjectGit> {
 
       const workTree = handle.realPath;
       const config = parseConfig(
-        await readConfig(handle.fd, gitHandle.fd, privateDir, workTree, realGitDir),
+        await readConfig(handle.fd, gitHandle.fd, privateDir, workTree, realGitDir, deadline),
       );
-      await writePrivateRepository(privateDir, gitHandle.fd, head, config.core);
+      const usedIndex = await writePrivateRepository(privateDir, gitHandle.fd, head, config.core);
       const environment = privateEnvironment(privateDir, workTree, realGitDir);
       const run = (args: string[]): Promise<GitResult> =>
-        spawnGit(privateDir, workTree, handle.fd, args, environment);
+        spawnGit(privateDir, workTree, handle.fd, args, environment, deadline - Date.now());
 
       const branch =
         head.ref === null ? null : head.ref.subarray(BRANCH_PREFIX.length).toString("utf8");
@@ -877,9 +1031,14 @@ async function summarize(handle: ProjectHandle): Promise<ProjectGit> {
           "--format=%H%x00%h%x00%ct%x00%s",
           status.oid,
         ]);
-        if (commandSucceeded(logResult)) {
-          commit = parseLogOutput(logResult.stdout, status.oid);
+        if (!commandSucceeded(logResult)) {
+          throw failure("log", exitDetail(logResult));
         }
+        const parsedCommit = parseLogOutput(logResult.stdout, status.oid);
+        if (parsedCommit === null) {
+          throw failure("log", "exit 0 (malformed output)");
+        }
+        commit = parsedCommit;
 
         if (upstreamInfo !== null && upstreamInfo.ref !== null) {
           let upstreamOid: string | null = null;
@@ -918,6 +1077,26 @@ async function summarize(handle: ProjectHandle): Promise<ProjectGit> {
         }
       }
 
+      // A snapshot publishes its index before it advances the branch. If
+      // either changed while this attempt ran, the next attempt starts with a
+      // fresh HEAD, configuration and index.
+      let headAfter: HeadState;
+      try {
+        headAfter = await readHead(gitHandle.fd);
+      } catch {
+        return null;
+      }
+      if (!sameHead(head, headAfter)) return null;
+      if (head.id !== null) {
+        let indexAfter: BigIntStats;
+        try {
+          indexAfter = await lstatChain(gitHandle.fd, [INDEX]);
+        } catch {
+          return null;
+        }
+        if (usedIndex === null || !sameIndex(usedIndex, indexAfter)) return null;
+      }
+
       return {
         state: "ready",
         branch,
@@ -930,19 +1109,45 @@ async function summarize(handle: ProjectHandle): Promise<ProjectGit> {
         commit,
       };
     } finally {
-      await rm(privateDir, { recursive: true, force: true }).catch(() => {});
+      try {
+        await rm(privateDir, { recursive: true, force: true });
+      } catch {
+        log?.warn(REMOVAL_WARNING);
+      }
     }
   } finally {
     await gitHandle.close();
   }
 }
 
+function normalizeOptions(arg: GitSummaryArgument | undefined): {
+  log: GitSummaryLog | undefined;
+  timeoutMs: number;
+} {
+  if (arg !== undefined && typeof (arg as GitSummaryLog).warn === "function") {
+    return { log: arg as GitSummaryLog, timeoutMs: READ_TIMEOUT_MS };
+  }
+  const options = (arg ?? {}) as GitSummaryOptions;
+  const timeout = options.timeoutMs;
+  const timeoutMs =
+    typeof timeout === "number" && Number.isFinite(timeout) && timeout >= 0
+      ? timeout
+      : READ_TIMEOUT_MS;
+  return { log: options.log, timeoutMs };
+}
+
 export async function readProjectGit(
   handle: ProjectHandle,
-  log?: GitSummaryLog,
+  arg?: GitSummaryArgument,
 ): Promise<ProjectGit> {
+  const { log, timeoutMs } = normalizeOptions(arg);
+  const deadline = Date.now() + timeoutMs;
   try {
-    return await summarize(handle);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const result = await summarize(handle, log, deadline);
+      if (result !== null) return result;
+    }
+    throw failure("repository", "changed during the read");
   } catch (error) {
     if (error instanceof GitReadFailure) {
       log?.warn(`git summary: ${error.step} failed (${error.detail})`);

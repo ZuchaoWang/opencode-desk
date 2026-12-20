@@ -146,6 +146,26 @@ describe("project Git route", () => {
     });
   });
 
+  it("answers 200 unavailable for a broken repository", async () => {
+    const created = await app.inject({
+      method: "POST",
+      url: "/api/projects",
+      headers: { authorization: `Bearer ${aliceToken}` },
+      payload: { name: "Broken" },
+    });
+    expect(created.statusCode).toBe(201);
+    const dir = join(homeRoot, "user-01", "workspace", "Broken");
+    await mkdir(join(dir, ".git"), { recursive: true });
+    await writeFile(join(dir, ".git", "HEAD"), "not a reference\n");
+    const response = await app.inject({
+      method: "GET",
+      url: "/api/projects/Broken/git",
+      headers: { authorization: `Bearer ${aliceToken}` },
+    });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toEqual({ git: { state: "unavailable" } });
+  });
+
   it("answers 404 for an unknown project and for the other user's project", async () => {
     const unknown = await app.inject({
       method: "GET",
