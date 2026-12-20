@@ -1,7 +1,15 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { type DeskEnv, deskEnv, portraitWebmBytes, wavBytes, webmBytes } from "./fixtures";
+import {
+  type DeskEnv,
+  deskEnv,
+  mp3Bytes,
+  mp4Bytes,
+  portraitWebmBytes,
+  wavBytes,
+  webmBytes,
+} from "./fixtures";
 import {
   CONSOLE_RESOURCE,
   control,
@@ -518,8 +526,8 @@ test.describe("media previews", () => {
     await writeFile(join(dir, "portrait.webm"), portraitWebmBytes);
     await writeFile(join(dir, "tone.wav"), wavBytes);
     await writeFile(join(dir, "broken.webm"), "not a video");
-    await writeFile(join(dir, "clip.mp4"), webmBytes);
-    await writeFile(join(dir, "tone.mp3"), wavBytes);
+    await writeFile(join(dir, "clip.mp4"), mp4Bytes);
+    await writeFile(join(dir, "tone.mp3"), mp3Bytes);
     // A conversation keeps the open file in its URL across viewport changes.
     // New Chat would switch to Chat as soon as the bottom navigation appears.
     const id = "ses_media001";
@@ -644,31 +652,29 @@ test.describe("media previews", () => {
     await expect(page.locator("video, audio")).toHaveCount(0);
   });
 
-  // Only test which player the extension selects. Listen before opening the
-  // file: a browser without the codec can remove the player immediately.
   for (const [name, tag] of [
     ["clip.mp4", "video"],
     ["tone.mp3", "audio"],
   ] as const) {
-    test(`${name} uses the ${tag} player with a blob URL`, async ({ page }) => {
-      const observed = await page.evaluateHandle(() => {
-        const result = { tag: "", src: "" };
-        document.addEventListener(
-          "loadstart",
-          (event) => {
-            if (event.target instanceof HTMLMediaElement) {
-              result.tag = event.target.localName;
-              result.src = event.target.src;
-            }
-          },
-          true,
-        );
-        return result;
-      });
+    test(`${name} plays in the ${tag} preview`, async ({ page }) => {
       await openFile(page, name);
+      const player = page.locator(`[class*="previewBody"] ${tag}[controls]`);
+      await expect(player).toHaveAttribute("src", /^blob:/);
+      // Read paused as soon as play starts: the MP3 lasts less than a second.
+      const started = await player.evaluate(async (media: HTMLMediaElement) => {
+        await media.play();
+        return { paused: media.paused, readyState: media.readyState, duration: media.duration };
+      });
+      expect(started.paused).toBe(false);
+      expect(started.readyState).toBeGreaterThanOrEqual(2);
+      expect(started.duration).toBeGreaterThan(0);
       await expect
-        .poll(() => observed.jsonValue())
-        .toEqual({ tag, src: expect.stringMatching(/^blob:/) });
+        .poll(() => player.evaluate((media: HTMLMediaElement) => media.currentTime))
+        .toBeGreaterThan(0.05);
+      if (tag === "video") {
+        await expect(player).toHaveJSProperty("videoWidth", 320);
+        await expect(player).toHaveJSProperty("videoHeight", 180);
+      }
     });
   }
 
