@@ -71,36 +71,31 @@ function Changes({ changes: { modified, added, deleted, conflicts } }: { changes
 
 function Repository({ git }: { git: ReadyGit }) {
   const { t, language } = useTranslation();
-  const { remote, remoteCount, branch, upstream, changes, commit } = git;
+  const { remotes, branch, upstream, changes, commit } = git;
   return (
     <>
-      <Row icon={IconWorld}>
-        {remote ? (
-          <>
-            <strong>{remote.name}</strong>
-            {remote.label && (
-              <>
-                {" "}
-                ·{" "}
-                {remote.href ? (
-                  <a href={remote.href} target="_blank" rel="noopener noreferrer">
-                    {remote.label}
-                  </a>
-                ) : (
-                  remote.label
-                )}
-              </>
-            )}
-          </>
-        ) : remoteCount === 0 ? (
-          t("No remote repository")
-        ) : (
-          t("{count} remotes", { count: remoteCount })
-        )}
-      </Row>
+      {remotes.length === 0 && <Row icon={IconWorld}>{t("No remote repository")}</Row>}
+      {remotes.map(({ name, label, href }) => (
+        <Row key={name} icon={IconWorld}>
+          <strong>{name}</strong>
+          {label && (
+            <>
+              {" "}
+              ·{" "}
+              {href ? (
+                <a href={href} target="_blank" rel="noopener noreferrer">
+                  {label}
+                </a>
+              ) : (
+                label
+              )}
+            </>
+          )}
+        </Row>
+      ))}
       <Row
         icon={IconGitBranch}
-        note={branch && !upstream && remoteCount > 0 ? t("No upstream branch") : null}
+        note={branch && !upstream && remotes.length > 0 ? t("No upstream branch") : null}
       >
         {branch ? (
           <>
@@ -112,7 +107,7 @@ function Repository({ git }: { git: ReadyGit }) {
         )}
       </Row>
       <Comparison git={git} />
-      {changes && <Changes changes={changes} />}
+      <Changes changes={changes} />
       {commit ? (
         <Row
           icon={IconGitCommit}
