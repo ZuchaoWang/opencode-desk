@@ -124,7 +124,7 @@ When the backend starts or reconnects to OpenCode after an event gap, check for 
 
 Files are the only exchange channel: users reference them by relative path in ordinary messages, and agents read and write them with their normal tools.
 
-The Status view's Git summary reads the same repository without writing. Only the repository at the project root is read, and Desk never fetches, so ahead and behind compare with the remote-tracking branch as it was last fetched. The summary runs its Git commands in a private repository as a snapshot does, with the project's configuration read as data only; a repository whose index is missing or split, or whose configuration cannot be read, reports `unavailable` rather than a count.
+The Status view's Git summary reads the same repository without writing. Only the repository at the project root is read, and Desk never fetches, so ahead and behind compare with the remote-tracking branch as it was last fetched. The summary runs its Git commands in a private repository as a snapshot does, with the project's configuration read as data only; a repository whose index cannot be read, is split, or is missing on a branch that has a commit, or whose configuration cannot be read, reports `unavailable` rather than a count.
 
 What a snapshot does not record, and the limits it enforces:
 
