@@ -711,7 +711,8 @@
         ['current', 'Up to date with origin/main'], ['unfetched', 'Not fetched yet'],
         ['ahead', '2 ahead origin/main'], ['behind', '1 behind origin/main'],
       ]);
-      row(t(comparisons.get(state) ?? '2 ahead · 1 behind origin/main'), t('As of the last fetch'));
+      const note = state === 'unfetched' ? null : t('As of the last fetch');
+      row(t(comparisons.get(state) ?? '2 ahead · 1 behind origin/main'), note);
     }
     row(t('3 uncommitted changes'), t(state === 'conflicts' ? '1 modified · 1 deleted · 1 conflict' : '2 modified · 1 new'));
     const subject = el('span', 'commit-subject', t('Update trial summary'));
