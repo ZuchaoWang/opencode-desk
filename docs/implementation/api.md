@@ -162,18 +162,17 @@ type ProjectGit =
       branch: string | null;                          // null on a detached HEAD
       upstream: string | null;                        // "origin/main" as configured; null when the branch tracks none
       ahead: number | null; behind: number | null;    // against the remote-tracking branch as last fetched
-      remote: { name: string; label: string | null; href: string | null } | null;
-      remoteCount: number;
-      changes: { modified: number; added: number; deleted: number; conflicts: number } | null;
+      remotes: { name: string; label: string | null; href: string | null }[];   // the tracked remote first
+      changes: { modified: number; added: number; deleted: number; conflicts: number };
       commit: { hash: string; shortHash: string; committedAt: number; subject: string } | null;
     };
 ```
 
 - `none` means the project root holds no `.git` directory; a `.git` file or link is not followed, and a repository below the root is not read. `unavailable` means a repository is there and could not be read: a timeout, an oversized answer, malformed output, a missing or split index, a configuration that cannot be read, and a commit whose details cannot be read are `unavailable`, never zero changes or a missing commit. The route logs one warning for an `unavailable` answer, naming the step and the exit status, never a path or an address.
 - A read that finds `HEAD` or the index changed while it ran takes the whole read again once; a repository that is still changing on that second read answers `unavailable`. One read has one deadline of 15 seconds.
-- `ahead` and `behind` are `null` when the branch has no remote-tracking branch (the remote's fetch mapping names none, or Desk cannot resolve it), when that branch is missing, or when the two cannot be compared. Desk never fetches, so the counts describe the last fetch.
-- `remote` is the remote the branch tracks; without an upstream it is the only remote when there is exactly one, and `null` otherwise. `label` and `href` are rebuilt from the first configured fetch address, without its userinfo, query string or fragment, so a credential in the address never reaches the browser. `href` exists only for an `http` or `https` address, and `label` is `null` when the address cannot be shown safely.
-- `changes` counts paths in the work tree, each once: an untracked file counts as added, and so does a file marked intent-to-add; a path changed both in the index and in the work tree counts once, an unmerged path counts as a conflict, and a submodule's own changes are not counted. It is `null` before the first commit, and so is `commit`.
+- `ahead` and `behind` are `null` when the branch has no remote-tracking branch (the remote's fetch mapping names none, or Desk cannot resolve it), when that branch is missing, or when the two cannot be compared. Desk never fetches, so the counts describe the last fetch. A shallow repository keeps its boundary, so the counts are the ones `git status` reports.
+- `remotes` lists every remote, the one the branch tracks first, then the others by name; it is empty when there is none. Each `label` and `href` is rebuilt from that remote's first configured fetch address, without its userinfo, query string or fragment, so a credential in the address never reaches the browser. `href` exists only for an `http` or `https` address, and `label` is `null` when the address cannot be shown safely.
+- `changes` counts paths in the work tree, each once: an untracked file counts as added, and so does a file marked intent-to-add; a path changed both in the index and in the work tree counts once, an unmerged path counts as a conflict, and a submodule's own changes are not counted. Before the first commit every path is new, and `commit` is `null`.
 - The repository is read without letting the project's own configuration govern a command; see the [security boundary](architecture.md#6-security-boundary).
 
 ### 6.2 Automations
