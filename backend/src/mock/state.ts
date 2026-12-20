@@ -167,6 +167,11 @@ export class MockState {
   readonly subscribers = new Set<Subscriber>();
   readonly requestLog: { method: string; path: string }[] = [];
   readonly failQueue: { match: FailNextMatch; failure: FailNextFailure }[] = [];
+  // Native automation records per project directory, answered by the
+  // experimental list route. `automationsSupported: false` makes that route
+  // answer 404 like a server without the feature.
+  readonly automations = new Map<string, unknown[]>();
+  automationsSupported = true;
   sessionSeq = 0;
   private messageSeq = 0;
   private eventSeq = 0;
@@ -260,6 +265,18 @@ export class MockState {
   setBehavior(sessionId: string, behavior: PromptBehavior): void {
     if (!this.sessions.has(sessionId)) throw new Error(`unknown session: ${sessionId}`);
     this.behaviors.set(sessionId, behavior);
+  }
+
+  setAutomations(directory: string, automations: unknown[]): void {
+    this.automations.set(directory, structuredClone(automations));
+  }
+
+  setAutomationsSupported(supported: boolean): void {
+    this.automationsSupported = supported;
+  }
+
+  automationsFor(directory: string): unknown[] {
+    return structuredClone(this.automations.get(directory) ?? []);
   }
 
   touchFile(directory: string, file: string, event: "add" | "change" | "unlink"): void {
@@ -377,6 +394,15 @@ export type MockControl = {
   // Appends stored messages to a session (the way the mock's own tests seed
   // a history); returns the session's stored count.
   seedMessages(sessionId: string, messages: NativeMessage[]): number;
+  // Replaces the native automation records answered for one project
+  // directory by GET /api/experimental/automation?directory=...; records are
+  // stored as given and not validated. Over HTTP (/__control/setAutomations)
+  // the arguments are `{ directory, automations }`.
+  setAutomations(directory: string, automations: unknown[]): void;
+  // When false, GET /api/experimental/automation answers 404 like a server
+  // without the experimental automation list. Over HTTP
+  // (/__control/setAutomationsSupported) the argument is `{ supported }`.
+  setAutomationsSupported(supported: boolean): void;
 };
 
 export function createControl(state: MockState): MockControl {
@@ -401,5 +427,7 @@ export function createControl(state: MockState): MockControl {
       for (const message of messages) session.addMessage(structuredClone(message));
       return session.messages.length;
     },
+    setAutomations: (directory, automations) => state.setAutomations(directory, automations),
+    setAutomationsSupported: (supported) => state.setAutomationsSupported(supported),
   };
 }
