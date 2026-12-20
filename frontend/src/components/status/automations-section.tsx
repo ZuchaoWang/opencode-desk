@@ -47,15 +47,18 @@ function AutomationRow({ projectId, item }: { projectId: string; item: Automatio
           </span>
           <span>{describeTrigger(item.trigger, language, clock)}</span>
           <span className={styles.statusState}>
-            {nextDueAt === null
-              ? t("No next run scheduled")
-              : t("Next run: {time}", { time: format(nextDueAt) })}
+            {item.status === "paused"
+              ? t("No next run while paused")
+              : item.status === "active" && nextDueAt !== null
+                ? t("Next run: {time}", { time: format(nextDueAt) })
+                : t("No next run scheduled")}
           </span>
         </span>
         <Chevron size={16} aria-hidden="true" />
       </UnstyledButton>
       {expanded && (
         <div className={styles.automationDetails}>
+          <span>{t("Time zone: {zone}", { zone: item.timeZone })}</span>
           <span>
             {lastRunAt === null
               ? t("Never run")
