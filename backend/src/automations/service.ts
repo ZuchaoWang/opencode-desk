@@ -129,14 +129,18 @@ export function createAutomationService(options: {
       try {
         records = await options.conversations.clientFor(user).listAutomations({ directory: dir });
       } catch (error) {
-        // A server without the experimental automation list has no answer to
-        // give: the view shows that automations are unsupported.
-        if (
-          error instanceof OpenCodeError &&
-          error.kind === "http" &&
-          (error.status === 404 || error.status === 405 || error.status === 501)
-        ) {
-          return { automations: [], supported: false };
+        if (error instanceof OpenCodeError && error.kind === "http") {
+          // The server does not know this project directory yet: a project
+          // created in Desk has no conversation, so OpenCode has never seen
+          // it. The list exists; the project simply has no automations.
+          if (error.status === 404 && error.tag === "LocationNotFoundError") {
+            return { automations: [], supported: true };
+          }
+          // A server without the experimental automation list has no answer
+          // to give: the view shows that automations are unsupported.
+          if (error.status === 404 || error.status === 405 || error.status === 501) {
+            return { automations: [], supported: false };
+          }
         }
         mapReadFailure(error);
       }
