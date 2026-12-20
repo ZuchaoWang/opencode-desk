@@ -200,6 +200,9 @@
         <div class="filerow indent" data-parent="output" data-path="output/slides-outline.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">slides-outline.md</span> <span class="size">7 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="output" data-path="output/speaker-notes.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">speaker-notes.md</span> <span class="size">18 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="output" data-path="output/figure-1.png"><button type="button" class="filerowmain" data-action="open-file">▧ &nbsp; <span class="filename">figure-1.png</span> <span class="size">240 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="output" data-path="output/review-talk.webm"><button type="button" class="filerowmain" data-action="open-file">▧ &nbsp; <span class="filename">review-talk.webm</span> <span class="size">18 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="output" data-path="output/narration.wav"><button type="button" class="filerowmain" data-action="open-file">▧ &nbsp; <span class="filename">narration.wav</span> <span class="size">6 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
+        <div class="filerow indent" data-parent="output" data-path="output/rehearsal.mov"><button type="button" class="filerowmain" data-action="open-file">▧ &nbsp; <span class="filename">rehearsal.mov</span> <span class="size">24 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="output" data-path="output/data-summary.csv"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">data-summary.csv</span> <span class="size">31 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow" data-path="research-notes.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">research-notes.md</span> <span class="size">8 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
       </div>
@@ -239,6 +242,33 @@
     </div>
   </template>
 
+  <template id="tpl-activity">
+    <div class="statusbox">
+      <h4 data-i18n="Activity">Activity</h4>
+      <div class="statusitem">
+        <div><strong data-i18n="First activity">First activity</strong></div>
+        <span class="time" data-i18n="3 Dec 2026, 14:02">3 Dec 2026, 14:02</span>
+      </div>
+      <div class="statusitem">
+        <div><strong data-i18n="Last activity">Last activity</strong></div>
+        <span class="time" data-last-activity data-i18n="3 Dec 2026, 14:27">3 Dec 2026, 14:27</span>
+      </div>
+    </div>
+  </template>
+
+  <template id="tpl-automation">
+    <div class="automation">
+      <button type="button" data-action="toggle-automation" aria-expanded="false">
+        <strong></strong>
+        <span class="automation-status"><span class="dot" aria-hidden="true"></span></span>
+        <span data-trigger></span>
+        <span class="muted" data-next></span>
+        <span class="chevron" aria-hidden="true">›</span>
+      </button>
+      <div class="automation-details" hidden></div>
+    </div>
+  </template>
+
   <!-- Sample status for the seeded conversation. -->
   <template id="tpl-status-sample">
     <div class="statusbox">
@@ -262,34 +292,12 @@
         <span class="time">12s</span>
       </div>
     </div>
-    <div class="statusbox">
-      <h4 data-i18n="Activity">Activity</h4>
-      <div class="statusitem">
-        <div><strong data-i18n="First activity">First activity</strong></div>
-        <span class="time" data-i18n="3 Dec 2026, 14:02">3 Dec 2026, 14:02</span>
-      </div>
-      <div class="statusitem">
-        <div><strong data-i18n="Last activity">Last activity</strong></div>
-        <span class="time" data-i18n="3 Dec 2026, 14:27">3 Dec 2026, 14:27</span>
-      </div>
-    </div>
   </template>
 
   <template id="tpl-status-idle">
     <div class="statusbox">
       <h4 data-i18n="Primary agent">Primary agent</h4>
       <div class="statusitem"><span class="dot"></span><div><strong data-agent-state data-i18n="Idle">Idle</strong></div></div>
-    </div>
-    <div class="statusbox">
-      <h4 data-i18n="Activity">Activity</h4>
-      <div class="statusitem">
-        <div><strong data-i18n="First activity">First activity</strong></div>
-        <span class="time" data-i18n="3 Dec 2026, 14:02">3 Dec 2026, 14:02</span>
-      </div>
-      <div class="statusitem">
-        <div><strong data-i18n="Last activity">Last activity</strong></div>
-        <span class="time" data-i18n="3 Dec 2026, 14:25">3 Dec 2026, 14:25</span>
-      </div>
     </div>
   </template>
 
