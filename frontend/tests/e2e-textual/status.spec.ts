@@ -70,6 +70,32 @@ test("Status lists only this project's automations after the conversation sectio
   }
 });
 
+test("Status keeps the five sections in order when the conversation has a subagent", async ({
+  page,
+}) => {
+  const env = await deskEnv();
+  const project = "status-order";
+  const directory = await createGitProject(env, project);
+  const id = "ses_statusorder01";
+  await control(env.mocks.demo, "seed", { id, directory, title: "Order check" });
+  await control(env.mocks.demo, "seed", {
+    id: "ses_statusordersub01",
+    directory,
+    title: "Order check subagent",
+    parentID: id,
+  });
+  await login(page, env);
+  await openConversation(page, env, project, id);
+  await page.getByRole("tab", { name: "Status" }).click();
+  await expect(page.getByRole("tabpanel").getByRole("heading")).toHaveText([
+    "Activity",
+    "Git repository",
+    "Primary agent",
+    "Subagents · 1",
+    "Automations · 0",
+  ]);
+});
+
 test("Status explains when the server does not support automations", async ({ page }) => {
   const env = await deskEnv();
   await control(env.mocks.demo, "setAutomationsSupported", { supported: false });
