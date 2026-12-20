@@ -16,6 +16,7 @@ import {
   readFile,
   rm,
   symlink,
+  truncate,
   unlink,
   utimes,
   writeFile,
@@ -396,7 +397,7 @@ describe("repository presence", () => {
 });
 
 describe("HEAD and the empty repository", () => {
-  it("reports an unborn branch and skips the status", async () => {
+  it("reports an unborn branch and counts new files", async () => {
     const { name, dir } = await projectDir();
     await initRepo(dir, "trunk");
     expect(await inspect(name)).toEqual({
@@ -405,18 +406,46 @@ describe("HEAD and the empty repository", () => {
       upstream: null,
       ahead: null,
       behind: null,
-      remote: null,
-      remoteCount: 0,
-      changes: null,
+      remotes: [],
+      changes: { modified: 0, added: 0, deleted: 0, conflicts: 0 },
       commit: null,
     });
-    // Even a staged file has no commit to compare with.
+    // Before the first commit every path is new.
     await writeFile(join(dir, "staged.txt"), "staged\n");
     gitOk(dir, ["add", "staged.txt"]);
     expect(await inspect(name)).toMatchObject({
       state: "ready",
       branch: "trunk",
-      changes: null,
+      changes: { modified: 0, added: 1, deleted: 0, conflicts: 0 },
+      commit: null,
+    });
+  });
+
+  it("counts a staged and an untracked file before the first commit", async () => {
+    const { name, dir } = await projectDir();
+    await initRepo(dir, "main");
+    await writeFile(join(dir, "staged.txt"), "staged\n");
+    gitOk(dir, ["add", "staged.txt"]);
+    await writeFile(join(dir, "untracked.txt"), "untracked\n");
+    expect(existsSync(join(dir, ".git", "index"))).toBe(true);
+    expect(await inspect(name)).toMatchObject({
+      state: "ready",
+      branch: "main",
+      changes: { modified: 0, added: 2, deleted: 0, conflicts: 0 },
+      commit: null,
+    });
+  });
+
+  it("counts new files before the first commit without an index", async () => {
+    const { name, dir } = await projectDir();
+    await initRepo(dir, "main");
+    await writeFile(join(dir, "first.txt"), "first\n");
+    await writeFile(join(dir, "second.txt"), "second\n");
+    expect(existsSync(join(dir, ".git", "index"))).toBe(false);
+    expect(await inspect(name)).toMatchObject({
+      state: "ready",
+      branch: "main",
+      changes: { modified: 0, added: 2, deleted: 0, conflicts: 0 },
       commit: null,
     });
   });
@@ -430,7 +459,8 @@ describe("HEAD and the empty repository", () => {
     expect(await inspect(name)).toMatchObject({
       state: "ready",
       branch: "main",
-      changes: null,
+      remotes: [],
+      changes: { modified: 0, added: 0, deleted: 0, conflicts: 0 },
       commit: null,
     });
   });
@@ -467,8 +497,7 @@ describe("HEAD and the empty repository", () => {
       upstream: null,
       ahead: null,
       behind: null,
-      remote: null,
-      remoteCount: 0,
+      remotes: [],
       changes: { modified: 0, added: 0, deleted: 0, conflicts: 0 },
       commit: { hash: oid, subject: "first" },
     });
@@ -488,8 +517,7 @@ describe("HEAD and the empty repository", () => {
       upstream: null,
       ahead: null,
       behind: null,
-      remote: null,
-      remoteCount: 0,
+      remotes: [],
       changes: { modified: 0, added: 0, deleted: 0, conflicts: 0 },
       commit: {
         hash: oid,
@@ -528,8 +556,7 @@ describe("HEAD and the empty repository", () => {
       state: "ready",
       branch: "main",
       upstream: null,
-      remote: null,
-      remoteCount: 0,
+      remotes: [],
       commit: { subject: "first" },
     });
   });
@@ -543,6 +570,28 @@ describe("HEAD and the empty repository", () => {
     await writeFile(target, '[remote "origin"]\n\turl = https://example.com/x.git\n');
     await unlink(join(dir, ".git", "config"));
     await symlink(target, join(dir, ".git", "config"));
+    expect(await inspect(name)).toEqual({ state: "unavailable" });
+  });
+
+  it("answers unavailable when .git/shallow is a symbolic link", async () => {
+    const { name, dir } = await projectDir();
+    await initRepo(dir, "main");
+    await writeFile(join(dir, "a.txt"), "one\n");
+    commit(dir, "first");
+    const target = join(externalRoot, `shallow-target-${counter}`);
+    await writeFile(target, `${"0".repeat(40)}\n`);
+    await symlink(target, join(dir, ".git", "shallow"));
+    expect(await inspect(name)).toEqual({ state: "unavailable" });
+  });
+
+  it("answers unavailable when .git/shallow is too large", async () => {
+    const { name, dir } = await projectDir();
+    await initRepo(dir, "main");
+    await writeFile(join(dir, "a.txt"), "one\n");
+    commit(dir, "first");
+    const shallow = join(dir, ".git", "shallow");
+    await writeFile(shallow, `${"0".repeat(40)}\n`);
+    await truncate(shallow, 16 * 1024 * 1024 + 1);
     expect(await inspect(name)).toEqual({ state: "unavailable" });
   });
 
@@ -573,12 +622,13 @@ describe("remotes and URLs", () => {
       upstream: null,
       ahead: null,
       behind: null,
-      remote: {
-        name: "origin",
-        label: "github.com/nemo/research",
-        href: "https://github.com/nemo/research",
-      },
-      remoteCount: 1,
+      remotes: [
+        {
+          name: "origin",
+          label: "github.com/nemo/research",
+          href: "https://github.com/nemo/research",
+        },
+      ],
     });
   });
 
@@ -670,25 +720,27 @@ describe("remotes and URLs", () => {
       gitOk(dir, ["config", "remote.origin.url", testCase.url]);
       expect(await inspect(name)).toMatchObject({
         state: "ready",
-        remote: { name: "origin", label: testCase.label, href: testCase.href },
+        remotes: [{ name: "origin", label: testCase.label, href: testCase.href }],
       });
     }
   });
 
-  it("answers null remote when two remotes exist without an upstream", async () => {
+  it("lists two remotes by name without an upstream, rebuilding labels and links", async () => {
     const { name, dir } = await projectDir();
     await initRepo(dir, "main");
     await writeFile(join(dir, "a.txt"), "one\n");
     commit(dir, "first");
-    gitOk(dir, ["remote", "add", "origin", "https://example.com/a.git"]);
+    gitOk(dir, ["remote", "add", "origin", "https://user:secret@example.com/a.git?x=1"]);
     gitOk(dir, ["remote", "add", "mirror", "https://example.com/b.git"]);
     expect(await inspect(name)).toMatchObject({
       state: "ready",
       upstream: null,
       ahead: null,
       behind: null,
-      remote: null,
-      remoteCount: 2,
+      remotes: [
+        { name: "mirror", label: "example.com/b", href: "https://example.com/b" },
+        { name: "origin", label: "example.com/a", href: "https://example.com/a" },
+      ],
     });
   });
 
@@ -701,16 +753,17 @@ describe("remotes and URLs", () => {
     gitOk(dir, ["remote", "set-url", "--add", "origin", "https://second.example/two.git"]);
     expect(await inspect(name)).toMatchObject({
       state: "ready",
-      remote: {
-        name: "origin",
-        label: "first.example/one",
-        href: "https://first.example/one",
-      },
-      remoteCount: 1,
+      remotes: [
+        {
+          name: "origin",
+          label: "first.example/one",
+          href: "https://first.example/one",
+        },
+      ],
     });
   });
 
-  it("gives a remote whose first URL is empty no address and does not count it", async () => {
+  it("gives a remote whose first URL is empty no address and omits it", async () => {
     const { name, dir } = await projectDir();
     await initRepo(dir, "main");
     await writeFile(join(dir, "a.txt"), "one\n");
@@ -722,12 +775,11 @@ describe("remotes and URLs", () => {
     expect(await inspect(name)).toMatchObject({
       state: "ready",
       upstream: null,
-      remote: null,
-      remoteCount: 0,
+      remotes: [],
     });
   });
 
-  it("names the upstream remote and its count when two remotes exist", async () => {
+  it("lists the tracked remote first and the others by name", async () => {
     const { name, dir } = await projectDir();
     await initRepo(dir, "main");
     await writeFile(join(dir, "a.txt"), "one\n");
@@ -741,12 +793,14 @@ describe("remotes and URLs", () => {
       upstream: "origin/main",
       ahead: null,
       behind: null,
-      remote: {
-        name: "origin",
-        label: "example.com/a",
-        href: "https://example.com/a",
-      },
-      remoteCount: 2,
+      remotes: [
+        {
+          name: "origin",
+          label: "example.com/a",
+          href: "https://example.com/a",
+        },
+        { name: "mirror", label: "example.com/b", href: "https://example.com/b" },
+      ],
     });
   });
 
@@ -776,10 +830,33 @@ describe("upstream ahead and behind", () => {
       upstream: "origin/main",
       ahead: 0,
       behind: 0,
-      remote: { name: "origin", label: bare, href: null },
-      remoteCount: 1,
+      remotes: [{ name: "origin", label: bare, href: null }],
       changes: { modified: 0, added: 0, deleted: 0, conflicts: 0 },
       commit: { subject: "initial" },
+    });
+  });
+
+  it("honours a shallow clone's boundary when counting", async () => {
+    const sourceParent = await mkdtemp(join(externalRoot, "shallow-source-"));
+    const source = join(sourceParent, "source");
+    await mkdir(source);
+    await initRepo(source, "main");
+    await writeFile(join(source, "a.txt"), "one\n");
+    commit(source, "first");
+    await writeFile(join(source, "b.txt"), "two\n");
+    commit(source, "second");
+
+    const { name, dir } = await projectDir();
+    gitOk(externalRoot, ["clone", "-q", "--depth", "1", `file://${source}`, dir]);
+    expect(existsSync(join(dir, ".git", "shallow"))).toBe(true);
+    await writeFile(join(dir, "local.txt"), "local\n");
+    commit(dir, "local");
+    expect(await inspect(name)).toMatchObject({
+      state: "ready",
+      branch: "main",
+      upstream: "origin/main",
+      ahead: 1,
+      behind: 0,
     });
   });
 
@@ -852,11 +929,13 @@ describe("upstream ahead and behind", () => {
       upstream: "origin/main",
       ahead: null,
       behind: null,
-      remote: {
-        name: "origin",
-        label: "example.com/repo",
-        href: "https://example.com/repo",
-      },
+      remotes: [
+        {
+          name: "origin",
+          label: "example.com/repo",
+          href: "https://example.com/repo",
+        },
+      ],
     });
   });
 
@@ -1450,13 +1529,13 @@ describe("the status Git command line", () => {
     }
   });
 
-  it("runs no status command for an unborn branch", async () => {
+  it("runs config and status but no log for an unborn branch", async () => {
     const { name, dir } = await projectDir();
     await initRepo(dir, "trunk");
     const calls = await recordGitCalls(async () => {
       expect((await inspect(name)).state).toBe("ready");
     });
     const commands = calls.map((call) => subcommand(call.args));
-    expect(commands).toEqual(["config"]);
+    expect(commands).toEqual(["config", "status"]);
   });
 });
