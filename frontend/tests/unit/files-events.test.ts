@@ -1,11 +1,13 @@
 import type { ConversationSummary } from "@desk/contract";
 import { describe, expect, it } from "vitest";
+import { signOut } from "../../src/store/auth-slice";
 import { handleEvent } from "../../src/store/connection-slice";
 import {
   conversationReducer,
   initialConversationState,
   loaded,
 } from "../../src/store/conversation-slice";
+import { sessionExpired } from "../../src/store/session";
 
 const chatId = "ses_00000001";
 const project = "Diabetes research";
@@ -22,6 +24,37 @@ function summary(overrides: Partial<ConversationSummary> = {}): ConversationSumm
 }
 
 describe("files.changed events", () => {
+  it("counts each project's named and unnamed changes separately", () => {
+    let state = initialConversationState;
+    for (const path of ["data/video.webm", null, "data/video.webm"]) {
+      state = conversationReducer(state, handleEvent({ type: "files.changed", project, path }));
+    }
+    expect(state.filePathVersions).toEqual({
+      [JSON.stringify([project, "data/video.webm"])]: 2,
+      [JSON.stringify([project, null])]: 1,
+    });
+    const other = conversationReducer(
+      state,
+      handleEvent({ type: "files.changed", project: "other", path: "data/video.webm" }),
+    );
+    expect(other.filePathVersions).toEqual({
+      ...state.filePathVersions,
+      [JSON.stringify(["other", "data/video.webm"])]: 1,
+    });
+  });
+
+  it("drops path counts when the session ends or the user signs out", () => {
+    const state = conversationReducer(
+      initialConversationState,
+      handleEvent({ type: "files.changed", project, path: "clip.webm" }),
+    );
+    expect(conversationReducer(state, sessionExpired()).filePathVersions).toEqual({});
+    expect(
+      conversationReducer(state, signOut.fulfilled(undefined, "request", undefined))
+        .filePathVersions,
+    ).toEqual({});
+  });
+
   it("counts the events per project", () => {
     let state = conversationReducer(
       initialConversationState,

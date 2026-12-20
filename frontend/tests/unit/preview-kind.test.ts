@@ -55,6 +55,19 @@ describe("previewKindFor", () => {
     expect(previewKindFor("page.xml")).toBe("text");
   });
 
+  it("recognizes video and audio regardless of case", () => {
+    const extensions = {
+      video: ["mp4", "m4v", "webm", "ogv", "mov", "mkv"],
+      audio: ["mp3", "wav", "ogg", "oga", "opus", "m4a", "aac", "flac", "weba"],
+    };
+    for (const [kind, names] of Object.entries(extensions)) {
+      for (const extension of names) {
+        expect(previewKindFor(`sample.${extension}`)).toBe(kind);
+        expect(previewKindFor(`SAMPLE.${extension.toUpperCase()}`)).toBe(kind);
+      }
+    }
+  });
+
   it("answers none for missing and unknown extensions", () => {
     expect(previewKindFor("Makefile")).toBe("none");
     expect(previewKindFor("archive.zip")).toBe("none");
@@ -67,13 +80,13 @@ describe("which kinds use which url", () => {
   it("sends pdf and office to the preview url", () => {
     expect(previewKindUsesPreviewUrl("pdf")).toBe(true);
     expect(previewKindUsesPreviewUrl("office")).toBe(true);
-    for (const kind of ["markdown", "image", "csv", "text", "none"] as const) {
+    for (const kind of ["markdown", "image", "video", "audio", "csv", "text", "none"] as const) {
       expect(previewKindUsesPreviewUrl(kind)).toBe(false);
     }
   });
 
-  it("sends markdown, image, csv, and text to the raw url", () => {
-    for (const kind of ["markdown", "image", "csv", "text"] as const) {
+  it("sends browser-rendered kinds to the raw url", () => {
+    for (const kind of ["markdown", "image", "video", "audio", "csv", "text"] as const) {
       expect(previewKindUsesRawUrl(kind)).toBe(true);
     }
     for (const kind of ["pdf", "office", "none"] as const) {
