@@ -4,7 +4,9 @@
 // to preview. Ids are fixed and contract-compliant; specs never invent one and
 // never read an id back from the page.
 
+import { spawnSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { apiGet, apiLogin, control, expect } from "./helpers";
 
@@ -598,4 +600,120 @@ let prepared: Promise<DeskEnv> | null = null;
 export function deskEnv(): Promise<DeskEnv> {
   prepared ??= prepare();
   return prepared;
+}
+
+export function statusGit(cwd: string, ...args: string[]) {
+  const result = spawnSync(
+    "git",
+    ["-c", "user.name=Researcher", "-c", "user.email=researcher@example.com", ...args],
+    {
+      cwd,
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" },
+    },
+  );
+  if (result.status !== 0) throw new Error(`Git ${args[0]} failed: ${result.stderr}`);
+  return result.stdout.trim();
+}
+
+export async function createGitProject(env: DeskEnv, project: string) {
+  const response = await fetch(`${env.baseUrl}api/projects`, {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${env.tokens.demo}` },
+    body: JSON.stringify({ name: project }),
+  });
+  if (!response.ok) throw new Error(`Could not create ${project}: ${response.status}`);
+  const directory = env.dirOf("demo", project);
+  statusGit(directory, "commit", "--allow-empty", "-m", "Start research");
+  statusGit(directory, "branch", "-M", "main");
+  return directory;
+}
+
+export function divergeBranches(env: DeskEnv, directory: string) {
+  const remote = join(env.workDir, "research.git");
+  const peer = join(env.workDir, "research-peer");
+  statusGit(env.workDir, "init", "--bare", "-b", "main", remote);
+  statusGit(directory, "remote", "add", "origin", remote);
+  statusGit(directory, "push", "-u", "origin", "main");
+  statusGit(env.workDir, "clone", remote, peer);
+  statusGit(peer, "commit", "--allow-empty", "-m", "Peer review");
+  statusGit(peer, "push");
+  statusGit(directory, "fetch", "origin");
+  statusGit(directory, "commit", "--allow-empty", "-m", "Summarize survey results");
+  // Only the local bare repository was contacted. Desk must not fetch this URL.
+  statusGit(
+    directory,
+    "remote",
+    "set-url",
+    "origin",
+    "https://demo-user:s3cret@example.com/nemo/research.git",
+  );
+  return statusGit(directory, "rev-parse", "HEAD");
+}
+
+export async function seedStatusAutomations(env: DeskEnv) {
+  const seed = env.conversations.glucose;
+  const base = {
+    status: "active",
+    tz: "Europe/Berlin",
+    action: { type: "prompt", prompt: "Private prompt" },
+    runCount: 0,
+    time: { created: Date.UTC(2026, 11, 1, 8), updated: Date.UTC(2026, 11, 2, 8) },
+  };
+  const daily = {
+    ...base,
+    id: "aut_review",
+    name: "Morning review",
+    trigger: { type: "cron", cron: "0 9 * * *" },
+    sessionID: seed.id,
+    nextDueAt: Date.UTC(2026, 11, 4, 8),
+    lastRunAt: Date.UTC(2026, 11, 3, 8),
+    lastOutcome: "fired",
+    runCount: 2,
+    expires: Date.UTC(2026, 11, 31, 8),
+  };
+  await control(env.mocks.demo, "setAutomations", {
+    directory: env.dirOf("demo", seed.project),
+    automations: [
+      daily,
+      {
+        ...base,
+        id: "aut_reminder",
+        name: "Reminder",
+        status: "paused",
+        trigger: { type: "every", every: "5 minutes" },
+        action: { type: "shell", command: "Private command" },
+      },
+      {
+        ...base,
+        id: "aut_archive",
+        name: "Archive",
+        status: "done",
+        trigger: { type: "at", at: "2026-12-03T08:00Z" },
+        action: { type: "code", code: "Private code" },
+        runCount: 1,
+        lastRunAt: Date.UTC(2026, 11, 3, 8),
+        lastOutcome: "late",
+      },
+      {
+        ...base,
+        id: "aut_calendar",
+        name: "Meeting notes",
+        trigger: { type: "event", server: "calendar", event: "meeting.started" },
+      },
+    ],
+  });
+  await control(env.mocks.demo, "setAutomations", {
+    directory: env.dirOf("demo", env.projects.statistics),
+    automations: [{ ...daily, name: "Another project's task" }],
+  });
+}
+
+export async function clearStatusAutomations(env: DeskEnv) {
+  for (const project of [env.projects.diabetes, env.projects.statistics]) {
+    await control(env.mocks.demo, "setAutomations", {
+      directory: env.dirOf("demo", project),
+      automations: [],
+    });
+  }
 }

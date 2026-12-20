@@ -336,6 +336,8 @@ const captures: Capture[] = [
         await page.getByRole("tab", { name: "Status" }).click();
       }
       await page.getByText("First activity").waitFor();
+      await page.getByText("No automations").waitFor();
+      await page.getByRole("tabpanel").getByText("Loading…").waitFor({ state: "hidden" });
     },
     // The dataset is canonical again for the next viewport.
     after: async (_page, env) => {

@@ -1,16 +1,16 @@
 import { IconCircleCheck, IconLoader2 } from "@tabler/icons-react";
 import { useTranslation } from "../hooks/use-language";
 import { useNow } from "../hooks/use-now";
+import { useProjectStatus } from "../hooks/use-project-status";
 import { useAppSelector } from "../store";
 import styles from "../styles/conversation.module.css";
 import { formatDateTime } from "../utils/date-time";
 import { formatDuration, formatElapsed } from "../utils/duration";
+import { AutomationsSection } from "./status/automations-section";
+import { GitSection } from "./status/git-section";
 
-// The execution view for the open conversation: the primary agent and its
-// subagents, each with a state and an elapsed time, and when the conversation
-// started and was last active. No reasons, prompts, or output: the contract
-// does not carry them.
-export function StatusPanel({ chatId }: { chatId: string | null }) {
+export function StatusPanel({ projectId, chatId }: { projectId: string; chatId: string | null }) {
+  const { git, automations } = useProjectStatus(projectId);
   const { t, language } = useTranslation();
   const conversation = useAppSelector((state) =>
     chatId === null ? undefined : state.conversation.byId[chatId],
@@ -26,6 +26,28 @@ export function StatusPanel({ chatId }: { chatId: string | null }) {
 
   return (
     <div className={styles.statusPanel}>
+      {conversation === undefined ? null : (
+        <section className={styles.statusBox}>
+          <h4 className={styles.statusHeading}>{t("Activity")}</h4>
+          <div className={styles.statusItem}>
+            <div className={styles.statusBody}>
+              <strong>{t("First activity")}</strong>
+            </div>
+            <span className={styles.statusTime}>
+              {formatDateTime(conversation.createdAt, language)}
+            </span>
+          </div>
+          <div className={styles.statusItem}>
+            <div className={styles.statusBody}>
+              <strong>{t("Last activity")}</strong>
+            </div>
+            <span className={styles.statusTime}>
+              {formatDateTime(conversation.updatedAt, language)}
+            </span>
+          </div>
+        </section>
+      )}
+      <GitSection git={git.isError ? { state: "unavailable" } : git.currentData?.git} />
       <section className={styles.statusBox}>
         <h4 className={styles.statusHeading}>{t("Primary agent")}</h4>
         <div className={styles.statusItem}>
@@ -80,27 +102,11 @@ export function StatusPanel({ chatId }: { chatId: string | null }) {
         </section>
       )}
 
-      {conversation === undefined ? null : (
-        <section className={styles.statusBox}>
-          <h4 className={styles.statusHeading}>{t("Activity")}</h4>
-          <div className={styles.statusItem}>
-            <div className={styles.statusBody}>
-              <strong>{t("First activity")}</strong>
-            </div>
-            <span className={styles.statusTime}>
-              {formatDateTime(conversation.createdAt, language)}
-            </span>
-          </div>
-          <div className={styles.statusItem}>
-            <div className={styles.statusBody}>
-              <strong>{t("Last activity")}</strong>
-            </div>
-            <span className={styles.statusTime}>
-              {formatDateTime(conversation.updatedAt, language)}
-            </span>
-          </div>
-        </section>
-      )}
+      <AutomationsSection
+        projectId={projectId}
+        data={automations.currentData}
+        failed={automations.isError}
+      />
     </div>
   );
 }
