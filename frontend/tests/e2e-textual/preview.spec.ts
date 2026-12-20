@@ -585,6 +585,48 @@ test.describe("media previews", () => {
     });
   }
 
+  test("the player seeks, changes volume and goes fullscreen", async ({ page }) => {
+    await openFile(page, "clip.webm");
+    const body = page.locator('[class*="previewBody"]');
+    const video = body.locator("video[controls]");
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThanOrEqual(2);
+
+    // The whole file is in memory, so the player can seek to any part of it.
+    const seek = await video.evaluate(async (v: HTMLVideoElement) => {
+      const end = v.seekable.length > 0 ? v.seekable.end(v.seekable.length - 1) : 0;
+      const target = end / 2;
+      const seeked = new Promise<void>((resolve, reject) => {
+        v.addEventListener("seeked", () => resolve(), { once: true });
+        v.addEventListener("error", () => reject(new Error("the seek failed")), { once: true });
+      });
+      v.currentTime = target;
+      await seeked;
+      return { end, target, currentTime: v.currentTime };
+    });
+    expect(seek.end).toBeGreaterThan(1);
+    expect(seek.currentTime).toBeCloseTo(seek.target, 1);
+
+    const volume = await video.evaluate((v: HTMLVideoElement) => {
+      v.volume = 0.25;
+      v.muted = true;
+      return { volume: v.volume, muted: v.muted };
+    });
+    expect(volume).toEqual({ volume: 0.25, muted: true });
+
+    // Fullscreen needs a user gesture; a click on the player is one.
+    await video.click();
+    const entered = await video.evaluate(async (v: HTMLVideoElement) => {
+      await v.requestFullscreen();
+      const isFullscreen = document.fullscreenElement === v;
+      await document.exitFullscreen();
+      return isFullscreen;
+    });
+    expect(entered).toBe(true);
+  });
+
   test("WAV loads in the audio player", async ({ page }) => {
     await openFile(page, "tone.wav");
     const audio = page.locator('[class*="previewBody"] audio[controls]');
