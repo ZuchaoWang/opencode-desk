@@ -59,6 +59,7 @@
 
   // Prototype alternatives go before the hash, e.g. index.html?git=none&automations=empty#/…
   const examples = new URLSearchParams(location.search);
+  const localZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const AUTOMATIONS = [
     {
       name: 'Daily literature review', status: 'Active', trigger: 'Every day at 09:00',
@@ -68,15 +69,18 @@
     },
     {
       name: 'Index incoming papers', status: 'Active', trigger: 'When library sends paper.added',
+      zone: localZone,
       runs: 0, action: 'Runs code', created: '12-03T14:10', updated: '12-03T14:10',
     },
     {
       name: 'Refresh trial register', status: 'Paused', trigger: 'Every 5 minutes',
+      zone: localZone, next: '12-03T12:05',
       last: '12-03T12:00', outcome: 'Failed', runs: 12, action: 'Runs a shell command',
       created: '12-03T11:00', updated: '12-03T12:01',
     },
     {
       name: 'Export evidence table', status: 'Done', trigger: 'Once, on 3 Dec 2026, 13:00',
+      zone: localZone,
       last: '12-03T13:00', outcome: 'Late', runs: 1, action: 'Runs code',
       created: '12-02T16:45', updated: '12-03T13:00',
     },
@@ -109,11 +113,13 @@
     'Detached HEAD': '当前未检出分支（HEAD 分离）',
     'As of the last fetch': '以上次获取的数据为准',
     'Not fetched yet': '尚未获取上游分支的信息',
-    'Up to date with origin/main': '与 origin/main 一致',
+    'Up to date with {upstream}': '与 {upstream} 一致',
     '2 ahead · 1 behind origin/main': '与 origin/main 相比，领先 2 次提交 · 落后 1 次提交',
     '2 ahead origin/main': '与 origin/main 相比，领先 2 次提交',
     '1 behind origin/main': '与 origin/main 相比，落后 1 次提交',
     '3 uncommitted changes': '3 项改动未提交',
+    '2 uncommitted changes': '2 项改动未提交',
+    '2 new': '新增 2 项',
     '2 modified · 1 new': '修改 2 项 · 新增 1 项',
     '1 modified · 1 deleted · 1 conflict': '修改 1 项 · 删除 1 项 · 1 项冲突',
     '0 uncommitted changes': '0 项改动未提交',
@@ -134,6 +140,8 @@
     'Active': '已启用', 'Paused': '已暂停', 'Done': '已结束',
     'Next run: ': '下次运行：', 'Last run: ': '上次运行：',
     'No next run scheduled': '未安排下次运行时间',
+    'No next run while paused': '暂停期间没有下次运行',
+    'Time zone: {zone}': '时区：{zone}',
     'Never run': '尚未运行',
     'Fired': '已触发', 'Late': '延迟运行', 'Skipped': '已跳过',
     'Disabled': '已停用', 'Failed': '失败', 'Expired': '已过期',
@@ -689,30 +697,42 @@
       section.append(el('div', 'muted', t(state === 'none' ? 'No Git repository' : 'Git information is unavailable')));
       return section;
     }
-    if (state === 'local') {
+    if (state === 'local' || state === 'unborn-changes') {
       row(t('No remote repository'));
       row(el('strong', null, 'main'));
-      row(t('0 uncommitted changes'));
+      // One staged file and one untracked file, both new.
+      if (state === 'unborn-changes') row(t('2 uncommitted changes'), t('2 new'));
+      else row(t('0 uncommitted changes'));
       row(t('No commits yet'));
       return section;
     }
-    const remote = row(el('strong', null, 'origin'));
-    const address = 'git.example.org/lab/diabetes';
-    const label = el('a', null, address);
-    label.href = `https://${address}`;
-    label.target = '_blank';
-    label.rel = 'noopener noreferrer';
-    remote.append(' · ', state === 'ssh' ? address : label);
+    const lab = 'git.example.org/lab/diabetes';
+    const tracked = state === 'tracked-fork' ? 'upstream' : 'origin';
+    const origin = { name: 'origin', address: 'git.example.org/me/diabetes', web: false };
+    const upstream = { name: 'upstream', address: lab, web: true };
+    const remotes = state === 'tracked-fork' ? [upstream, origin]
+      : state === 'two-remotes' ? [origin, upstream]
+      : [{ name: 'origin', address: lab, web: state !== 'ssh' }];
+    for (const { name, address, web } of remotes) {
+      const remote = row(el('strong', null, name));
+      if (web) {
+        const link = el('a', null, address);
+        link.href = `https://${address}`;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        remote.append(' · ', link);
+      } else remote.append(' · ', address);
+    }
     if (state === 'detached') row(t('Detached HEAD'));
-    else if (state === 'no-upstream') row(el('strong', null, 'main'), t('No upstream branch'));
+    else if (state === 'no-upstream' || state === 'two-remotes') row(el('strong', null, 'main'), t('No upstream branch'));
     else {
-      row(el('strong', null, 'main')).append(' → origin/main');
+      row(el('strong', null, 'main')).append(` → ${tracked}/main`);
       const comparisons = new Map([
-        ['current', 'Up to date with origin/main'], ['unfetched', 'Not fetched yet'],
+        ['current', 'Up to date with {upstream}'], ['tracked-fork', 'Up to date with {upstream}'], ['unfetched', 'Not fetched yet'],
         ['ahead', '2 ahead origin/main'], ['behind', '1 behind origin/main'],
       ]);
       const note = state === 'unfetched' ? null : t('As of the last fetch');
-      row(t(comparisons.get(state) ?? '2 ahead · 1 behind origin/main'), note);
+      row(t(comparisons.get(state) ?? '2 ahead · 1 behind origin/main').replace('{upstream}', `${tracked}/main`), note);
     }
     row(t('3 uncommitted changes'), t(state === 'conflicts' ? '1 modified · 1 deleted · 1 conflict' : '2 modified · 1 new'));
     const subject = el('span', 'commit-subject', t('Update trial summary'));
@@ -723,13 +743,14 @@
 
   function automationRow(item) {
     const row = template('tpl-automation');
-    const zone = item.zone ? ` (${item.zone})` : '';
+    const zone = item.zone === localZone ? '' : ` (${item.zone})`;
     const time = (value) => sampleTime(value) + zone;
     row.querySelector('strong').textContent = t(item.name);
     row.querySelector('.dot').dataset.state = item.status;
     row.querySelector('.automation-status').append(t(item.status));
     row.querySelector('[data-trigger]').textContent = t(item.trigger) + zone;
-    row.querySelector('[data-next]').textContent = item.next ? t('Next run: ') + time(item.next) : t('No next run scheduled');
+    row.querySelector('[data-next]').textContent = item.status === 'Paused' ? t('No next run while paused')
+      : item.next ? t('Next run: ') + time(item.next) : t('No next run scheduled');
 
     const details = row.querySelector('.automation-details');
     const example = examples.get('outcome');
@@ -738,6 +759,7 @@
     const last = item.last ? `${t('Last run: ')}${time(item.last)} · ${t(outcome)}` : t('Never run');
     const runs = lang === 'zh' ? `已运行 ${item.runs} 次` : `${item.runs} ${item.runs === 1 ? 'run' : 'runs'}`;
     details.append(el('div', null, last), el('div', null, `${runs} · ${t(item.action)}`));
+    details.append(el('div', null, t('Time zone: {zone}').replace('{zone}', item.zone)));
     if (item.expires) details.append(el('div', null, t('Expires: ') + time(item.expires)));
     const chat = view.project.chats.find((chat) => chat.id === item.chat);
     if (chat) {
