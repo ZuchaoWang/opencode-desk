@@ -36,7 +36,7 @@ function durableVersion(type: string): 1 | 2 {
 
 export type SessionOutcome = "succeeded" | "failed" | "interrupted";
 export type FailNextMatch = { method: string; pathPart: string };
-export type FailNextFailure = { status: number } | { drop: true };
+export type FailNextFailure = { status: number; tag?: string } | { drop: true };
 export type TokenUsage = {
   input: number;
   output: number;

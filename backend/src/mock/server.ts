@@ -33,7 +33,10 @@ async function handleRequest(
         res.socket?.destroy();
         return;
       }
-      respondJson(res, failure.status, { _tag: "InjectedError", message: "injected failure" });
+      respondJson(res, failure.status, {
+        _tag: failure.tag ?? "InjectedError",
+        message: "injected failure",
+      });
       return;
     }
     const url = new URL(path, "http://localhost");
@@ -725,10 +728,18 @@ const CONTROL_HANDLERS: Record<string, (state: MockState, args: JsonObject) => u
     }
     const matchRecord = match as JsonObject;
     const failureRecord = failure as JsonObject;
-    const injected: { status: number } | { drop: true } =
-      "drop" in failureRecord ? { drop: true } : { status: Number(failureRecord.status) };
+    const injected: { status: number; tag?: string } | { drop: true } =
+      "drop" in failureRecord
+        ? { drop: true }
+        : {
+            status: Number(failureRecord.status),
+            ...(typeof failureRecord.tag === "string" ? { tag: failureRecord.tag } : {}),
+          };
     if (!("drop" in injected) && !Number.isInteger(injected.status)) {
       throw new Error("control argument failure.status must be an integer");
+    }
+    if (failureRecord.tag !== undefined && typeof failureRecord.tag !== "string") {
+      throw new Error("control argument failure.tag must be a string");
     }
     state.failNext(
       {
