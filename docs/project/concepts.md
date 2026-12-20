@@ -56,12 +56,12 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 | **Pending message** | A message the user has sent that the agent has not taken yet. Not listed in the interface; it is delivered when the agent takes it. | OpenCode inbox |
 | **Automatic retry** | The runtime repeating a failed step without user action. Not shown in the interface. | OpenCode runtime |
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
-| **Scheduled task** | An OpenCode automation triggered by time or an event. Desk uses task completion for Git snapshots but does not show a task list. | OpenCode runtime |
+| **Scheduled task** | An OpenCode automation triggered by time or an event. Desk uses task completion for Git snapshots and lists the project's automations, read-only, in the Status view: what an automation sends or runs is never shown, and there are no controls. | Status view, OpenCode runtime |
 | **Question form** | A structured question the agent asks mid-turn; the turn waits for the answer. | Center panel |
 | **Permission policy** | Seeded rules that allow reads and tool execution across the user's workspace, including other projects, and writes only inside the current project. Shell commands and symlinks can cross the boundary. | OpenCode configuration |
 | **Connection state** | Whether the browser receives live updates from Desk. Desk can separately report that the user's OpenCode server is unavailable. Neither state tells whether a turn ended. | Conversation header |
-| **Preview** | A read-only view of a project file, opened from the file browser in the Files panel. Until a file is opened the file browser has the panel to itself, and fills it from 768 px wide and 560 px high. With a file open, the two share the panel in a window at least 768 px wide and 560 px high, each taking half; in a narrower or shorter window, a phone in any orientation or a laptop window cut short, the preview has the panel to itself and **Back** returns to the file browser ([UI design](ui_design.md#47-files)). The backend caches converted Office previews; the browser renders the result. | Files panel |
-| **Local version history** | The per-project Git repository and its commits. Users do not manage it. | Filesystem, invisible in the UI |
+| **Preview** | A read-only view of a project file, opened from the file browser in the Files panel. Until a file is opened the file browser has the panel to itself, and fills it from 768 px wide and 560 px high. With a file open, the two share the panel in a window at least 768 px wide and 560 px high, each taking half; in a narrower or shorter window, a phone in any orientation or a laptop window cut short, the preview has the panel to itself and **Back** returns to the file browser ([UI design](ui_design.md#47-files)). The backend caches converted Office previews; the browser renders the result. Video and audio play in the browser's own player, and a file the browser cannot decode shows a sentence instead. | Files panel |
+| **Local version history** | The per-project Git repository and its commits. Users do not manage it; the Status view shows the repository's branch, remote and uncommitted changes, read-only. | Filesystem, Status view |
 
 ## 3. Terms that differ from OpenCode
 
@@ -80,4 +80,4 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 
 ## 5. What the product does not expose
 
-No model or agent selection, session management, locations, tool arguments or output, skills, MCP servers, permission rules, configuration files, Git operations, or provider credentials. These exist in the system but are not part of the interface vocabulary, and users do not manage their keys through it.
+No model or agent selection, session management, locations, tool arguments or output, skills, MCP servers, permission rules, configuration files, Git operations, automation prompts or commands, or provider credentials. These exist in the system but are not part of the interface vocabulary, and users do not manage their keys through it.

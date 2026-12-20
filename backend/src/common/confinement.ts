@@ -65,6 +65,20 @@ export function gitConfinementRules(projectFd: number, privateDir: string): Conf
   ];
 }
 
+// A read-only Git summary uses the same boundary as a snapshot: the project is
+// granted through the descriptor the child holds (as fd 3), the private
+// repository is the only writable directory, and the system's programs,
+// random device and local timezone are read-only.
+export function gitStatusConfinementRules(projectFd: number, privateDir: string): ConfineRule[] {
+  return [
+    ...systemRules(),
+    { flag: "--ro-fd", path: String(projectFd) },
+    { flag: "--rw", path: privateDir },
+    { flag: "--rw", path: "/dev/null" },
+    ...existingRules("--ro", ["/dev/urandom", "/etc/localtime"]),
+  ];
+}
+
 // LibreOffice reads its program and fonts, writes the conversion's private
 // directory and its PDF, reads the random device, and creates and removes its
 // office pipe under /tmp whatever TMPDIR says.

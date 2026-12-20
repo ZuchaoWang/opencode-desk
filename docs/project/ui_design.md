@@ -65,7 +65,7 @@ The page itself stays put. A drag that reaches the end of a view's scroll area d
 | New Chat | `/projects/:projectId/new-chat` | Unsaved conversation interface |
 | Conversation | `/projects/:projectId/chats/:chatId` | Conversation, with the Files and Status panel on desktop |
 | Files | `/projects/:projectId/chats/:chatId/files` | File browser; desktop panel, mobile middle view |
-| Status | `/projects/:projectId/chats/:chatId/status` | Agent and subagent status; desktop panel, mobile middle view |
+| Status | `/projects/:projectId/chats/:chatId/status` | Conversation activity and agents, the project's Git repository and automations; desktop panel, mobile middle view |
 | File preview | `/projects/:projectId/chats/:chatId/files/:path` | One file, read-only; desktop panel, mobile middle view |
 | Settings | `/settings` | Language selection and logout |
 
@@ -159,13 +159,13 @@ See [file operations](#71-files).
 
 ### 4.8 Status
 
-The execution view for the open conversation: the primary agent, its subagents, and the conversation's first and last activity. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
+The execution view for the open conversation and the state of its project: the conversation's first and last activity, the project root's Git repository, the primary agent, its subagents, and the project's automations, in that order. The Git repository and Automations sections belong to the project, so they also show on New Chat, where there is no conversation and no Activity section. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
 
 The contents are in §7.2.
 
 ### 4.9 File preview
 
-A read-only rendering of one file, opened from the file browser. On desktop, when the window is at least 768 px wide and 560 px high, it is the lower half of the right panel's body, below the file browser, with a line between the two regions. In a narrower or shorter window it replaces the file browser, with a **Back** button, and takes the height it needs up to what the panel has. In both layouts it scrolls inside itself. On mobile it replaces the transcript and keeps the header and bottom navigation. The preview shows no Copy path button and no Download button: the menu of a file's row copies the file's project-relative path and downloads the file itself (§4.7), and a download always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened. A file whose name has no previewable kind — a `Dockerfile`, a `.zip` — shows "No preview available" and downloads from its row like any other file. For a paged document, the page navigation — previous, page count, next — sticks to the bottom of the preview's scroll area, so the buttons stay in view at every scroll position and sit right under a page shorter than the preview.
+A read-only rendering of one file, opened from the file browser. On desktop, when the window is at least 768 px wide and 560 px high, it is the lower half of the right panel's body, below the file browser, with a line between the two regions. In a narrower or shorter window it replaces the file browser, with a **Back** button, and takes the height it needs up to what the panel has. In both layouts it scrolls inside itself. On mobile it replaces the transcript and keeps the header and bottom navigation. The preview shows no Copy path button and no Download button: the menu of a file's row copies the file's project-relative path and downloads the file itself (§4.7), and a download always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened. A file whose name has no previewable kind — a `Dockerfile`, a `.zip` — shows "No preview available" and downloads from its row like any other file. A video or audio file plays in the browser's own player, with the browser's controls; a file the browser cannot decode shows "This browser cannot play this file" and no player, and downloads from its row like any other file. A media preview is not interrupted when another file of the project changes. For a paged document, the page navigation — previous, page count, next — sticks to the bottom of the preview's scroll area, so the buttons stay in view at every scroll position and sit right under a page shorter than the preview.
 
 See the [supported preview formats](#71-files).
 
@@ -275,28 +275,48 @@ The browser follows the open conversation's project directory. The agent can rea
 | File editing | No |
 | Manual Git operations | No |
 
-PDF, Markdown, images, CSV, and plain text render in the browser. The backend converts Word, PowerPoint, and Excel to PDF for read-only preview. A PDF's page navigation stays visible while its pages scroll (§4.9).
+PDF, Markdown, images, CSV, and plain text render in the browser. The backend converts Word, PowerPoint, and Excel to PDF for read-only preview. Video (`.mp4`, `.m4v`, `.webm`, `.ogv`, `.mov`, `.mkv`) and audio (`.mp3`, `.wav`, `.ogg`, `.oga`, `.opus`, `.m4a`, `.aac`, `.flac`, `.weba`) play in the browser's own player; a format the browser cannot decode says so. A PDF's page navigation stays visible while its pages scroll (§4.9).
 
 Files are referenced by copying their project-relative path and pasting it into a message. A file is downloaded from the menu of its row; a folder cannot be downloaded. Files hides OpenCode configuration, credential files, and Git metadata.
 
 ### 7.2 Status
 
-Execution status for the current conversation:
+Five sections, in this order. Activity, Primary agent and Subagents belong to the open conversation. Git repository and Automations belong to the project, so they also show on New Chat, where there is no conversation.
 
-- Primary agent: state and elapsed time.
-- Subagents: description, state, duration.
-- Activity: when the conversation started and when it was last active, each as date and time in the browser's time zone.
+- **Activity:** when the conversation started and when it was last active, each as date and time in the browser's time zone. While a turn runs, the last activity follows what the page shows; when the turn ends, the time is OpenCode's.
+- **Git repository:** the repository at the project root, read-only.
+- **Primary agent:** state and elapsed time.
+- **Subagents:** description, state, duration.
+- **Automations:** the project's automations, read-only.
 
 ```text
-PRIMARY AGENT
-● Idle
-
 ACTIVITY
 First activity        3 Dec 2026, 14:02
 Last activity         3 Dec 2026, 14:25
+
+GIT REPOSITORY
+Remote                origin  github.com/nemo/research
+Branch                main → origin/main
+                      2 ahead · 1 behind origin/main
+                      As of the last fetch
+Changes               3 uncommitted changes
+                      2 modified · 1 new
+Latest commit         Add the site table
+                      a1b2c3d · 3 Dec 2026, 14:20
+
+PRIMARY AGENT
+● Idle
+
+AUTOMATIONS · 2
+● Active   Weekly summary          Every Monday at 09:00   7 Dec 2026, 09:00
+○ Paused   Check the data folder   Every 30 minutes         —
 ```
 
-While a turn runs, the last activity follows what the page shows; when the turn ends, the time is OpenCode's.
+**Git repository.** It shows the remote's name and address, the address being a link only when it is a web address; the branch and its upstream branch; how far the branch is ahead of and behind the upstream as of the last fetch, since Desk never fetches; the uncommitted changes by kind; and the latest commit with its short hash and time. A project root without a repository says "No Git repository"; a repository that cannot be read says "Git information is unavailable". There are no Git operations.
+
+**Automations.** Each automation is one row that expands in place: its name, its status, when it runs and when it runs next. Expanded, it shows the last run and its outcome, the number of runs, what kind of action it is, when it expires, the conversation that created it, and when it was created and last changed. Its times are shown in its own time zone. What an automation sends or runs is never shown, and there are no controls: automations are managed in conversation.
+
+The sections are read when the view opens, when a turn ends, when a file of the project changes, and every 30 seconds while the view is visible.
 
 For connection and restart messages, see the [conversation header](#46-conversation).
 

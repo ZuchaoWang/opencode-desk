@@ -987,6 +987,19 @@ a {
   border-top: 1px solid #edf0eb;
 }
 
+.preview-fallback:has(> video, > audio) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0;
+}
+
+.preview-fallback > :is(video, audio) {
+  width: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
 .docsheet {
   border: 1px solid var(--line-soft);
   border-radius: 6px;
@@ -1108,6 +1121,59 @@ a {
 .statusitem strong {
   font-size: 13px;
 }
+
+.project-status {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.project-status a {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.git-row + .git-row { margin-top: 8px; }
+
+.commit-subject {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.automation + .automation { border-top: 1px solid var(--line); }
+
+.automation button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  text-align: left;
+  width: 100%;
+  padding: 10px 0;
+  border-radius: 6px;
+}
+
+.automation .chevron {
+  grid-area: 1 / 2 / 5;
+  align-self: center;
+  width: 20px;
+  line-height: 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 20px;
+}
+
+.automation .dot[data-state="Paused"] { background: #b0792a; }
+.automation .dot[data-state="Done"] { background: var(--muted); }
+
+.automation-details {
+  border-left: 2px solid var(--line);
+  padding-left: 10px;
+  margin-bottom: 12px;
+}
+
+.automation-details div + div { margin-top: 4px; }
 
 /* --- page mode --- */
 

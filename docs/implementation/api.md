@@ -60,7 +60,7 @@ A conversation is one OpenCode session bound to a project directory. `state` is 
 | `GET /api/projects/:projectId/conversations?q=` | — | `200 { conversations: ConversationSummary[] }` |
 | `POST /api/projects/:projectId/conversations` | `{ text, clientSessionId, clientMessageId }` | `202 { conversation: { id } }` |
 | `GET /api/projects/:projectId/conversations/:chatId` | — | `200 Conversation` |
-| `POST …/:chatId/sync` | — | `204`; the copy travels on the event stream (section 6) |
+| `POST …/:chatId/sync` | — | `204`; the copy travels on the event stream (section 7) |
 | `POST …/:chatId/messages` | `{ text, clientMessageId }` | `202 { accepted: true }` |
 | `POST …/:chatId/stop` | — | `200 { interrupted: boolean }` |
 | `POST …/:chatId/forms/:formId/reply` | `{ answer: Record<string, string \| number \| boolean \| string[]> }` | `204` |
@@ -90,7 +90,7 @@ A `notice` with `source: "desk"` means Desk inferred `interrupted` after the Ope
 
 The conversation record carries every stored message of the session, not one page of them: the backend follows the native server's message pages to the end (at most 200 messages per request, the next page named by the server's own cursor). A conversation longer than 500 full pages — 100,000 stored messages — fails the read with 500 `internal` instead of opening incomplete, because a partial history is the fault this rule removes.
 
-The list route answers from a cache that lives five seconds. A send, and every `conversation.updated` the backend emits for a conversation of that project (section 6), drop the entry first, so a list read after a turn starts or ends, or after a rename, is fresh. A search with `?q=` is never cached.
+The list route answers from a cache that lives five seconds. A send, and every `conversation.updated` the backend emits for a conversation of that project (section 7), drop the entry first, so a list read after a turn starts or ends, or after a rename, is fresh. A search with `?q=` is never cached.
 
 A message's `error` is one reason from a closed vocabulary, or `null`:
 
@@ -142,7 +142,65 @@ An upload is atomic. Every part is staged to a temporary file beside its target 
 
 Rename and delete never target the project root. File and preview responses carry `Content-Security-Policy: sandbox; default-src 'none'` so a project file can never run script on the Desk origin, where the session token lives in `localStorage`.
 
-## 6. Events
+## 6. Project status
+
+Two read-only routes feed the Status view. Both are project-wide: neither needs a conversation, and neither changes anything. Desk never contacts a Git remote and never changes an automation.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /api/projects/:projectId/git` | — | `200 { git: ProjectGit }` or `404` |
+| `GET /api/projects/:projectId/automations` | — | `200 { automations: Automation[], supported: boolean }`, `404`, `503` |
+
+### 6.1 Git repository
+
+```ts
+type ProjectGit =
+  | { state: "none" }
+  | { state: "unavailable" }
+  | {
+      state: "ready";
+      branch: string | null;                          // null on a detached HEAD
+      upstream: string | null;                        // "origin/main" as configured; null when the branch tracks none
+      ahead: number | null; behind: number | null;    // against the remote-tracking branch as last fetched
+      remote: { name: string; label: string | null; href: string | null } | null;
+      remoteCount: number;
+      changes: { modified: number; added: number; deleted: number; conflicts: number } | null;
+      commit: { hash: string; shortHash: string; committedAt: number; subject: string } | null;
+    };
+```
+
+- `none` means the project root holds no `.git` directory; a `.git` file or link is not followed, and a repository below the root is not read. `unavailable` means a repository is there and could not be read: a timeout, an oversized answer, malformed output, a missing or split index, a configuration that cannot be read, and a commit whose details cannot be read are `unavailable`, never zero changes or a missing commit. The route logs one warning for an `unavailable` answer, naming the step and the exit status, never a path or an address.
+- A read that finds `HEAD` or the index changed while it ran takes the whole read again once; a repository that is still changing on that second read answers `unavailable`. One read has one deadline of 15 seconds.
+- `ahead` and `behind` are `null` when the branch has no remote-tracking branch (the remote's fetch mapping names none, or Desk cannot resolve it), when that branch is missing, or when the two cannot be compared. Desk never fetches, so the counts describe the last fetch.
+- `remote` is the remote the branch tracks; without an upstream it is the only remote when there is exactly one, and `null` otherwise. `label` and `href` are rebuilt from the first configured fetch address, without its userinfo, query string or fragment, so a credential in the address never reaches the browser. `href` exists only for an `http` or `https` address, and `label` is `null` when the address cannot be shown safely.
+- `changes` counts paths in the work tree, each once: an untracked file counts as added, and so does a file marked intent-to-add; a path changed both in the index and in the work tree counts once, an unmerged path counts as a conflict, and a submodule's own changes are not counted. It is `null` before the first commit, and so is `commit`.
+- The repository is read without letting the project's own configuration govern a command; see the [security boundary](architecture.md#6-security-boundary).
+
+### 6.2 Automations
+
+```ts
+type Automation = {
+  id: string; name: string;
+  status: "active" | "paused" | "done";
+  trigger: { type: "at"; at: string } | { type: "every"; every: string }
+         | { type: "cron"; cron: string } | { type: "event"; server: string; event: string };
+  timeZone: string;
+  action: "prompt" | "code" | "shell";
+  nextDueAt: number | null; lastRunAt: number | null;
+  lastOutcome: "fired" | "late" | "skipped" | "disabled" | "failed" | "expired" | null;
+  runCount: number; expiresAt: number | null;
+  conversation: { id: string; title: string } | null;
+  createdAt: number; updatedAt: number;
+};
+```
+
+- The list is read from OpenCode's experimental automation endpoint on each request. A server without that endpoint answers `404`, `405` or `501`, which becomes `200 { automations: [], supported: false }`. A native failure that makes the server unusable answers `503 opencode_unavailable`, and a record of an unexpected shape fails the request with `500` rather than being skipped. A directory the server does not know answers an empty list.
+- A record carries only what the view shows. An automation's prompt, code, command, last output and internal state never leave the backend, and no route changes an automation.
+- `conversation` is the project's root conversation that created the automation, or `null` when its session is a child session, belongs to another project, or is absent.
+- The list is sorted for reading: active first by next run (those without one last), then paused, then done; ties by name, then id.
+- A native record that does not have the expected shape fails the request with `500 internal` instead of being skipped.
+
+## 7. Events
 
 `GET /api/events` is a server-sent event stream with the same bearer authentication as the other routes. The browser reads it with `fetch` because `EventSource` cannot send headers. The backend keeps one subscription to each user's OpenCode server, shared by all that user's browsers, and forwards only what those browsers may see. The stream is volatile: a comment line (`: heartbeat`) arrives every 25 seconds, and events missed during a disconnect are recovered by reloading the conversation.
 
@@ -167,7 +225,7 @@ While a turn runs, the hub is the authority for a part's text. It keeps each str
 
 Three page rules stand beside that contract. Between a stored running answer and the copy's snapshot the page drops that conversation's text pieces — a piece would otherwise append to the answer's stored part and show a piece of the reply's middle — and the hold ends only on evidence: at the next assistant `message.updated` the page applies, at a read's answer that no longer says `running`, at the conversation's removal, or at the slice's reset — never by time. A copy that is still lost after the last attempt leaves the reply as the stored answer has it, under Stop, until the next assistant snapshot — the part's end brings one — and never a piece of the reply's middle. It does not begin when the read's answer was joined with a record the page had already moved past (its longer text kept, or its own streaming reply), because the page is ahead and its pieces keep appending. And an assistant `message.updated` never cuts a streaming reply back: when both the page's message and the snapshot's are streaming and end in a text part and the snapshot's text is a shorter prefix of the page's, the page keeps its own text and takes everything else from the snapshot; in every other case the snapshot replaces the message. The pieces of a reply therefore show whole from their first letter after the hold ends, and the copy of a reconnect — whose begun-elsewhere entries are not placed — cannot empty a reply the page holds. And a `message.updated` is dated, once it is applied, by the step the conversation ends with — as a read is — and not by its arrival: the copy repeats what the read brought, and dated by its arrival it would start the thinking line over after every reload during a turn. A snapshot that ends with text, which storage does not date, is dated at its arrival.
 
-## 7. Decisions
+## 8. Decisions
 
 - **One contract package.** The frontend imports the inferred types; the backend validates every outgoing payload against the same schemas in its tests. Rejected: hand-written TypeScript types in the frontend, which drift from the backend.
 - **Project id equals directory name.** The id is `encodeURIComponent(name)` in routes; the backend authorizes it on every request. Rejected: a synthetic id with a mapping, which would be a second record of what the filesystem already owns.

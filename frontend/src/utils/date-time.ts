@@ -19,3 +19,25 @@ const formatters: Record<Language, Intl.DateTimeFormat> = {
 export function formatDateTime(milliseconds: number, language: Language): string {
   return formatters[language].format(milliseconds);
 }
+
+// A schedule can contain both instants and local clock readings. Only the
+// instants need to be converted to the schedule's zone.
+export function scheduleClock(language: Language, timeZone: string) {
+  const local = formatters[language];
+  const locale = local.resolvedOptions().locale;
+  let zoned: Intl.DateTimeFormat;
+  try {
+    zoned = new Intl.DateTimeFormat(locale, { ...options, timeZone });
+  } catch {
+    zoned = local;
+  }
+  const suffix =
+    zoned.resolvedOptions().timeZone === local.resolvedOptions().timeZone ? "" : ` (${timeZone})`;
+  return {
+    suffix,
+    format: (milliseconds: number) => zoned.format(milliseconds) + suffix,
+    wallTime: (milliseconds: number) =>
+      new Intl.DateTimeFormat(locale, { ...options, timeZone: "UTC" }).format(milliseconds) +
+      suffix,
+  };
+}

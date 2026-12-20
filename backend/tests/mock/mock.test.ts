@@ -1498,3 +1498,66 @@ test("the cursor continues a page in its direction and cannot be combined with o
   const descIds = asArray(asRecord(desc.body).data).map((m) => asRecord(m).id);
   expect(descIds[0]).toBe("msg_cursor0230");
 });
+
+test("serves the experimental automation list per directory and honours its switches", async () => {
+  const mock = await start();
+  const directory = "/tmp/opencode-mock/automations";
+  const records = [
+    {
+      id: "aut_mock0001",
+      name: "Nightly summary",
+      projectID: "prj_ignored",
+      directory,
+      trigger: { type: "cron", cron: "0 3 * * *" },
+      tz: "UTC",
+      action: { type: "prompt", prompt: "summarise", to: { session: "ses_00000001" } },
+      status: "active",
+      runCount: 1,
+      time: { created: 1_000, updated: 2_000 },
+    },
+  ];
+  await controlCall(mock, "setAutomations", { directory, automations: records });
+
+  const listed = await api(
+    mock,
+    "GET",
+    `/api/experimental/automation?directory=${encodeURIComponent(directory)}`,
+  );
+  expect(listed.status).toBe(200);
+  expect(listed.body).toEqual({ data: records });
+
+  const other = await api(
+    mock,
+    "GET",
+    `/api/experimental/automation?directory=${encodeURIComponent("/tmp/opencode-mock/other")}`,
+  );
+  expect(other.status).toBe(200);
+  expect(other.body).toEqual({ data: [] });
+
+  const missingDirectory = await api(mock, "GET", "/api/experimental/automation");
+  expect(missingDirectory.status).toBe(400);
+  expect(asRecord(missingDirectory.body)).toMatchObject({ _tag: "InvalidRequestError" });
+
+  const wrongMethod = await api(mock, "POST", "/api/experimental/automation");
+  expect(wrongMethod.status).toBe(404);
+
+  await controlCall(mock, "setAutomationsSupported", { supported: false });
+  const off = await api(
+    mock,
+    "GET",
+    `/api/experimental/automation?directory=${encodeURIComponent(directory)}`,
+  );
+  expect(off.status).toBe(404);
+  expect(asRecord(off.body)).toMatchObject({ _tag: "NotFoundError" });
+
+  // The in-process control surface exposes the same two methods.
+  mock.control.setAutomationsSupported(true);
+  mock.control.setAutomations(directory, []);
+  const cleared = await api(
+    mock,
+    "GET",
+    `/api/experimental/automation?directory=${encodeURIComponent(directory)}`,
+  );
+  expect(cleared.status).toBe(200);
+  expect(cleared.body).toEqual({ data: [] });
+});

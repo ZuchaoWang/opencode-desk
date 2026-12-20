@@ -407,12 +407,12 @@ export const projectGitSchema = z.discriminatedUnion("state", [
     // Null when the two cannot be compared.
     ahead: z.number().int().nonnegative().nullable(),
     behind: z.number().int().nonnegative().nullable(),
-    // The remote the current branch tracks; without an upstream, the only
-    // remote when there is exactly one. Null when there is none to name.
-    remote: gitRemoteSchema.nullable(),
-    remoteCount: z.number().int().nonnegative(),
-    // Null before the first commit and when Git could not report them.
-    changes: gitChangesSchema.nullable(),
+    // Every remote of the repository, the one the current branch tracks
+    // first, then the others by name. Empty when there is none.
+    remotes: z.array(gitRemoteSchema),
+    // The uncommitted changes of the work tree, each path counted once. Before
+    // the first commit every path is new.
+    changes: gitChangesSchema,
     // The commit the current branch points at; null before the first commit.
     commit: gitCommitSchema.nullable(),
   }),
