@@ -1,8 +1,7 @@
 // The read-only preview of one file. The kind from the extension decides where
 // the bytes come from: `pdf` and `office` from the preview route (PDF or a
-// conversion), `markdown`, `image`, `csv`, and `text` from the raw route —
-// the preview route answers 415 for them. Every fetch carries the bearer
-// token, so images and PDF bytes become object URLs for the DOM; they are
+// conversion), the other supported kinds from the raw route. Every fetch
+// carries the bearer token, so images, video and audio use object URLs; they are
 // revoked when the path changes or the component unmounts. A name without a
 // preview kind shows "No preview available" without a fetch. A 404 means the
 // open path is gone and shows the not-found sentence. The preview has no
@@ -30,9 +29,10 @@ import { PdfDocument } from "./pdf-document";
 type Loaded =
   | { status: "loading" }
   | { status: "ready"; kind: "pdf"; data: ArrayBuffer }
-  | { status: "ready"; kind: "image"; url: string }
+  | { status: "ready"; kind: "image" | "video" | "audio"; url: string }
   | { status: "ready"; kind: "markdown" | "csv" | "text"; text: string }
   | { status: "unavailable" }
+  | { status: "unplayable" }
   | { status: "error"; notFound: boolean; message: string | null };
 
 export function FilePreview({
@@ -54,17 +54,22 @@ export function FilePreview({
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
   const token = useAppSelector((state) => state.auth.token);
-  // A `files.changed` event for this project refetches the open preview: the
-  // agent may have rewritten the file.
-  const filesVersion = useAppSelector((state) => state.conversation.filesVersions[projectId] ?? 0);
+  const kind = previewKindFor(name);
+  const filesVersion = useAppSelector(({ conversation }) => {
+    if (kind !== "video" && kind !== "audio") return conversation.filesVersions[projectId] ?? 0;
+    // Keep playback in place unless this file changed or the event named no path.
+    const versions = conversation.filePathVersions;
+    return (
+      (versions[JSON.stringify([projectId, path])] ?? 0) +
+      (versions[JSON.stringify([projectId, null])] ?? 0)
+    );
+  });
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   // Which path the loaded state was fetched for. The body only shows a loaded
   // state for the path it belongs to: the moment the route's path changes
   // (rename, navigation), the old bytes are gone from that same render — they
   // never stay on screen under a path they were not fetched for.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
-
-  const kind = previewKindFor(name);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: filesVersion and uploadVersion are refetch triggers (a files.changed event, an upload that wrote the open path), not values the effect reads
   useEffect(() => {
@@ -87,12 +92,12 @@ export function FilePreview({
           setLoaded({ status: "ready", kind: "pdf", data });
           return;
         }
-        if (kind === "image") {
+        if (kind === "image" || kind === "video" || kind === "audio") {
           const blob = await apiFetchBlob(rawUrl(projectId, path), { token });
           if (detached) return;
           objectUrl = URL.createObjectURL(blob);
           setLoadedFor(path);
-          setLoaded({ status: "ready", kind: "image", url: objectUrl });
+          setLoaded({ status: "ready", kind, url: objectUrl });
           return;
         }
         if (previewKindUsesRawUrl(kind)) {
@@ -148,6 +153,8 @@ export function FilePreview({
     );
   } else if (current.status === "unavailable") {
     body = <p className={styles.previewMessage}>{t("No preview available")}</p>;
+  } else if (current.status === "unplayable") {
+    body = <p className={styles.previewMessage}>{t("This browser cannot play this file")}</p>;
   } else if (current.status === "error") {
     body = (
       <p className={styles.previewMessage}>
@@ -159,6 +166,18 @@ export function FilePreview({
   } else if (current.kind === "image") {
     // A project SVG can carry script: it renders as an image, never inline.
     body = <img className={styles.previewImage} src={current.url} alt={name} />;
+  } else if ("url" in current) {
+    const Player = current.kind;
+    body = (
+      <Player
+        className={styles.previewMedia}
+        aria-label={name}
+        controls
+        playsInline
+        src={current.url}
+        onError={() => setLoaded({ status: "unplayable" })}
+      />
+    );
   } else if (current.kind === "markdown") {
     body = (
       <div className={styles.previewMarkdown}>

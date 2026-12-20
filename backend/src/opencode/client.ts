@@ -203,6 +203,14 @@ export class OpenCodeClient {
       .data;
   }
 
+  // OpenCode 2.4.3's experimental automation list. The records are validated
+  // and mapped by the automation service; the client only unwraps the page.
+  async listAutomations(query: { directory: string }): Promise<unknown[]> {
+    const params = new URLSearchParams({ directory: query.directory });
+    const response = await this.request(`/api/experimental/automation?${params.toString()}`);
+    return (await this.parsed(envelope(z.array(z.unknown())), await this.readJson(response))).data;
+  }
+
   // One long-lived GET /api/event connection, yielding parsed native events.
   // The request timeout does not apply: the stream stays open until the server
   // closes it. Throws before iterating when the response is not 200. A caller

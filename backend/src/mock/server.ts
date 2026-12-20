@@ -140,12 +140,41 @@ async function route(
     case "event":
       handleEventStream(state, url.searchParams, res);
       return;
+    case "experimental":
+      if (segments.length === 3 && segments[2] === "automation") {
+        handleAutomationRoutes(state, method, url.searchParams, res);
+        return;
+      }
+      respondError(res, 404, "NotFoundError", `no such endpoint: ${url.pathname}`);
+      return;
     case "session":
       await handleSessionRoutes(state, method, segments.slice(2), url.searchParams, req, res);
       return;
     default:
       respondError(res, 404, "NotFoundError", `no such endpoint: ${url.pathname}`);
   }
+}
+
+function handleAutomationRoutes(
+  state: MockState,
+  method: string,
+  query: URLSearchParams,
+  res: ServerResponse,
+): void {
+  if (method !== "GET") {
+    respondError(res, 404, "NotFoundError", "no such endpoint: /api/experimental/automation");
+    return;
+  }
+  if (!state.automationsSupported) {
+    respondError(res, 404, "NotFoundError", "no such endpoint: /api/experimental/automation");
+    return;
+  }
+  const directory = query.get("directory");
+  if (directory === null || directory.length === 0) {
+    respondError(res, 400, "InvalidRequestError", "directory is required");
+    return;
+  }
+  respondJson(res, 200, { data: state.automationsFor(directory) });
 }
 
 function handleLocation(state: MockState, query: URLSearchParams, res: ServerResponse): void {
@@ -784,6 +813,19 @@ const CONTROL_HANDLERS: Record<string, (state: MockState, args: JsonObject) => u
       return;
     }
     throw new Error("script requires scenario or steps");
+  },
+  setAutomations: (state, args) => {
+    const directory = requireString(args, "directory");
+    if (!Array.isArray(args.automations)) {
+      throw new Error("control argument automations must be an array");
+    }
+    state.setAutomations(directory, args.automations);
+  },
+  setAutomationsSupported: (state, args) => {
+    if (typeof args.supported !== "boolean") {
+      throw new Error("control argument supported must be a boolean");
+    }
+    state.setAutomationsSupported(args.supported);
   },
 };
 

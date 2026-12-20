@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
-import { type DeskEnv, deskEnv } from "./fixtures";
+import { type DeskEnv, deskEnv, portraitWebmBytes, wavBytes, webmBytes } from "./fixtures";
 import {
   CONSOLE_RESOURCE,
   control,
@@ -498,6 +498,221 @@ test.describe("the file preview", () => {
     expect(rawRequests).toBe(before);
     await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
     await expect(page).toHaveURL(/files\/readme\.txt$/);
+  });
+});
+
+test.describe("media previews", () => {
+  const project = "Media previews";
+
+  test.beforeEach(async ({ page }) => {
+    const env = await deskEnv();
+    const created = await page.request.post(`${env.baseUrl}api/projects`, {
+      headers: { authorization: `Bearer ${env.tokens.demo}` },
+      data: { name: project },
+    });
+    if (!created.ok() && created.status() !== 409) {
+      throw new Error(`creating the project failed: ${created.status()}`);
+    }
+    const dir = env.dirOf("demo", project);
+    await writeFile(join(dir, "clip.webm"), webmBytes);
+    await writeFile(join(dir, "portrait.webm"), portraitWebmBytes);
+    await writeFile(join(dir, "tone.wav"), wavBytes);
+    await writeFile(join(dir, "broken.webm"), "not a video");
+    await writeFile(join(dir, "clip.mp4"), webmBytes);
+    await writeFile(join(dir, "tone.mp3"), wavBytes);
+    // A conversation keeps the open file in its URL across viewport changes.
+    // New Chat would switch to Chat as soon as the bottom navigation appears.
+    const id = "ses_media001";
+    if ((await control(env.mocks.demo, "session", { id })) === null) {
+      await control(env.mocks.demo, "seed", { id, directory: dir, title: "Media previews" });
+    }
+    await login(page, env);
+    await openConversation(page, env, project, id);
+  });
+
+  for (const [title, name, videoWidth, videoHeight] of [
+    ["WebM loads in the split preview and fits on a phone", "clip.webm", 160, 90],
+    ["a tall WebM fits inside the preview without scrolling", "portrait.webm", 90, 160],
+  ] as const) {
+    test(title, async ({ page }) => {
+      await openFile(page, name);
+      const body = page.locator('[class*="previewBody"]');
+      const video = body.locator("video[controls]");
+      await expect(video).toHaveAttribute("src", /^blob:/);
+      await expect(body.locator('[class*="loader"]')).toHaveCount(0);
+      await expect(page.locator('[class*="splitLine"]')).toBeVisible();
+      await expect
+        .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
+        .toBeGreaterThanOrEqual(2);
+      expect(await video.evaluate((v: HTMLVideoElement) => v.duration)).toBeGreaterThan(0);
+
+      let backToList = false;
+      for (const [width, height] of [
+        [1280, 800],
+        [1280, 560],
+        [812, 375],
+        [568, 320],
+        [390, 844],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        if (backToList) await openFile(page, name);
+        await expect(video).toBeVisible();
+        await expect(video).toHaveJSProperty("videoWidth", videoWidth);
+        await expect(video).toHaveJSProperty("videoHeight", videoHeight);
+        const fits = await video.evaluate((v) => {
+          const body = v.parentElement;
+          const panel = document.getElementById("side-panel-body");
+          if (!body || !panel) return false;
+          const box = v.getBoundingClientRect();
+          const bounds = panel.getBoundingClientRect();
+          return (
+            box.left >= bounds.left &&
+            box.right <= bounds.right &&
+            box.top >= bounds.top &&
+            box.bottom <= bounds.bottom &&
+            body.scrollWidth <= body.clientWidth &&
+            body.scrollHeight <= body.clientHeight
+          );
+        });
+        expect(fits, `${width}×${height}`).toBe(true);
+        backToList = width < 768 || height < 560;
+        if (backToList) {
+          await expect(fileRow(page, name)).toBeHidden();
+          await page.getByRole("button", { name: "Back to files" }).click();
+          await expect(fileRow(page, name)).toBeVisible();
+        }
+      }
+    });
+  }
+
+  test("the player seeks, changes volume and goes fullscreen", async ({ page }) => {
+    await openFile(page, "clip.webm");
+    const body = page.locator('[class*="previewBody"]');
+    const video = body.locator("video[controls]");
+    await expect(video).toHaveAttribute("src", /^blob:/);
+    await expect
+      .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
+      .toBeGreaterThanOrEqual(2);
+
+    // The whole file is in memory, so the player can seek to any part of it.
+    const seek = await video.evaluate(async (v: HTMLVideoElement) => {
+      const end = v.seekable.length > 0 ? v.seekable.end(v.seekable.length - 1) : 0;
+      const target = end / 2;
+      const seeked = new Promise<void>((resolve, reject) => {
+        v.addEventListener("seeked", () => resolve(), { once: true });
+        v.addEventListener("error", () => reject(new Error("the seek failed")), { once: true });
+      });
+      v.currentTime = target;
+      await seeked;
+      return { end, target, currentTime: v.currentTime };
+    });
+    expect(seek.end).toBeGreaterThan(1);
+    expect(seek.currentTime).toBeCloseTo(seek.target, 1);
+
+    const volume = await video.evaluate((v: HTMLVideoElement) => {
+      v.volume = 0.25;
+      v.muted = true;
+      return { volume: v.volume, muted: v.muted };
+    });
+    expect(volume).toEqual({ volume: 0.25, muted: true });
+
+    // Fullscreen needs a user gesture; a click on the player is one.
+    await video.click();
+    const entered = await video.evaluate(async (v: HTMLVideoElement) => {
+      await v.requestFullscreen();
+      const isFullscreen = document.fullscreenElement === v;
+      await document.exitFullscreen();
+      return isFullscreen;
+    });
+    expect(entered).toBe(true);
+  });
+
+  test("WAV loads in the audio player", async ({ page }) => {
+    await openFile(page, "tone.wav");
+    const audio = page.locator('[class*="previewBody"] audio[controls]');
+    await expect(audio).toHaveAttribute("src", /^blob:/);
+    await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => a.duration)).toBeGreaterThan(0);
+  });
+
+  test("a file the browser cannot decode leaves a message instead of a player", async ({
+    page,
+  }) => {
+    await openFile(page, "broken.webm");
+    await expect(
+      page.getByText("This browser cannot play this file", { exact: true }),
+    ).toBeVisible();
+    await expect(page.locator("video, audio")).toHaveCount(0);
+  });
+
+  // Only test which player the extension selects. Listen before opening the
+  // file: a browser without the codec can remove the player immediately.
+  for (const [name, tag] of [
+    ["clip.mp4", "video"],
+    ["tone.mp3", "audio"],
+  ] as const) {
+    test(`${name} uses the ${tag} player with a blob URL`, async ({ page }) => {
+      const observed = await page.evaluateHandle(() => {
+        const result = { tag: "", src: "" };
+        document.addEventListener(
+          "loadstart",
+          (event) => {
+            if (event.target instanceof HTMLMediaElement) {
+              result.tag = event.target.localName;
+              result.src = event.target.src;
+            }
+          },
+          true,
+        );
+        return result;
+      });
+      await openFile(page, name);
+      await expect
+        .poll(() => observed.jsonValue())
+        .toEqual({ tag, src: expect.stringMatching(/^blob:/) });
+    });
+  }
+
+  test("a paused video survives unrelated writes and reloads on replacement", async ({ page }) => {
+    const env = await deskEnv();
+    const directory = env.dirOf("demo", project);
+    const name = "clip.webm";
+    let requests = 0;
+    page.on("request", (request) => {
+      if (request.url().endsWith(`/files/raw?path=${name}`)) requests++;
+    });
+    await openFile(page, name);
+    const video = page.locator('[class*="previewBody"] video');
+    await expect(video).toHaveJSProperty("videoWidth", 160);
+    const original = await video.evaluateHandle((v: HTMLVideoElement) => {
+      v.pause();
+      v.currentTime = 0.5;
+      return v;
+    });
+    await expect(video).toHaveJSProperty("seeking", false);
+    const before = requests;
+    expect(before).toBeGreaterThan(0);
+    // The new row proves the browser has received the event.
+    const other = "notes.txt";
+    await writeFile(join(directory, other), "New notes");
+    await control(env.mocks.demo, "touchFile", { directory, file: other, event: "add" });
+    await expect(fileRow(page, other)).toBeVisible();
+    expect(await video.evaluate((v, previous) => v === previous, original)).toBe(true);
+    await expect(video).toHaveJSProperty("currentTime", 0.5);
+    expect(requests).toBe(before);
+
+    // A named change to this video and an event without a project-relative
+    // path both refresh the player. The directory itself maps to a null path.
+    for (const file of [join(directory, name), directory]) {
+      const src = await video.getAttribute("src");
+      await control(env.mocks.demo, "touchFile", { directory, file, event: "change" });
+      await expect(video).not.toHaveAttribute("src", src ?? "");
+      await expect(video).toHaveJSProperty("videoWidth", 160);
+      await expect(video).toHaveJSProperty("currentTime", 0);
+    }
+    const picking = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "Upload", exact: true }).click();
+    await (await picking).setFiles({ name, mimeType: "video/webm", buffer: Buffer.from("broken") });
+    await expect(page.getByText("This browser cannot play this file")).toBeVisible();
   });
 });
 

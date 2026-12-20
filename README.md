@@ -25,12 +25,12 @@ OpenCode Desk uses OpenCode's native V2 HTTP API. OpenCode owns execution and co
 ## Goals
 
 - A simple, ChatGPT-like interface for asking, correcting, and reviewing agent work.
-- Send messages during a turn, stop it, answer questions, and see the status of the agent and its subagents.
+- Send messages during a turn, stop it, answer questions, and see the status of the agent, its subagents, the project's Git repository, and its automations.
 - Projects that map directly to OpenCode projects and plain directories on disk.
-- Files exchanged through the project directory, with document previews for PDF, Office, Markdown, tables, and images.
+- Files exchanged through the project directory, with previews for PDF, Office, Markdown, tables, images, and video and audio.
 - Background execution that survives a closed browser, with state recovered from OpenCode's own records.
 - Multiple predefined users, each with a separate workspace and administrator-provisioned provider credentials.
-- Automatic local Git history per project, invisible to the user.
+- Automatic local Git history per project, with its state shown read-only in Status.
 - A reproducible single-container deployment with persistent host storage.
 
 OpenCode Desk is designed for *using* OpenCode, not configuring it. Configuration and account administration stay on the server.

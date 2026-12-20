@@ -126,9 +126,13 @@ export function SidePanel({ route }: { route: AppRoute }) {
               onBack={backToFiles}
             />
           ) : null
-        ) : (
-          <StatusPanel chatId={isConversation ? route.chatId : null} />
-        )}
+        ) : isConversation || isNewChat ? (
+          <StatusPanel
+            key={route.projectId}
+            projectId={route.projectId}
+            chatId={isConversation ? route.chatId : null}
+          />
+        ) : null}
       </div>
     </aside>
   );

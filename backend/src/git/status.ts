@@ -458,19 +458,24 @@ async function writePrivateRepository(
   await mkdir(join(privateDir, "objects"), { recursive: true });
 
   let usedIndex: BigIntStats | null = null;
-  if (head.id !== null) {
-    // A status needs the project's index byte for byte. Missing, non-regular
-    // and oversized indexes are refused; a split index is caught by Git when
-    // its shared file cannot be found in the private repository.
-    let indexEntry: BigIntStats;
-    try {
-      indexEntry = await lstatChain(gitFd, [INDEX]);
-    } catch (error) {
-      if (isPathChanged(error, "ENOENT")) {
-        throw failure("index", "no exit status (the repository has no index)");
-      }
-      throw failure("index", "no exit status (the index cannot be read)");
+  // A status needs the project's index byte for byte. A missing, non-regular
+  // or oversized index is refused; a split index is caught by Git when its
+  // shared file cannot be found in the private repository. Before the first
+  // commit a repository can have no index yet, and then there is none to copy.
+  let indexEntry: BigIntStats | null = null;
+  try {
+    indexEntry = await lstatChain(gitFd, [INDEX]);
+  } catch (error) {
+    if (!isPathChanged(error, "ENOENT") || head.id !== null) {
+      throw failure(
+        "index",
+        head.id === null
+          ? "no exit status (the index cannot be read)"
+          : "no exit status (the repository has no index)",
+      );
     }
+  }
+  if (indexEntry !== null) {
     if (!indexEntry.isFile()) {
       throw failure("index", "no exit status (the index is not a regular file)");
     }
@@ -516,7 +521,8 @@ async function writePrivateRepository(
 }
 
 interface ParsedStatus {
-  oid: string;
+  // Null before the first commit, where Git prints "(initial)".
+  oid: string | null;
   changes: GitChanges;
 }
 
@@ -573,6 +579,7 @@ function splitStatusRecord(
 function parseStatus(output: Buffer): ParsedStatus {
   const categories = new Map<string, number>();
   let branchOid: string | null = null;
+  let initial = false;
   let start = 0;
   while (start < output.length) {
     const nul = output.indexOf(0, start);
@@ -588,7 +595,9 @@ function parseStatus(output: Buffer): ParsedStatus {
       const prefix = "# branch.oid ";
       if (text.startsWith(prefix)) {
         const value = text.slice(prefix.length).trim();
-        if (value !== "(initial)") {
+        if (value === "(initial)") {
+          initial = true;
+        } else {
           if (!COMMIT_HASH.test(value)) throw malformedStatus();
           branchOid = value;
         }
@@ -632,7 +641,7 @@ function parseStatus(output: Buffer): ParsedStatus {
     // record type is expected.
     throw malformedStatus();
   }
-  if (branchOid === null) throw malformedStatus();
+  if (branchOid === null && !initial) throw malformedStatus();
   const changes: GitChanges = { modified: 0, added: 0, deleted: 0, conflicts: 0 };
   for (const rank of categories.values()) {
     if (rank === CONFLICTS_RANK) changes.conflicts += 1;
@@ -1003,27 +1012,29 @@ async function summarize(
         head.ref === null ? null : head.ref.subarray(BRANCH_PREFIX.length).toString("utf8");
       const upstreamInfo = findUpstream(head, config);
 
-      let changes: GitChanges | null = null;
       let commit: GitCommit | null = null;
       let ahead: number | null = null;
       let behind: number | null = null;
 
-      if (head.id !== null) {
-        const statusResult = await run([
-          "status",
-          "--porcelain=v2",
-          "--branch",
-          "--no-renames",
-          "-z",
-          "--ignore-submodules=all",
-          "--untracked-files=all",
-        ]);
-        if (!commandSucceeded(statusResult)) {
-          throw failure("status", exitDetail(statusResult));
-        }
-        const status = parseStatus(statusResult.stdout);
-        changes = status.changes;
+      const statusResult = await run([
+        "status",
+        "--porcelain=v2",
+        "--branch",
+        "--no-renames",
+        "-z",
+        "--ignore-submodules=all",
+        "--untracked-files=all",
+      ]);
+      if (!commandSucceeded(statusResult)) {
+        throw failure("status", exitDetail(statusResult));
+      }
+      const status = parseStatus(statusResult.stdout);
+      // The private repository carries the HEAD Desk read: a branch without a
+      // commit stays without one, and a commit must be the one Git describes.
+      if ((status.oid === null) !== (head.id === null)) throw malformedStatus();
+      const changes = status.changes;
 
+      if (status.oid !== null) {
         const logResult = await run([
           "log",
           "-1",
@@ -1062,20 +1073,20 @@ async function summarize(
         }
       }
 
-      const names = [...config.remotes.keys()].sort();
-      const remoteCount = names.length;
-      let remote: GitRemote | null = null;
-      if (upstreamInfo !== null) {
-        remote = makeRemote(upstreamInfo.remoteName, config.remotes.get(upstreamInfo.remoteKey));
-      } else if (remoteCount === 1) {
-        const only = names[0];
-        if (only !== undefined) {
-          remote = makeRemote(
-            Buffer.from(only, "latin1").toString("utf8"),
-            config.remotes.get(only),
-          );
-        }
-      }
+      // Every remote, the one the branch tracks first, then the others by name.
+      const others = [...config.remotes.keys()]
+        .filter((name) => upstreamInfo === null || name !== upstreamInfo.remoteKey)
+        .sort()
+        .map((name) =>
+          makeRemote(Buffer.from(name, "latin1").toString("utf8"), config.remotes.get(name)),
+        );
+      const remotes =
+        upstreamInfo === null
+          ? others
+          : [
+              makeRemote(upstreamInfo.remoteName, config.remotes.get(upstreamInfo.remoteKey)),
+              ...others,
+            ];
 
       // A snapshot publishes its index before it advances the branch. If
       // either changed while this attempt ran, the next attempt starts with a
@@ -1087,14 +1098,14 @@ async function summarize(
         return null;
       }
       if (!sameHead(head, headAfter)) return null;
-      if (head.id !== null) {
+      if (usedIndex !== null) {
         let indexAfter: BigIntStats;
         try {
           indexAfter = await lstatChain(gitHandle.fd, [INDEX]);
         } catch {
           return null;
         }
-        if (usedIndex === null || !sameIndex(usedIndex, indexAfter)) return null;
+        if (!sameIndex(usedIndex, indexAfter)) return null;
       }
 
       return {
@@ -1103,8 +1114,7 @@ async function summarize(
         upstream: upstreamInfo?.upstream ?? null,
         ahead,
         behind,
-        remote,
-        remoteCount,
+        remotes,
         changes,
         commit,
       };

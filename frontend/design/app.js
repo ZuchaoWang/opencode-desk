@@ -57,6 +57,31 @@
     },
   ];
 
+  // Prototype alternatives go before the hash, e.g. index.html?git=none&automations=empty#/…
+  const examples = new URLSearchParams(location.search);
+  const AUTOMATIONS = [
+    {
+      name: 'Daily literature review', status: 'Active', trigger: 'Every day at 09:00',
+      zone: 'Asia/Shanghai', next: '12-04T09:00', last: '12-03T09:00', outcome: 'Fired',
+      runs: 3, action: 'Sends a prompt', expires: '12-31T18:00', chat: 'literature',
+      created: '11-30T15:10', updated: '12-03T09:00',
+    },
+    {
+      name: 'Index incoming papers', status: 'Active', trigger: 'When library sends paper.added',
+      runs: 0, action: 'Runs code', created: '12-03T14:10', updated: '12-03T14:10',
+    },
+    {
+      name: 'Refresh trial register', status: 'Paused', trigger: 'Every 5 minutes',
+      last: '12-03T12:00', outcome: 'Failed', runs: 12, action: 'Runs a shell command',
+      created: '12-03T11:00', updated: '12-03T12:01',
+    },
+    {
+      name: 'Export evidence table', status: 'Done', trigger: 'Once, on 3 Dec 2026, 13:00',
+      last: '12-03T13:00', outcome: 'Late', runs: 1, action: 'Runs code',
+      created: '12-02T16:45', updated: '12-03T13:00',
+    },
+  ];
+
   const ZH = {
     'Projects': '项目',
     'New project': '新建项目',
@@ -73,8 +98,51 @@
     'Activity': '活动',
     'First activity': '首次活动',
     'Last activity': '最近活动',
-    '26 Nov 2026, 15:06': '2026年11月26日 15:06',
-    '6 Dec 2026, 23:11': '2026年12月6日 23:11',
+    '3 Dec 2026, 14:02': '2026年12月3日 14:02',
+    '3 Dec 2026, 14:25': '2026年12月3日 14:25',
+    '3 Dec 2026, 14:27': '2026年12月3日 14:27',
+    'Git repository': 'Git 仓库',
+    'No Git repository': '没有 Git 仓库',
+    'Git information is unavailable': '无法读取 Git 信息',
+    'No remote repository': '没有远程仓库',
+    'No upstream branch': '未设置上游分支',
+    'Detached HEAD': '当前未检出分支（HEAD 分离）',
+    'As of the last fetch': '以上次获取的数据为准',
+    'Not fetched yet': '尚未获取上游分支的信息',
+    'Up to date with origin/main': '与 origin/main 一致',
+    '2 ahead · 1 behind origin/main': '与 origin/main 相比，领先 2 次提交 · 落后 1 次提交',
+    '2 ahead origin/main': '与 origin/main 相比，领先 2 次提交',
+    '1 behind origin/main': '与 origin/main 相比，落后 1 次提交',
+    '3 uncommitted changes': '3 项改动未提交',
+    '2 modified · 1 new': '修改 2 项 · 新增 1 项',
+    '1 modified · 1 deleted · 1 conflict': '修改 1 项 · 删除 1 项 · 1 项冲突',
+    '0 uncommitted changes': '0 项改动未提交',
+    'Update trial summary': '更新试验摘要',
+    'No commits yet': '还没有提交记录',
+    'Automations': '自动化任务',
+    'No automations': '没有自动化任务',
+    'Automations are not available on this server': '此服务器不支持自动化任务',
+    'Automations are not available right now': '暂时无法读取自动化任务',
+    'Daily literature review': '每日文献综述',
+    'Index incoming papers': '为新论文建立索引',
+    'Refresh trial register': '刷新试验登记表',
+    'Export evidence table': '导出证据表',
+    'Every day at 09:00': '每天 09:00 运行',
+    'Every 5 minutes': '每 5 分钟运行一次',
+    'When library sends paper.added': '当 library 发送 paper.added 时运行',
+    'Once, on 3 Dec 2026, 13:00': '在 2026年12月3日 13:00 运行一次',
+    'Active': '已启用', 'Paused': '已暂停', 'Done': '已结束',
+    'Next run: ': '下次运行：', 'Last run: ': '上次运行：',
+    'No next run scheduled': '未安排下次运行时间',
+    'Never run': '尚未运行',
+    'Fired': '已触发', 'Late': '延迟运行', 'Skipped': '已跳过',
+    'Disabled': '已停用', 'Failed': '失败', 'Expired': '已过期',
+    'Sends a prompt': '发送提示词',
+    'Runs code': '运行代码',
+    'Runs a shell command': '执行 Shell 命令',
+    'Expires: ': '到期时间：', 'Created in': '创建此任务的对话',
+    'Created: ': '创建时间：', 'Updated: ': '更新时间：',
+    'This browser cannot play this file': '此浏览器无法播放此文件',
     'Today, 10:24 AM': '今天 10:24',
     '12 slides': '12 张幻灯片',
     'Message': '消息',
@@ -599,13 +667,120 @@
     files.append(header, el('p', 'muted', t('No files in this project yet.')));
   }
 
+  // The sample dates are wall-clock readings in 2026, not instants to convert.
+  function sampleTime(value) {
+    return new Date(`2026-${value}Z`).toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-GB', {
+      timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',
+    });
+  }
+
+  function gitSection() {
+    const section = el('section', 'statusbox project-status');
+    section.append(el('h4', null, t('Git repository')));
+    const state = examples.get('git') || (view.project.id === SAMPLE_PROJECT_ID ? 'ready' : 'local');
+    function row(text, note) {
+      const line = el('div', 'git-row');
+      line.append(text);
+      if (note) line.append(el('div', 'muted', note));
+      section.append(line);
+      return line;
+    }
+    if (state === 'none' || state === 'unavailable') {
+      section.append(el('div', 'muted', t(state === 'none' ? 'No Git repository' : 'Git information is unavailable')));
+      return section;
+    }
+    if (state === 'local') {
+      row(t('No remote repository'));
+      row(el('strong', null, 'main'));
+      row(t('0 uncommitted changes'));
+      row(t('No commits yet'));
+      return section;
+    }
+    const remote = row(el('strong', null, 'origin'));
+    const address = 'git.example.org/lab/diabetes';
+    const label = el('a', null, address);
+    label.href = `https://${address}`;
+    label.target = '_blank';
+    label.rel = 'noopener noreferrer';
+    remote.append(' · ', state === 'ssh' ? address : label);
+    if (state === 'detached') row(t('Detached HEAD'));
+    else if (state === 'no-upstream') row(el('strong', null, 'main'), t('No upstream branch'));
+    else {
+      row(el('strong', null, 'main')).append(' → origin/main');
+      const comparisons = new Map([
+        ['current', 'Up to date with origin/main'], ['unfetched', 'Not fetched yet'],
+        ['ahead', '2 ahead origin/main'], ['behind', '1 behind origin/main'],
+      ]);
+      const note = state === 'unfetched' ? null : t('As of the last fetch');
+      row(t(comparisons.get(state) ?? '2 ahead · 1 behind origin/main'), note);
+    }
+    row(t('3 uncommitted changes'), t(state === 'conflicts' ? '1 modified · 1 deleted · 1 conflict' : '2 modified · 1 new'));
+    const subject = el('span', 'commit-subject', t('Update trial summary'));
+    subject.title = subject.textContent;
+    row(subject, `47dc9af · ${sampleTime('12-03T13:50')}`);
+    return section;
+  }
+
+  function automationRow(item) {
+    const row = template('tpl-automation');
+    const zone = item.zone ? ` (${item.zone})` : '';
+    const time = (value) => sampleTime(value) + zone;
+    row.querySelector('strong').textContent = t(item.name);
+    row.querySelector('.dot').dataset.state = item.status;
+    row.querySelector('.automation-status').append(t(item.status));
+    row.querySelector('[data-trigger]').textContent = t(item.trigger) + zone;
+    row.querySelector('[data-next]').textContent = item.next ? t('Next run: ') + time(item.next) : t('No next run scheduled');
+
+    const details = row.querySelector('.automation-details');
+    const example = examples.get('outcome');
+    const outcome = item === AUTOMATIONS[0] && ['Skipped', 'Disabled', 'Expired'].includes(example)
+      ? example : item.outcome;
+    const last = item.last ? `${t('Last run: ')}${time(item.last)} · ${t(outcome)}` : t('Never run');
+    const runs = lang === 'zh' ? `已运行 ${item.runs} 次` : `${item.runs} ${item.runs === 1 ? 'run' : 'runs'}`;
+    details.append(el('div', null, last), el('div', null, `${runs} · ${t(item.action)}`));
+    if (item.expires) details.append(el('div', null, t('Expires: ') + time(item.expires)));
+    const chat = view.project.chats.find((chat) => chat.id === item.chat);
+    if (chat) {
+      const link = el('a', null, chat.title);
+      link.href = `#${chatPath(view.project, chat)}`;
+      const source = el('div', null, `${t('Created in')} `);
+      source.append(link);
+      details.append(source);
+    }
+    details.append(el('div', 'muted', t('Created: ') + time(item.created)), el('div', 'muted', t('Updated: ') + time(item.updated)));
+    return row;
+  }
+
+  function automationsSection() {
+    const section = el('section', 'statusbox project-status');
+    const state = examples.get('automations');
+    const items = view.project.id === SAMPLE_PROJECT_ID && state !== 'empty' ? AUTOMATIONS : [];
+    const heading = el('h4', null, t('Automations'));
+    section.append(heading);
+    if (state === 'unsupported' || state === 'unavailable') {
+      section.append(el('div', 'muted', t(state === 'unsupported'
+        ? 'Automations are not available on this server' : 'Automations are not available right now')));
+    } else {
+      heading.append(` · ${items.length}`);
+      if (!items.length) section.append(el('div', 'muted', t('No automations')));
+      for (const item of items) section.append(automationRow(item));
+    }
+    return section;
+  }
+
   function renderStatus() {
     const status = $('#status');
     status.replaceChildren();
+    if (!view.project) return;
 
     const chat = view.chat;
     const sample = Boolean(chat?.sample);
-    status.append(template(sample ? 'tpl-status-sample' : 'tpl-status-idle'));
+    if (chat) {
+      const activity = template('tpl-activity');
+      if (!sample) activity.querySelector('[data-last-activity]').dataset.i18n = '3 Dec 2026, 14:25';
+      status.append(activity);
+    }
+    status.append(gitSection(), template(sample ? 'tpl-status-sample' : 'tpl-status-idle'), automationsSection());
     applyLanguage(status);
 
     if (sample && chat.stopped) {
@@ -921,6 +1096,12 @@
     'panel-files': () => showFiles(),
     'close-preview': () => showFiles(true),
     'panel-status': showStatus,
+    'toggle-automation': (node) => {
+      const expanded = node.getAttribute('aria-expanded') === 'true';
+      node.setAttribute('aria-expanded', String(!expanded));
+      node.querySelector('.chevron').textContent = expanded ? '›' : '⌄';
+      node.nextElementSibling.hidden = expanded;
+    },
     stop: stopRun,
     upload: () => $('#upload')?.click(),
     'row-menu': (node) => openRowMenu(node),
@@ -980,6 +1161,19 @@
     const name = path.split('/').pop();
     const ext = (name.split('.').pop() ?? '').toLowerCase();
     root.replaceChildren();
+
+    if (path === 'output/rehearsal.mov') {
+      root.append(el('div', 'muted', t('This browser cannot play this file')));
+      return;
+    }
+    if (ext === 'webm' || ext === 'wav') {
+      const player = el(ext === 'webm' ? 'video' : 'audio');
+      player.controls = true;
+      player.playsInline = true;
+      player.setAttribute('aria-label', name);
+      root.append(player);
+      return;
+    }
 
     if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
       const image = el('div', 'docimg', 'IMG');
@@ -1099,6 +1293,7 @@
       ? `${route.project.id}:${route.chat.id}`
       : `${route.kind}:${route.project?.id ?? ''}`;
     if (lastRouteKey !== null && routeKey !== lastRouteKey) {
+      $('#status').scrollTop = 0;
       clearDraft();
       thinkingSince = null;
     }

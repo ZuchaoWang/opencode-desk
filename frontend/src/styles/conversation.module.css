@@ -556,3 +556,68 @@
     display: none;
   }
 }
+
+.projectStatus {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.projectStatus a {
+  color: var(--desk-accent-deep);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gitIcon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--desk-muted);
+}
+
+.commitSubject {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.automation + .automation {
+  border-top: 1px solid var(--desk-line-soft);
+}
+
+.automation .automationToggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 0;
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+
+.automationToggle:hover {
+  background: var(--desk-bg-soft);
+}
+
+.automationStatus {
+  display: flex;
+  gap: 6px;
+  color: var(--desk-ink-soft);
+  font-size: 12px;
+}
+
+.statusDot[data-state="active"] {
+  background: var(--desk-ok);
+}
+.statusDot[data-state="paused"] {
+  background: var(--mantine-color-yellow-8);
+}
+
+.automationDetails {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  border-left: 2px solid var(--desk-line);
+  padding-left: 10px;
+  margin-bottom: 12px;
+}

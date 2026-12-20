@@ -10,15 +10,19 @@ import type {
   projectsResponseSchema,
 } from "@desk/contract";
 import {
+  automationsResponseSchema,
   fileEntryResponseSchema,
   filesResponseSchema,
   filesUploadResponseSchema,
+  projectGitResponseSchema,
 } from "@desk/contract";
 import { type BaseQueryFn, createApi, type TagDescription } from "@reduxjs/toolkit/query/react";
 import type { z } from "zod";
 import { clearStoredToken, sessionExpired } from "../store/session";
 import { ApiError, apiFetch } from "./client";
 
+type ProjectGitResponse = z.infer<typeof projectGitResponseSchema>;
+type AutomationsResponse = z.infer<typeof automationsResponseSchema>;
 type ProjectsResponse = z.infer<typeof projectsResponseSchema>;
 type ConversationsResponse = z.infer<typeof conversationsResponseSchema>;
 type FilesResponse = z.infer<typeof filesResponseSchema>;
@@ -121,7 +125,7 @@ export async function uploadFiles(
 export const deskApi = createApi({
   reducerPath: "deskApi",
   baseQuery,
-  tagTypes: ["Project", "Conversation", "ConversationList", "File"],
+  tagTypes: ["Project", "Conversation", "ConversationList", "File", "Git", "Automations"],
   endpoints: (build) => ({
     login: build.mutation<LoginResponse, { username: string; password: string }>({
       query: (credentials) => ({
@@ -143,6 +147,16 @@ export const deskApi = createApi({
     project: build.query<ProjectResponse, string>({
       query: (projectId) => `projects/${encodeProject(projectId)}`,
       providesTags: (_result, _error, projectId) => [{ type: "Project", id: projectId }],
+    }),
+    projectGit: build.query<ProjectGitResponse, string>({
+      query: (projectId) => `projects/${encodeProject(projectId)}/git`,
+      providesTags: (_result, _error, id) => [{ type: "Git", id }],
+      transformResponse: (response) => projectGitResponseSchema.parse(response),
+    }),
+    projectAutomations: build.query<AutomationsResponse, string>({
+      query: (projectId) => `projects/${encodeProject(projectId)}/automations`,
+      providesTags: (_result, _error, id) => [{ type: "Automations", id }],
+      transformResponse: (response) => automationsResponseSchema.parse(response),
     }),
     createProject: build.mutation<ProjectResponse, { name: string }>({
       query: (body) => ({ url: "projects", method: "POST", body: JSON.stringify(body) }),
@@ -232,6 +246,8 @@ export const {
   useMeQuery,
   useProjectsQuery,
   useProjectQuery,
+  useProjectGitQuery,
+  useProjectAutomationsQuery,
   useCreateProjectMutation,
   useConversationsQuery,
   useConversationQuery,
