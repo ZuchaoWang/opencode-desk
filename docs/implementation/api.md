@@ -5,7 +5,7 @@ The HTTP API between the browser and the OpenCode Desk backend. Every payload is
 ## 1. Conventions
 
 - Base path is `api/` relative to the document, so the build mounts under any URL prefix.
-- Every route except `POST /api/auth/login` and `GET /api/health` requires `Authorization: Bearer <token>`. The token is HMAC-signed with a key generated at process start and lives 24 hours; there is no server-side session store.
+- Every route except `POST /api/auth/login` and `GET /api/health` requires `Authorization: Bearer <token>`. The token is HMAC-signed with a key generated at process start and lives 30 days; there is no server-side session store.
 - Errors are JSON: `{ "error": "<code>", "message": "<sentence>" }`. The code is stable and the frontend switches on it; the message is safe to show and never contains a secret or a stack trace.
 
 | Status | Code | Meaning |

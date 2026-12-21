@@ -1,7 +1,7 @@
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 
-// Fixed 24-hour lifetime; exp = iat + TOKEN_TTL_SECONDS (see the constraints).
-export const TOKEN_TTL_SECONDS = 86_400;
+// Fixed 30-day lifetime; exp = iat + TOKEN_TTL_SECONDS (see the constraints).
+export const TOKEN_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 export function randomSecret(): Buffer {
   return randomBytes(32);

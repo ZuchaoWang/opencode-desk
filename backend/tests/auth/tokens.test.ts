@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { createTokenSigner, randomSecret, TOKEN_TTL_SECONDS } from "../../src/auth/tokens.js";
 
 describe("token signer", () => {
-  it("uses the fixed 24-hour lifetime", () => {
-    expect(TOKEN_TTL_SECONDS).toBe(86400);
+  it("uses the fixed 30-day lifetime", () => {
+    expect(TOKEN_TTL_SECONDS).toBe(30 * 24 * 60 * 60);
   });
 
   it("generates a 32-byte secret", () => {
@@ -23,7 +23,7 @@ describe("token signer", () => {
     expect(JSON.parse(Buffer.from(body ?? "", "base64url").toString())).toEqual({
       sub: "01",
       iat: 1000,
-      exp: 1000 + 86400,
+      exp: 1000 + 2592000,
     });
   });
 
@@ -31,19 +31,19 @@ describe("token signer", () => {
     const { sign, verify } = createTokenSigner(randomSecret());
     const token = sign("02", 5000);
     // The default `now` is the real clock, so pass the issue time explicitly.
-    expect(verify(token, 5000)).toEqual({ sub: "02", iat: 5000, exp: 5000 + 86400 });
+    expect(verify(token, 5000)).toEqual({ sub: "02", iat: 5000, exp: 5000 + 2592000 });
   });
 
   it("fails at and after expiry", () => {
     const { sign, verify } = createTokenSigner(randomSecret());
     const token = sign("01", 1000);
-    expect(verify(token, 1000 + 86400 - 1)).toEqual({
+    expect(verify(token, 1000 + 2592000 - 1)).toEqual({
       sub: "01",
       iat: 1000,
-      exp: 1000 + 86400,
+      exp: 1000 + 2592000,
     });
-    expect(verify(token, 1000 + 86400)).toBeNull();
-    expect(verify(token, 1000 + 86400 + 5)).toBeNull();
+    expect(verify(token, 1000 + 2592000)).toBeNull();
+    expect(verify(token, 1000 + 2592000 + 5)).toBeNull();
   });
 
   it("fails on a tampered payload or signature", () => {
