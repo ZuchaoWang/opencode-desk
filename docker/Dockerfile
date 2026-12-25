@@ -147,7 +147,7 @@ COPY frontend/dist frontend/dist
 # directory, /tmp/opencode, behind in the image: root's, so no account could
 # write into it. It is removed here. At run time each server has a directory
 # of its own (docker/supervisor.mjs).
-RUN npm install -g @opencode/cli@2.4.3 --no-audit --no-fund \
+RUN npm install -g @opencode/cli@2.6.7 --no-audit --no-fund \
   && node "$(npm root -g)/@opencode/cli/postinstall.mjs" \
   && npm cache clean --force \
   && opencode --version \

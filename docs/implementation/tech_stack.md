@@ -1,6 +1,6 @@
 # Tech stack
 
-The versions below are the ones the lockfile pins today; the lockfile is the source of truth. The OpenCode pin is `@opencode/cli@2.4.3` (the Dockerfile installs it; the compatibility facts are in [architecture §7.1](architecture.md#71-native-integration)).
+The versions below are the ones the lockfile pins today; the lockfile is the source of truth. The OpenCode pin is `@opencode/cli@2.6.7` (the Dockerfile installs it; the compatibility facts are in [architecture §7.1](architecture.md#71-native-integration)).
 
 ## 1. Runtime and language
 
@@ -8,7 +8,7 @@ The versions below are the ones the lockfile pins today; the lockfile is the sou
 |---|---|---|
 | Node.js | 24 (`.nvmrc`) | One runtime for frontend tooling and the backend. |
 | TypeScript | 7.0.2 (native port) | Types across the browser and server boundary; one toolchain, no second dependency system. |
-| OpenCode | `@opencode/cli@2.4.3` (pinned) | Agent engine; see [compatibility checks](architecture.md#7-compatibility-to-validate). |
+| OpenCode | `@opencode/cli@2.6.7` (pinned) | Agent engine; see [compatibility checks](architecture.md#7-compatibility-to-validate). |
 
 TypeScript everywhere is a deliberate reduction: a small self-hosted application with one maintainer gains nothing from a second ecosystem, and the frontend, backend, and shared API types stay in one language.
 

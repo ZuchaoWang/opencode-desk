@@ -30,7 +30,7 @@ const nativeActionSchema = z.union([
   z.looseObject({ type: z.literal("shell") }),
 ]);
 
-// One Automation.Info record as OpenCode 2.4.3 answers it. Unknown fields are
+// One Automation.Info record as OpenCode 2.6.7 answers it. Unknown fields are
 // tolerated and never forwarded.
 const nativeAutomationSchema = z.looseObject({
   id: z.string().regex(/^aut_/),

@@ -247,7 +247,7 @@ async function runSteps(
   steps: ScriptStep[],
 ): Promise<void> {
   // The position of the message's next text part, counted from 0 — the way
-  // the recorded 2.4.3 server counts `ordinal`. A steered delivery starts a
+  // the recorded server counts `ordinal`. A steered delivery starts a
   // new assistant message, so the count restarts with it.
   let ordinal = 0;
   // Reasoning parts are counted the same way, from 0, by analogy with text:

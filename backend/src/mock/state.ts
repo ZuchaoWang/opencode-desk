@@ -2,7 +2,9 @@
 // forms, the event bus, and the control-plane methods that tests use to
 // arrange and inspect that state. Every emitted record mirrors the native
 // shapes in backend/src/opencode/shapes.ts so consumers parse mock data the
-// same way they parse a real OpenCode 2.4.3 server.
+// same way they parse a real OpenCode server. The records were recorded on
+// 2.4.3; in the 2.6.7 document the schemas of the events Desk carries are the
+// same, apart from the numbering of the durable-version references.
 import { createHash } from "node:crypto";
 import type {
   InboxItem,
@@ -19,11 +21,11 @@ import {
   type TurnRun,
 } from "./script.js";
 
-export const MOCK_VERSION = "mock-2.4.3";
+export const MOCK_VERSION = "mock-2.6.7";
 
-// Recorded 2.4.3 schemas: every durable event carries version 1
-// (Event.VersionEncoded_48) except tool results and session deletion, which
-// carry version 2 (Event.VersionEncoded_38).
+// Recorded schemas: every durable event carries version 1 (the 2.6.7 document's
+// Event.VersionEncoded_49) except tool results and session deletion, which
+// carry version 2 (Event.VersionEncoded_39).
 const DURABLE_VERSION_2 = new Set([
   "session.tool.success",
   "session.tool.failed",

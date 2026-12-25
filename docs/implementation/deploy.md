@@ -170,7 +170,7 @@ Seed this ordered rule set in `~/.config/opencode/opencode.json`:
 ]
 ```
 
-The last matching rule wins. Paths inside the conversation's project are matched relative to it, so the edit deny blocks absolute paths outside the project without blocking the project itself. Reads are allowed across the workspace, including other projects, while the private home outside the workspace is denied and system paths stay readable. The `.env` rules replace OpenCode's default `ask`, which would otherwise block a turn because the interface has no approval control.
+The last matching rule wins. Paths inside the conversation's project are matched relative to it, so the edit deny blocks absolute paths outside the project without blocking the project itself. Reads are allowed across the workspace, including other projects, while the private home outside the workspace is denied and system paths stay readable. The `.env` rules replace OpenCode's default `ask`, which would otherwise block a turn because the interface has no approval control. A configuration that brings its own `ask` rules needs the same treatment: a turn that reaches one waits for a native permission request that the interface neither shows nor answers, until the user stops it.
 
 This confines file tools, not the account. A shell command runs with the account's authority, and a symlink inside the project can point outside it; both can write where an edit rule would deny the write. Treat the boundary as protection against an agent's mistakes, not as a sandbox.
 
@@ -237,7 +237,7 @@ Left out on purpose, as in the deployments this runtime replaces: xelatex and Be
 - **Live backup, if downtime is unacceptable** — snapshot `config/` and `data/` at the same instant, not one after another: a single snapshot covering them, or a coordinated snapshot across the volumes. Independent snapshots taken minutes apart will restore application accounts and user data from different points in time. Validate the snapshot and a test restore on the target storage before relying on it.
 - **Restore** — restore `config/` and `data/` from the same backup to a deployment of the same application version. Mount the restored homes and start the container. Verify the home UIDs, workspace GIDs and ACLs, conversation history, and project files.
 - **Upgrade** — take a stopped backup, pull the new source, and rebuild. The entrypoint recreates accounts with the same IDs and reuses the existing mounts. Check the release notes for changes to OpenCode's configuration or storage format.
-- **Rollback** — rebuild from the previous source revision. If OpenCode's own storage changed format, restore the pre-upgrade backup instead; do not mix a new home or database with an older release.
+- **Rollback** — rebuild from the previous source revision. If OpenCode's own storage changed format, restore the pre-upgrade backup instead; do not mix a new home or database with an older release. OpenCode 2.6.0 made its SQLite migrations forward-only, so a home that a 2.6.x server has opened is one an earlier release is not documented to read: to go back to a release before 2.6.0, restore the pre-upgrade backup rather than reuse the home.
 
 ## 6. Deliverables
 

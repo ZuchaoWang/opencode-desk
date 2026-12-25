@@ -298,7 +298,7 @@ async function handleSessionRoutes(
 
 // --- GET /api/session/:id/message ---------------------------------------------
 //
-// Paged the way the pinned 2.4.3 server answers: 50 stored messages per page
+// Paged the way the pinned 2.6.7 server answers: 50 stored messages per page
 // by default, 200 at most, the next page asked for with the server's own
 // opaque cursor, which cannot be combined with `order`. A page holds every
 // stored kind, the kinds Desk drops included. The mock orders them by

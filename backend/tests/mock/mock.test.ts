@@ -1,7 +1,7 @@
 // Tests for the mock OpenCode server. Every check goes through HTTP exactly
 // like the real client contract (Basic auth, JSON, SSE), and every emitted
 // message, form, and event is parsed with the schemas from
-// backend/src/opencode/shapes.ts so the mock cannot drift from OpenCode 2.4.3.
+// backend/src/opencode/shapes.ts so the mock cannot drift from the pinned release.
 
 import { MESSAGE_ID, SESSION_ID } from "@desk/contract";
 import { afterEach, expect, test } from "vitest";
@@ -205,7 +205,7 @@ class EventStream {
 }
 
 // Exact payload shapes for every event type the mock can emit, taken from
-// docs/implementation/opencode-2.4.3.openapi.json (data.required and the
+// docs/implementation/opencode-2.6.7.openapi.json (data.required and the
 // Event.*.data property lists). snapshot on step.started and content on
 // tool.failed are optional in the recorded schema but the mock always
 // emits them, so they are part of the expected set.
@@ -368,7 +368,7 @@ test("rejects requests without valid Basic auth and serves /api/info", async () 
   expect(wrongAuth.status).toBe(401);
   const good = await api(mock, "GET", "/api/info");
   expect(good.status).toBe(200);
-  expect(asRecord(good.body)).toMatchObject({ version: "mock-2.4.3" });
+  expect(asRecord(good.body)).toMatchObject({ version: "mock-2.6.7" });
 });
 
 test("model catalog honors the ready flag and the models option", async () => {
@@ -470,7 +470,7 @@ test("SIMPLE_REPLY streams deltas into the transcript and ends with a succeeded 
     expect(events.frames.filter((e) => e.type === "session.created")).toHaveLength(1),
   );
   expect(created.location).toEqual({ directory: "/tmp/opencode-mock/chat" });
-  expect(asRecord(created.data)).toMatchObject({ sessionID: "ses_chat", version: "mock-2.4.3" });
+  expect(asRecord(created.data)).toMatchObject({ sessionID: "ses_chat", version: "mock-2.6.7" });
 
   controlSession(mock, "ses_chat").script(SIMPLE_REPLY);
   const prompt = await api(mock, "POST", "/api/session/ses_chat/prompt", {
@@ -770,7 +770,7 @@ test("ASK_QUESTION emits form.created and form.replied with schema-valid payload
   await events.close();
 });
 
-test("every emitted event type matches the recorded 2.4.3 payload shape", async () => {
+test("every emitted event type matches the recorded payload shape", async () => {
   const mock = await start();
   const events = await EventStream.open(mock);
   const dir = "/tmp/opencode-mock/shapes";
@@ -1386,7 +1386,7 @@ test("generated session and message ids satisfy the contract patterns", async ()
   expect(MESSAGE_ID.parse(inbox.id)).toBe(inbox.id);
 });
 
-// --- message paging, as the pinned 2.4.3 server answers it ---------------------
+// --- message paging, as the pinned 2.6.7 server answers it ---------------------
 
 /** Seeds one session with `count` user messages whose times ascend with n. */
 function seedOrderedMessages(

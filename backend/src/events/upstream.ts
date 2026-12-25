@@ -6,7 +6,8 @@ import type { OpenCodeClient } from "../opencode/client.js";
 import type { NativeEvent } from "../opencode/shapes.js";
 
 // The native event vocabulary the hub consumes. The server rejects an unknown
-// `types` name, so this list is pinned to the recorded 2.4.3 API.
+// `types` name, so this list is pinned to the recorded API; 2.6.7 accepts every
+// name in it.
 export const UPSTREAM_TYPES: readonly string[] = [
   "session.created",
   "session.renamed",

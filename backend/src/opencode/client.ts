@@ -37,7 +37,7 @@ export const MAX_MESSAGE_PAGES = 500;
 const interruptedSchema = z.looseObject({ interrupted: z.boolean() });
 const envelope = <T>(schema: ZodType<T>) => z.looseObject({ data: schema });
 
-// Typed HTTP client for the native OpenCode V2 API (pin 2.4.3). Every response
+// Typed HTTP client for the native OpenCode V2 API (pin 2.6.7). Every response
 // is parsed with a schema from ./shapes before it reaches Desk code, so native
 // secret fields can never travel further. The per-server control password is
 // sent as HTTP Basic auth and never logged.
@@ -203,7 +203,7 @@ export class OpenCodeClient {
       .data;
   }
 
-  // OpenCode 2.4.3's experimental automation list. The records are validated
+  // OpenCode 2.6.7's experimental automation list. The records are validated
   // and mapped by the automation service; the client only unwraps the page.
   async listAutomations(query: { directory: string }): Promise<unknown[]> {
     const params = new URLSearchParams({ directory: query.directory });

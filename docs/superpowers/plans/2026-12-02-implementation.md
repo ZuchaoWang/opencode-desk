@@ -10,7 +10,7 @@
 
 **Tech stack:** Node 24, TypeScript 7, Fastify 5, zod 4, React 19, Vite 8, Mantine 9, Redux Toolkit 2, pdf.js 6, Vitest 5, Playwright 1.65, Biome 2.6, OpenCode 2.4.3 (`@opencode/cli`), `node:24-bookworm-slim`, Docker Compose.
 
-**Spec:** [docs/project/mission.md](../../project/mission.md), [docs/project/ui_design.md](../../project/ui_design.md), [docs/implementation/architecture.md](../../implementation/architecture.md), [docs/implementation/deploy.md](../../implementation/deploy.md), [docs/implementation/tech_stack.md](../../implementation/tech_stack.md). Native API shapes: [backend/src/opencode/shapes.ts](../../../backend/src/opencode/shapes.ts) and [docs/implementation/opencode-2.4.3.openapi.json](../../implementation/opencode-2.4.3.openapi.json).
+**Spec:** [docs/project/mission.md](../../project/mission.md), [docs/project/ui_design.md](../../project/ui_design.md), [docs/implementation/architecture.md](../../implementation/architecture.md), [docs/implementation/deploy.md](../../implementation/deploy.md), [docs/implementation/tech_stack.md](../../implementation/tech_stack.md). Native API shapes: [backend/src/opencode/shapes.ts](../../../backend/src/opencode/shapes.ts) and [docs/implementation/opencode-2.6.7.openapi.json](../../implementation/opencode-2.6.7.openapi.json).
 
 ## Global Constraints
 

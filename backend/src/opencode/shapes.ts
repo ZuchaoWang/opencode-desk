@@ -1,5 +1,6 @@
 // Schemas for the subset of the native OpenCode V2 HTTP API that Desk uses,
-// as observed on OpenCode 2.4.3 (see docs/implementation/opencode-2.4.3.openapi.json).
+// as observed on OpenCode 2.4.3 and re-checked on 2.6.7, which changed them
+// only by additions (see docs/implementation/opencode-2.6.7.openapi.json).
 //
 // Every native response is parsed with one of these before any of its fields
 // reaches Desk code. Unknown properties are kept but never forwarded: some

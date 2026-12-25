@@ -49,4 +49,4 @@ Start at [docs/index.md](docs/index.md) for the documentation map. Coding agents
 
 ## Status
 
-Implemented against the pinned OpenCode 2.4.3. The remaining checks and open questions are tracked in [status](docs/project/status.md).
+Implemented against the pinned OpenCode 2.6.7. The remaining checks and open questions are tracked in [status](docs/project/status.md).

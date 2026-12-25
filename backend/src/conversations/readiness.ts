@@ -1,5 +1,5 @@
 // Tracks whether one user's OpenCode server is ready to accept prompts. The
-// readiness signal for the pinned 2.4.3 is a model catalog with at least one
+// readiness signal for the pinned release is a model catalog with at least one
 // entry: `GET /api/model` answers 200 with `[]` while the catalog is still
 // loading and fills it later. One tracker per user; the background poll keeps
 // running only while the state is not ready, so a settled server costs

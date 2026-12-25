@@ -1,6 +1,6 @@
 # Documentation
 
-OpenCode Desk is implemented against the pinned OpenCode 2.4.3. The project docs define the product and its behavior; the implementation docs describe the system as built.
+OpenCode Desk is implemented against the pinned OpenCode 2.6.7. The project docs define the product and its behavior; the implementation docs describe the system as built.
 
 ## Product and design
 
