@@ -14,14 +14,14 @@ import type { UserContext } from "../common/config.js";
 import { DeskError } from "../common/errors.js";
 import { OpenCodeClient } from "../opencode/client.js";
 import { OpenCodeError } from "../opencode/errors.js";
-import type { InboxUser, NativeMessage, SessionInfo } from "../opencode/shapes.js";
+import type { NativeMessage, SessionInfo } from "../opencode/shapes.js";
 import type { ProjectService } from "../projects/service.js";
 import { ReadinessTracker } from "./readiness.js";
 import {
-  messageId,
   sessionId,
   shapeForms,
   shapeMessages,
+  shapePending,
   shapeSubagents,
   shapeSummary,
 } from "./shaping.js";
@@ -256,9 +256,7 @@ export function createConversationService(options: {
           messages,
           forms: shapeForms(forms),
           subagents: shapeSubagents(children, active),
-          pending: inbox
-            .filter((item): item is InboxUser => item.type === "user")
-            .map((item) => messageId(item.id)),
+          pending: shapePending(inbox),
         };
       } catch (error) {
         mapReadFailure(error);

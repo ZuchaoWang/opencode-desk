@@ -425,6 +425,57 @@ describe("events hub", () => {
     collector.close();
   });
 
+  it("emits pending.updated when a message is queued and again when it is delivered", async () => {
+    const f = await setup();
+    const mock = must(f.mockFor.get("01"), "alice mock");
+    const lab = f.alice.projectDir("Lab");
+    const session = mock.control.seed({ id: "ses_pending1", directory: lab, title: "Pending" });
+    mock.control.setBehavior(session.id, () => new Promise(() => {}));
+    const collector = new Collector(f.hub, f.alice);
+    await awaitUpstream(mock);
+    const client = must(f.clientFor.get("01"), "alice client");
+
+    await client.prompt(session.id, {
+      id: "msg_pending01",
+      text: "first",
+      delivery: "steer",
+    });
+    await client.prompt(session.id, {
+      id: "msg_pending02",
+      text: "second while running",
+      delivery: "steer",
+    });
+    await collector.waitFor(
+      (events) =>
+        events.some(
+          (event) =>
+            event.type === "pending.updated" &&
+            event.conversationId === sessionId(session.id) &&
+            event.pending.some(
+              (item) => item.id === "msg_pending02" && item.text === "second while running",
+            ),
+        ),
+      "pending.updated with the queued message",
+    );
+
+    const before = collector.events.length;
+    session.finish("succeeded");
+    await collector.waitFor((events) => {
+      const after = events.slice(before);
+      const delivered = after.some(
+        (event) =>
+          event.type === "message.updated" &&
+          event.message.role === "user" &&
+          event.message.id === "msg_pending02",
+      );
+      const cleared = after.some(
+        (event) => event.type === "pending.updated" && event.pending.length === 0,
+      );
+      return delivered && cleared;
+    }, "the delivered message and its cleared pending list");
+    collector.close();
+  });
+
   it("emits forms.updated when the agent asks a question", async () => {
     const f = await setup();
     const mock = must(f.mockFor.get("01"), "alice mock");
@@ -1354,19 +1405,20 @@ describe("events hub", () => {
     const before = collector.events.length;
     f.hub.requestSync(f.alice, session.id);
     await collector.waitFor(
-      (collected) => collected.slice(before).some((event) => event.type === "subagents.updated"),
+      (collected) => collected.slice(before).some((event) => event.type === "pending.updated"),
       "the copy's last frame",
     );
     const copy = collector.events.slice(before);
     // In band: the last user message, the last assistant message, then the
-    // forms and the subagents of the same conversation.
+    // forms, the subagents and the pending messages of the same conversation.
     expect(copy.map((event) => event.type)).toEqual([
       "message.updated",
       "message.updated",
       "forms.updated",
       "subagents.updated",
+      "pending.updated",
     ]);
-    const [user, assistant, forms, subagents] = copy;
+    const [user, assistant, forms, subagents, pending] = copy;
     expect(user?.type === "message.updated" && user.message.role).toBe("user");
     expect(user?.type === "message.updated" && user.conversationId).toBe(sessionId(session.id));
     // The part streamed whole, so its entry is complete and the copy's text
@@ -1378,6 +1430,7 @@ describe("events hub", () => {
     ).toEqual({ type: "text", text: whole });
     expect(forms?.type === "forms.updated" && forms.forms).toEqual([]);
     expect(subagents?.type === "subagents.updated" && subagents.subagents).toEqual([]);
+    expect(pending?.type === "pending.updated" && pending.pending).toEqual([]);
 
     // An unregistered user's request sends nothing anywhere.
     const unregistered = { ...f.alice, config: { ...f.alice.config, id: "99" } } as UserContext;
@@ -1441,7 +1494,7 @@ describe("events hub", () => {
     const before = collector.events.length;
     f.hub.requestSync(f.alice, session.id);
     await collector.waitFor(
-      (collected) => collected.slice(before).some((event) => event.type === "subagents.updated"),
+      (collected) => collected.slice(before).some((event) => event.type === "pending.updated"),
       "the copy's last frame",
     );
     const copy = collector.events.slice(before).filter((event) => event.type === "message.updated");

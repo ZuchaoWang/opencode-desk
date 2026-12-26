@@ -228,7 +228,7 @@ describe("ConversationService", () => {
     });
     const running = await s.conversations.get(s.aliceCtx, "Lab", "ses_detail001");
     expect(running.state).toBe("running");
-    expect(running.pending).toEqual(["msg_second01"]);
+    expect(running.pending).toMatchObject([{ id: "msg_second01", text: "two" }]);
     expect(typeof running.startedAt).toBe("number");
     const lastMessage = running.messages.at(-1);
     expect(lastMessage).toMatchObject({ role: "assistant", state: "streaming" });

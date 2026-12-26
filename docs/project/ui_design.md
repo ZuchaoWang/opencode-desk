@@ -244,7 +244,7 @@ The user has three interactions:
 | Stop | Request interruption of the conversation's active turn |
 | Interactive questions | Answer a native question form, which lets the turn continue |
 
-Sending while the agent is running is applied at its next opportunity. The interface does not name this behavior, offer a delivery-mode choice, or provide a queue action.
+Sending while the agent is running is applied at its next opportunity. The message appears at the end of the transcript at once, dimmed, until the agent takes it. The interface does not name this behavior, offer a delivery-mode choice, or provide a queue action.
 
 Steering, queueing, and context compaction are handled by the agent runtime. They never appear as buttons, menu items, or settings.
 
@@ -252,7 +252,7 @@ After Stop, show the outcome when OpenCode confirms it. Status continues to show
 
 ### 6.5 Delivery and retries
 
-A message sent while the agent is running is delivered at its next opportunity and then joins the transcript. The interface does not list queued messages, and they cannot be cancelled or reordered. Automatic retries are runtime behavior and are not shown. Stopping a turn leaves a queued message in place; it is delivered at the next turn.
+A message sent while the agent is running is delivered at its next opportunity. While it waits in OpenCode's inbox, it shows at the end of the transcript as the user's message in the usual bubble, dimmed; when the agent takes it, the dimmed bubble leaves and the delivered message joins the transcript once, in the same place. Pending messages cannot be cancelled or reordered. Automatic retries are runtime behavior and are not shown. Stopping a turn leaves a queued message in place; it is delivered at the next turn.
 
 If a turn fails and is not retried, the transcript reports the failure. The user can send the instruction again; there is no Retry button.
 

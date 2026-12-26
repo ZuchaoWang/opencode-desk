@@ -251,6 +251,50 @@ describe("OpenCodeClient", () => {
     }
   });
 
+  it("readFile streams raw bytes with encoded path and location", async () => {
+    const body = Buffer.from("secret value\n");
+    respond = (req, res) => {
+      if (req.url !== null && req.url.startsWith("/api/fs/read/")) {
+        res.writeHead(200, {
+          "content-length": String(body.length),
+          "last-modified": new Date(1_700_000_000_000).toUTCString(),
+          "content-type": "application/octet-stream",
+        });
+        res.end(body);
+        return;
+      }
+      json(res, 500, { _tag: "InjectedError", message: "unexpected request" });
+    };
+    const opened = await client().readFile("/home/user-01/workspace/My Project", "secrets/a b.txt");
+    const chunks: Buffer[] = [];
+    for await (const chunk of opened.stream) chunks.push(Buffer.from(chunk));
+    expect(Buffer.concat(chunks).toString("utf8")).toBe("secret value\n");
+    expect(opened.size).toBe(body.length);
+    expect(opened.mtime.getTime()).toBe(1_700_000_000_000);
+    expect(requests[0]?.url).toBe(
+      "/api/fs/read/secrets/a%20b.txt?location%5Bdirectory%5D=%2Fhome%2Fuser-01%2Fworkspace%2FMy+Project",
+    );
+  });
+
+  it("readFile maps HTTP errors and missing lengths to OpenCodeError", async () => {
+    respond = (_req, res) => json(res, 404, { _tag: "FileNotFoundError", message: "no such file" });
+    await expect(client().readFile("/tmp/project", "missing.txt")).rejects.toMatchObject({
+      name: "OpenCodeError",
+      kind: "http",
+      status: 404,
+      tag: "FileNotFoundError",
+    });
+
+    respond = (_req, res) => {
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      res.end("bytes without a declared length");
+    };
+    await expect(client().readFile("/tmp/project", "file.txt")).rejects.toMatchObject({
+      name: "OpenCodeError",
+      kind: "http",
+    });
+  });
+
   it("throws OpenCodeError with the native status and tag", async () => {
     respond = (_req, res) =>
       json(res, 404, { _tag: "SessionNotFoundError", message: "no such session" });

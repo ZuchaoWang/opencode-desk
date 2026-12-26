@@ -22,6 +22,9 @@ export type ProjectHandle = {
   fd: number;
   path: string;
   realPath: string;
+  // The account that opened the project; a fallback reader acts as its own
+  // OpenCode server, which runs with that account's access.
+  user: UserContext;
 };
 
 // The only way a project directory is opened. A link at the workspace entry
@@ -48,7 +51,7 @@ export function openProject(user: UserContext, projectId: string): ProjectHandle
     closeDescriptor(fd);
     return null;
   }
-  return { fd, path: fdPath(fd), realPath };
+  return { fd, path: fdPath(fd), realPath, user };
 }
 
 // Closes a handle `openProject` returned. Idempotent enough for tests: a

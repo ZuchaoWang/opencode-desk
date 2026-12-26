@@ -248,6 +248,16 @@ export const messageSchema = z.discriminatedUnion("role", [
 ]);
 export type DeskMessage = z.infer<typeof messageSchema>;
 
+// A message the user sent that OpenCode accepted into the inbox but has not
+// delivered to the agent yet. It is shown with its text while it waits and
+// leaves the list when the delivered user message arrives in `messages`.
+export const pendingMessageSchema = z.object({
+  id: MESSAGE_ID,
+  text: z.string(),
+  createdAt: z.number().int().nonnegative(),
+});
+export type PendingMessage = z.infer<typeof pendingMessageSchema>;
+
 export const formFieldSchema = z.object({
   key: z.string().min(1),
   type: z.enum(["string", "number", "integer", "boolean", "multiselect"]),
@@ -302,8 +312,8 @@ export const conversationSchema = z.object({
   messages: z.array(messageSchema),
   forms: z.array(formSchema),
   subagents: z.array(subagentSchema),
-  // Message ids the user sent that OpenCode has accepted but not yet delivered.
-  pending: z.array(MESSAGE_ID),
+  // Messages the user sent that OpenCode has accepted but not yet delivered.
+  pending: z.array(pendingMessageSchema),
 });
 export type Conversation = z.infer<typeof conversationSchema>;
 
@@ -490,6 +500,11 @@ export const deskEventSchema = z.discriminatedUnion("type", [
     type: z.literal("message.updated"),
     conversationId: SESSION_ID,
     message: messageSchema,
+  }),
+  z.object({
+    type: z.literal("pending.updated"),
+    conversationId: SESSION_ID,
+    pending: z.array(pendingMessageSchema),
   }),
   z.object({
     type: z.literal("text.delta"),

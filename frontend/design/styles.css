@@ -403,6 +403,10 @@ a {
   white-space: pre-wrap;
 }
 
+.user.pending {
+  opacity: 0.6;
+}
+
 .agent {
   display: flex;
   gap: 12px;

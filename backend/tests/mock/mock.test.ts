@@ -3,6 +3,9 @@
 // message, form, and event is parsed with the schemas from
 // backend/src/opencode/shapes.ts so the mock cannot drift from the pinned release.
 
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MESSAGE_ID, SESSION_ID } from "@desk/contract";
 import { afterEach, expect, test } from "vitest";
 import {
@@ -1560,4 +1563,32 @@ test("serves the experimental automation list per directory and honours its swit
   );
   expect(cleared.status).toBe(200);
   expect(cleared.body).toEqual({ data: [] });
+});
+
+test("fs/read serves one file inside the requested location and refuses escape", async () => {
+  const mock = await start();
+  const directory = await mkdtemp(join(tmpdir(), "mock-fs-read-"));
+  try {
+    await writeFile(join(directory, "note.txt"), "hello from the project");
+    const url = `${mock.url}/api/fs/read/note.txt?location%5Bdirectory%5D=${encodeURIComponent(directory)}`;
+    const response = await fetch(url, { headers: { authorization: authHeader(mock.password) } });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-length")).toBe(String("hello from the project".length));
+    expect(response.headers.get("last-modified")).not.toBeNull();
+    expect(await response.text()).toBe("hello from the project");
+
+    const escaped = await fetch(
+      `${mock.url}/api/fs/read/..%2F..%2Fetc%2Fpasswd?location%5Bdirectory%5D=${encodeURIComponent(directory)}`,
+      { headers: { authorization: authHeader(mock.password) } },
+    );
+    expect(escaped.status).toBe(404);
+
+    const missing = await fetch(
+      `${mock.url}/api/fs/read/missing.txt?location%5Bdirectory%5D=${encodeURIComponent(directory)}`,
+      { headers: { authorization: authHeader(mock.password) } },
+    );
+    expect(missing.status).toBe(404);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });

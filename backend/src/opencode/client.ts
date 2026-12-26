@@ -1,3 +1,4 @@
+import { Readable } from "node:stream";
 import { type ZodType, z } from "zod";
 import { formatZodError } from "../common/errors.js";
 import { OpenCodeError } from "./errors.js";
@@ -189,6 +190,69 @@ export class OpenCodeClient {
     const response = await this.request(`/api/session/${encodeURIComponent(sessionId)}/inbox`);
     return (await this.parsed(envelope(z.array(inboxItemSchema)), await this.readJson(response)))
       .data;
+  }
+
+  // One project file as its owning OpenCode server reads it. The response is
+  // raw bytes with the headers the pinned server sends; only the response
+  // headers are under the request timeout, the body streams as it arrives.
+  async readFile(
+    directory: string,
+    relativePath: string,
+  ): Promise<{ stream: Readable; size: number; mtime: Date }> {
+    const encoded = relativePath.split("/").map(encodeURIComponent).join("/");
+    const params = new URLSearchParams({ "location[directory]": directory });
+    const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/api/fs/read/${encoded}?${params.toString()}`, {
+        headers: { authorization: this.authorization },
+        signal: controller.signal,
+      });
+    } catch (error) {
+      if (timedOut) throw new OpenCodeError("timeout", {});
+      throw new OpenCodeError("network", {
+        message: `the OpenCode server could not be reached: ${error instanceof Error ? error.message : String(error)}`,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!response.ok || response.body === null) {
+      let tag: string | undefined;
+      let message: string | undefined;
+      try {
+        const body = (await response.json()) as Record<string, unknown>;
+        if (typeof body._tag === "string") tag = body._tag;
+        if (typeof body.message === "string") message = body.message;
+      } catch {
+        // A non-JSON error body is fine; the status still identifies the failure.
+      }
+      throw new OpenCodeError("http", {
+        status: response.status,
+        tag,
+        message:
+          message ??
+          `the OpenCode server answered with status ${response.status}${tag === undefined ? "" : ` (${tag})`}`,
+      });
+    }
+    const length = response.headers.get("content-length");
+    if (length === null || !/^\d+$/.test(length)) {
+      await response.body.cancel().catch(() => {});
+      throw new OpenCodeError("http", {
+        status: response.status,
+        message: "the OpenCode file response had no content length",
+      });
+    }
+    const lastModified = Date.parse(response.headers.get("last-modified") ?? "");
+    return {
+      stream: Readable.from(response.body as unknown as AsyncIterable<Uint8Array>),
+      size: Number(length),
+      mtime: new Date(Number.isNaN(lastModified) ? 0 : lastModified),
+    };
   }
 
   async listActive(): Promise<Set<string>> {

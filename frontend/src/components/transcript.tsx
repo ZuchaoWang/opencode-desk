@@ -1,4 +1,4 @@
-import type { DeskForm, DeskMessage } from "@desk/contract";
+import type { DeskForm, DeskMessage, PendingMessage } from "@desk/contract";
 import { Text, Title } from "@mantine/core";
 import { IconLoader2 } from "@tabler/icons-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
@@ -19,6 +19,7 @@ export interface TranscriptProps {
   // The conversation on screen; `null` for New Chat until the first send.
   chatId: string | null;
   messages: readonly DeskMessage[];
+  pending: readonly PendingMessage[];
   forms: readonly DeskForm[];
   onReply: (formId: string, answer: FormAnswer) => Promise<{ ok: boolean; message: string }>;
 }
@@ -54,7 +55,7 @@ function ThinkingLine({ since }: { since: number }) {
 
 // The scrollable transcript. New content scrolls into view only when the user
 // was already at the bottom, so reading an earlier reply is never interrupted.
-export function Transcript({ chatId, messages, forms, onReply }: TranscriptProps) {
+export function Transcript({ chatId, messages, pending, forms, onReply }: TranscriptProps) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -98,6 +99,15 @@ export function Transcript({ chatId, messages, forms, onReply }: TranscriptProps
         ) : null}
         {messages.map((message) => (
           <MessageItem key={message.id} message={message} />
+        ))}
+        {pending.map((item) => (
+          <div
+            key={item.id}
+            className={`${styles.userMessage} ${styles.pendingMessage}`}
+            data-pending
+          >
+            {item.text}
+          </div>
         ))}
         {thinking && since !== null ? <ThinkingLine since={since} /> : null}
         {forms.map((form) => (

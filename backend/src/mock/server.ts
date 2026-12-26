@@ -3,7 +3,9 @@
 // SSE with chunked writes, and the loopback /__control surface for browser
 // tests driving a mock that runs in another process.
 import { randomUUID, timingSafeEqual } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { isAbsolute, resolve, sep } from "node:path";
 import type { NativeFormField, NativeMessage } from "../opencode/shapes.js";
 import { SCENARIOS } from "./scenarios.js";
 import { enqueuePrompt, interruptTurn, type ScriptStep } from "./script.js";
@@ -150,8 +152,57 @@ async function route(
     case "session":
       await handleSessionRoutes(state, method, segments.slice(2), url.searchParams, req, res);
       return;
+    case "fs":
+      if (segments[2] === "read" && method === "GET") {
+        await handleFsRead(url, segments.slice(3), res);
+        return;
+      }
+      respondError(res, 404, "NotFoundError", `no such endpoint: ${url.pathname}`);
+      return;
     default:
       respondError(res, 404, "NotFoundError", `no such endpoint: ${url.pathname}`);
+  }
+}
+
+async function handleFsRead(url: URL, rawSegments: string[], res: ServerResponse): Promise<void> {
+  const directory = url.searchParams.get("location[directory]");
+  if (directory === null || directory.length === 0) {
+    respondError(res, 404, "LocationNotFoundError", "location directory is required");
+    return;
+  }
+  let relativePath: string;
+  try {
+    relativePath = rawSegments.map((segment) => decodeURIComponent(segment)).join("/");
+  } catch {
+    respondError(res, 400, "InvalidRequestError", "the path is not valid");
+    return;
+  }
+  if (relativePath.length === 0 || isAbsolute(relativePath) || relativePath.includes("\\")) {
+    respondError(res, 404, "FileNotFoundError", "no such file");
+    return;
+  }
+  const base = resolve(directory);
+  const target = resolve(base, relativePath);
+  if (target !== base && !target.startsWith(base.endsWith(sep) ? base : base + sep)) {
+    respondError(res, 404, "FileNotFoundError", "no such file");
+    return;
+  }
+  try {
+    const info = await stat(target);
+    if (!info.isFile()) {
+      respondError(res, 404, "FileNotFoundError", "no such file");
+      return;
+    }
+    const body = await readFile(target);
+    res.writeHead(200, {
+      "content-type": "application/octet-stream",
+      "content-length": String(body.length),
+      "last-modified": new Date(info.mtimeMs).toUTCString(),
+      etag: `"mock-${info.size}-${Math.floor(info.mtimeMs)}"`,
+    });
+    res.end(body);
+  } catch {
+    respondError(res, 404, "FileNotFoundError", "no such file");
   }
 }
 

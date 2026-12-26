@@ -630,6 +630,12 @@
     }
 
     for (const message of view.chat.messages) thread.append(userBubble(message));
+    for (const item of view.chat.pending ?? []) {
+      const bubble = userBubble(item.text);
+      bubble.classList.add('pending');
+      bubble.dataset.pending = '';
+      thread.append(bubble);
+    }
 
     if (!thread.childElementCount) thread.append(template('tpl-draft'));
     applyLanguage(thread);
@@ -1056,6 +1062,30 @@
     updateComposerState();
   }
 
+  // A message sent while a turn runs waits in OpenCode's inbox: it shows at
+  // once as a dimmed pending message, then joins the transcript when the
+  // agent takes it at its next step. The prototype has no agent steps, so the
+  // delivery stands for the next step after this short pause.
+  const PENDING_DELIVERY_MS = 1400;
+  let pendingSeq = 0;
+
+  function scheduleDelivery(chat, item) {
+    setTimeout(() => {
+      if (chat.stopped) return;
+      const pending = chat.pending ?? [];
+      const index = pending.findIndex((candidate) => candidate.id === item.id);
+      if (index === -1) return;
+      pending.splice(index, 1);
+      if (pending.length === 0) delete chat.pending;
+      chat.messages.push(item.text);
+      saveProjects();
+      if (inConversation() && view.chat === chat) {
+        renderThread();
+        renderStatus();
+      }
+    }, PENDING_DELIVERY_MS);
+  }
+
   function sendMessage() {
     const text = currentDraftText();
     if (!text) return;
@@ -1074,16 +1104,23 @@
 
     if (!inConversation()) return;
 
-    view.chat.messages.push(text);
+    const running = isRunning();
+    if (running) {
+      const item = { id: `pending-${++pendingSeq}`, text };
+      view.chat.pending = [...(view.chat.pending ?? []), item];
+      scheduleDelivery(view.chat, item);
+    } else {
+      view.chat.messages.push(text);
+    }
     // The new turn shows nothing until Stop, and the thinking line stands for
     // it. In the sample conversation a tool call still runs, and its row
     // reports the turn.
-    if (!(view.chat.sample && !view.chat.stopped)) thinkingSince = Date.now();
+    if (!running && !(view.chat.sample && !view.chat.stopped)) thinkingSince = Date.now();
     saveProjects();
     clearDraft();
     renderThread();
     renderStatus();
-    toast(isRunning() ? t('Sent — applied at the next step') : t('Message sent'));
+    toast(running ? t('Sent — applied at the next step') : t('Message sent'));
   }
 
   function stopRun() {

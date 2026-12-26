@@ -53,6 +53,7 @@ export function ChatView({ projectId, chatId }: ChatViewProps) {
         key={current?.id ?? "new-chat"}
         chatId={current?.id ?? null}
         messages={current?.messages ?? []}
+        pending={current?.pending ?? []}
         forms={current?.forms ?? []}
         onReply={conversation.replyForm}
       />

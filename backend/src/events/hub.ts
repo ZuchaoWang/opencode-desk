@@ -22,6 +22,7 @@ import {
   sessionId,
   shapeForms,
   shapeMessages,
+  shapePending,
   shapeSubagents,
   shapeSummary,
 } from "../conversations/shaping.js";
@@ -416,9 +417,10 @@ export class EventsHub {
       }
       case "session.inbox.enqueued": {
         if (sessionID === null) return;
-        // Pending changes are not part of a summary; the browser reloads the
-        // conversation, so the event is emitted even when nothing else moved.
-        await this.refreshSession(stream, sessionID, { force: true });
+        // Pending messages are not part of a summary: a page shows them from
+        // the dedicated event, while a summary change still travels as usual.
+        await this.refreshSession(stream, sessionID);
+        await this.emitPending(stream, sessionID);
         return;
       }
       case "session.text.delta": {
@@ -475,6 +477,7 @@ export class EventsHub {
       case "session.inbox.delivered": {
         if (sessionID === null) return;
         await this.emitMessage(stream, sessionID, textField(data, "inboxID"));
+        await this.emitPending(stream, sessionID);
         return;
       }
       case "form.created": {
@@ -731,6 +734,19 @@ export class EventsHub {
     }
     await this.emitForms(stream, nativeSessionID);
     await this.emitSubagents(stream, nativeSessionID, { force: true });
+    await this.emitPending(stream, nativeSessionID);
+  }
+
+  private async emitPending(stream: UserStream, nativeSessionID: string): Promise<void> {
+    if (await this.isChild(stream, nativeSessionID)) return;
+    if (this.closed) return;
+    const inbox = await stream.client.listInbox(nativeSessionID);
+    if (this.closed) return;
+    this.emit(stream, {
+      type: "pending.updated",
+      conversationId: sessionId(nativeSessionID),
+      pending: shapePending(inbox),
+    });
   }
 
   private async emitForms(stream: UserStream, nativeSessionID: string | null): Promise<void> {

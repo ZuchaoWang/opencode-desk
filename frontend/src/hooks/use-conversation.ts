@@ -364,7 +364,7 @@ export function useConversation(projectId: string, chatId: string | null): UseCo
           decision = classifyProbe(
             200,
             messages.some((message) => message.id === ids.messageId) ||
-              pending.includes(ids.messageId),
+              pending.some((item) => item.id === ids.messageId),
           );
         } else {
           decision = "unknown";

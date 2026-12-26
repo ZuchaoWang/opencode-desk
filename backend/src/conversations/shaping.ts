@@ -16,10 +16,13 @@ import {
   type FormField,
   MESSAGE_ID,
   type MessagePart,
+  type PendingMessage,
   SESSION_ID,
   type Subagent,
 } from "@desk/contract";
 import type {
+  InboxItem,
+  InboxUser,
   NativeForm,
   NativeFormField,
   NativeMessage,
@@ -234,6 +237,19 @@ export function shapeSubagents(children: SessionInfo[], active: Set<string>): Su
       endedAt: running ? null : child.time.updated,
     };
   });
+}
+
+// Messages OpenCode accepted into the inbox but has not delivered yet, in the
+// server's order. Only the user's own prompt items become pending messages;
+// any other native inbox item kind stays out of the browser.
+export function shapePending(inbox: readonly InboxItem[]): PendingMessage[] {
+  return inbox
+    .filter((item): item is InboxUser => item.type === "user")
+    .map((item) => ({
+      id: messageId(item.id),
+      text: item.payload.text,
+      createdAt: item.time.created,
+    }));
 }
 
 export function shapeSummary(session: SessionInfo, active: Set<string>): ConversationSummary {

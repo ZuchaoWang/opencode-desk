@@ -2,7 +2,7 @@
 // is the live view built from the snapshot and the event stream, plus the
 // cached summaries that the header and list views read.
 
-import type { Conversation, ConversationSummary } from "@desk/contract";
+import type { Conversation, ConversationSummary, PendingMessage } from "@desk/contract";
 import { createSlice, type PayloadAction } from "@reduxjs/toolkit";
 import { signOut } from "./auth-slice";
 import { handleEvent } from "./connection-slice";
@@ -145,6 +145,20 @@ function markChanged(
   conversation.updatedAt = Math.max(conversation.updatedAt, at);
 }
 
+// A pending message whose delivered user message is already in the transcript
+// is not shown twice: the two snapshots can arrive in either order.
+function withoutDelivered(
+  pending: readonly PendingMessage[],
+  messages: readonly Conversation["messages"][number][],
+): PendingMessage[] {
+  const delivered = new Set(messages.map((message) => message.id));
+  return pending.filter((item) => !delivered.has(item.id));
+}
+
+function applyPending(conversation: Conversation, pending: readonly PendingMessage[]): void {
+  conversation.pending = withoutDelivered(pending, conversation.messages);
+}
+
 function applyMessage(
   state: ConversationState,
   update: { conversationId: string; message: Conversation["messages"][number] },
@@ -155,6 +169,9 @@ function applyMessage(
   // snapshot carries the hub's text, so the pieces held while it travelled
   // are in it.
   if (update.message.role === "assistant") delete state.holdsPieces[update.conversationId];
+  if (update.message.role === "user") {
+    conversation.pending = conversation.pending.filter((item) => item.id !== update.message.id);
+  }
   const index = conversation.messages.findIndex((message) => message.id === update.message.id);
   const held = conversation.messages[index];
   if (held === undefined) {
@@ -316,7 +333,11 @@ const conversationSlice = createSlice({
     // is still writing (joinLoaded above); the summary is seeded from the
     // record as stored.
     loaded(state, action: PayloadAction<Conversation>) {
-      const stored = joinLoaded(state.byId[action.payload.id], action.payload);
+      const joined = joinLoaded(state.byId[action.payload.id], action.payload);
+      const stored =
+        joined.pending.length === 0
+          ? joined
+          : { ...joined, pending: withoutDelivered(joined.pending, joined.messages) };
       state.byId[action.payload.id] = stored;
       state.summaries[action.payload.id] = summaryOf(stored);
       state.lastChangeAt[action.payload.id] = changeTimeOf(stored, Date.now());
@@ -354,6 +375,13 @@ const conversationSlice = createSlice({
       action: PayloadAction<{ conversationId: string; message: Conversation["messages"][number] }>,
     ) {
       applyMessage(state, action.payload);
+    },
+    pendingUpdated(
+      state,
+      action: PayloadAction<{ conversationId: string; pending: PendingMessage[] }>,
+    ) {
+      const conversation = state.byId[action.payload.conversationId];
+      if (conversation !== undefined) applyPending(conversation, action.payload.pending);
     },
     textDelta(
       state,
@@ -416,6 +444,11 @@ const conversationSlice = createSlice({
         case "message.updated":
           applyMessage(state, { conversationId: event.conversationId, message: event.message });
           break;
+        case "pending.updated": {
+          const conversation = state.byId[event.conversationId];
+          if (conversation !== undefined) applyPending(conversation, event.pending);
+          break;
+        }
         case "text.delta":
           applyTextDelta(state, {
             conversationId: event.conversationId,
@@ -450,6 +483,7 @@ export const {
   draftChanged,
   draftSent,
   messageUpdated,
+  pendingUpdated,
   textDelta,
   formsUpdated,
   subagentsUpdated,

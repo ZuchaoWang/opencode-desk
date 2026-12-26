@@ -53,7 +53,7 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 | **Thinking line** | The line at the end of the transcript while a turn runs and nothing else reports its progress: the word *Thinking* and the time since the last visible change. | Center panel |
 | **Reasoning block** | What the interface shows of one block of the model's reasoning: its duration and its first hundred words, with a link to the whole text. Plain text, never rendered. | Center panel |
 | **Steering** | What a normal send does while the agent runs: the agent takes the instruction at its next opportunity instead of waiting for the turn to end. It is runtime behavior, never a user choice. | Composer, implicit |
-| **Pending message** | A message the user has sent that the agent has not taken yet. Not listed in the interface; it is delivered when the agent takes it. | OpenCode inbox |
+| **Pending message** | A message the user has sent while the agent is running that the agent has not taken yet. It shows at the end of the transcript in a dimmed user bubble and leaves when the delivered message joins the transcript. It cannot be cancelled or reordered. | Center panel, OpenCode inbox |
 | **Automatic retry** | The runtime repeating a failed step without user action. Not shown in the interface. | OpenCode runtime |
 | **Subagent** | A child agent session started by the primary agent to work on a part of the task. | Status view |
 | **Scheduled task** | An OpenCode automation triggered by time or an event. Desk uses task completion for Git snapshots and lists the project's automations, read-only, in the Status view: what an automation sends or runs is never shown, and there are no controls. | Status view, OpenCode runtime |

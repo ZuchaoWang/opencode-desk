@@ -53,6 +53,10 @@
   overflow-wrap: anywhere;
 }
 
+.pendingMessage {
+  opacity: 0.6;
+}
+
 .agentMessage {
   display: flex;
   gap: 12px;

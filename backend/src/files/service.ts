@@ -3,8 +3,10 @@ import {
   constants as C,
   closeSync,
   createReadStream,
+  createWriteStream,
   type Dirent,
   fstatSync,
+  openSync,
   type PathLike,
   type Stats,
 } from "node:fs";
@@ -13,13 +15,20 @@ import {
   type FileHandle,
   lstat,
   mkdir,
+  mkdtemp,
   open,
   readdir,
+  realpath,
   rename,
+  rm,
   rmdir,
+  stat,
   unlink,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, relative as relativePathOf, sep } from "node:path";
 import type { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import {
   errorCodes,
   type FileEntry,
@@ -29,12 +38,14 @@ import {
 } from "@desk/contract";
 import { DeskError } from "../common/errors.js";
 import { fdPath } from "../common/fds.js";
+import { OpenCodeError } from "../opencode/errors.js";
 import type { ProjectHandle } from "../projects/service.js";
 import { judgeDescriptor, openBelow, openFileBelow, refusedOpen } from "./descriptors.js";
 import {
   checkPath,
   hasHiddenEntry,
   isHiddenEntry,
+  isInside,
   MAX_ENTRY_NAME_BYTES,
   validateEntryName,
 } from "./paths.js";
@@ -217,23 +228,38 @@ async function openParentDirectory(
   return parent;
 }
 
-// Opens one project file, judged through its descriptor. A name that is
-// gone, stops mid-path, is too long, or cannot be opened answers 404 — what
-// the checks have always answered when `stat` failed — an entry that exists
-// but is not a file (a socket, like a FIFO) answers 400, and a link that
-// leaves the project answers 403 when its target exists and can be opened.
-function openVerifiedFileDescriptor(handle: ProjectHandle, relative: string): number {
-  if (relative === "") throw invalid("the project root is not a file");
-  const parts = checkPath(relative);
-  if (hasHiddenEntry(parts)) throw notFound("this file does not exist");
+// A file the owning OpenCode server reads, for a project file the desk
+// account cannot open itself (mode 600, or an ACL that gives it nothing).
+// The server runs as the project's account, so it can open the file; Desk
+// still decides containment and hidden entries before asking it.
+export type RemoteFile = { stream: Readable; size: number; mtime: Date };
+
+type ReadAttempt = { kind: "fd"; fd: number } | { kind: "remote"; remote: RemoteFile };
+
+// The project-relative path of a fallback target as its resolved real path
+// names it, or null when it is gone, outside the project, hidden, or not a
+// regular file. A link that stays inside the project resolves to its target,
+// which is what the owning server is asked for; a link that leaves the
+// project never reaches the server.
+async function fallbackTarget(handle: ProjectHandle, relative: string): Promise<string | null> {
+  let real: string;
   try {
-    return openFileBelow(handle, parts, hiddenReadAnswer);
-  } catch (error) {
-    if (error instanceof DeskError) throw error;
-    if (!refusedOpen(error)) throw error;
-    if (errorCode(error) === "ENXIO") throw invalid("this path is not a file");
-    throw notFound("this file does not exist");
+    real = await realpath(join(handle.realPath, relative));
+  } catch {
+    return null;
   }
+  if (!isInside(handle.realPath, real)) return null;
+  const remainder = relativePathOf(handle.realPath, real);
+  if (remainder === "") return null;
+  const parts = remainder.split(sep);
+  if (parts.some(isHiddenEntry)) return null;
+  try {
+    const info = await stat(real);
+    if (!info.isFile()) return null;
+  } catch {
+    return null;
+  }
+  return parts.join("/");
 }
 
 async function entryAt(parentFd: number, name: string, relative: string): Promise<FileEntry> {
@@ -268,12 +294,16 @@ export interface FileServiceDependencies {
   rename?: (oldPath: PathLike, newPath: PathLike) => Promise<void>;
   unlink?: (path: PathLike) => Promise<void>;
   rmdir?: (path: PathLike) => Promise<void>;
+  // Reads one resolved, non-hidden project file as the project's account,
+  // used only when the desk account's own open answers EACCES.
+  readAsOwner?: (handle: ProjectHandle, relative: string) => Promise<RemoteFile>;
 }
 
 export function createFileService(dependencies: FileServiceDependencies = {}): FileService {
   const renameFile = dependencies.rename ?? rename;
   const unlinkEntry = dependencies.unlink ?? unlink;
   const removeDirectoryEntry = dependencies.rmdir ?? rmdir;
+  const readAsOwner = dependencies.readAsOwner;
 
   // The parent directory each staged record holds from its stage to its
   // commit or discard, keyed by the record inside the service so the exported
@@ -282,6 +312,84 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
   // discard after a commit, or a second discard, is a no-op, and a commit
   // refusal can still remove the temporary file through the held descriptor.
   const heldParents = new WeakMap<StagedUpload, FileHandle>();
+
+  // Asks the project's owning OpenCode server for the bytes when the desk
+  // account's open answered EACCES. The resolved target is checked again after
+  // the server answers, so a name swapped for a hidden or outside target
+  // while the request ran closes the stream instead of serving it.
+  async function fallbackFile(handle: ProjectHandle, relative: string): Promise<RemoteFile | null> {
+    if (readAsOwner === undefined) return null;
+    const target = await fallbackTarget(handle, relative);
+    if (target === null) return null;
+    let remote: RemoteFile;
+    try {
+      remote = await readAsOwner(handle, target);
+    } catch (error) {
+      if (error instanceof DeskError) throw error;
+      if (error instanceof OpenCodeError) {
+        if (error.kind === "http" && error.status === 404) {
+          throw notFound("this file does not exist");
+        }
+        throw new DeskError(
+          503,
+          errorCodes.opencodeUnavailable,
+          "OpenCode cannot be reached right now",
+        );
+      }
+      throw error;
+    }
+    const after = await fallbackTarget(handle, relative);
+    if (after === null || after !== target) {
+      remote.stream.destroy();
+      throw notFound("this file does not exist");
+    }
+    return remote;
+  }
+
+  // Opens one project file, judged through its descriptor. A name that is
+  // gone, stops mid-path, is too long, or cannot be opened answers 404 — what
+  // the checks have always answered when `stat` failed — an entry that exists
+  // but is not a file (a socket, like a FIFO) answers 400, and a link that
+  // leaves the project answers 403 when its target exists and can be opened.
+  // An EACCES open of a regular file inside the project falls back to the
+  // owning server when one is wired; a target that is hidden, outside, or not
+  // a file keeps the same 404.
+  async function openForRead(handle: ProjectHandle, relative: string): Promise<ReadAttempt> {
+    if (relative === "") throw invalid("the project root is not a file");
+    const parts = checkPath(relative);
+    if (hasHiddenEntry(parts)) throw notFound("this file does not exist");
+    try {
+      return { kind: "fd", fd: openFileBelow(handle, parts, hiddenReadAnswer) };
+    } catch (error) {
+      if (error instanceof DeskError) throw error;
+      if (!refusedOpen(error)) throw error;
+      if (errorCode(error) === "ENXIO") throw invalid("this path is not a file");
+      if (errorCode(error) === "EACCES") {
+        const remote = await fallbackFile(handle, relative);
+        if (remote !== null) return { kind: "remote", remote };
+      }
+      throw notFound("this file does not exist");
+    }
+  }
+
+  // Writes a remote source's bytes into a private temporary file and returns
+  // an open descriptor to it. The directory is removed before returning; the
+  // descriptor keeps the bytes readable through `/proc/self/fd/<fd>` for the
+  // office conversion's copy.
+  async function materialize(remote: RemoteFile): Promise<number> {
+    const directory = await mkdtemp(join(tmpdir(), "desk-source-"));
+    const path = join(directory, "source");
+    try {
+      await pipeline(remote.stream, createWriteStream(path, { flags: "wx", mode: 0o600 }));
+      const fd = openSync(path, C.O_RDONLY);
+      await unlink(path).catch(() => {});
+      await rmdir(directory).catch(() => {});
+      return fd;
+    } catch (error) {
+      await rm(directory, { recursive: true, force: true }).catch(() => {});
+      throw error;
+    }
+  }
 
   // The final removal of one entry through its parent's pinned descriptor,
   // tolerant of the entry changing kind between the walk and this call:
@@ -751,7 +859,15 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
     },
 
     async open(handle, relative) {
-      const fd = openVerifiedFileDescriptor(handle, relative);
+      const attempt = await openForRead(handle, relative);
+      if (attempt.kind === "remote") {
+        return {
+          stream: attempt.remote.stream,
+          size: attempt.remote.size,
+          mtime: attempt.remote.mtime,
+        };
+      }
+      const { fd } = attempt;
       // The stream owns the descriptor: it closes it when the response has
       // been sent (or on error), so no request leaks one.
       const info = fstatSync(fd);
@@ -770,7 +886,16 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
     },
 
     async openSource(handle, relative) {
-      const fd = openVerifiedFileDescriptor(handle, relative);
+      const attempt = await openForRead(handle, relative);
+      if (attempt.kind === "remote") {
+        const fd = await materialize(attempt.remote);
+        return {
+          fd,
+          size: attempt.remote.size,
+          mtimeMs: attempt.remote.mtime.getTime(),
+        };
+      }
+      const { fd } = attempt;
       const info = fstatSync(fd);
       if (!info.isFile()) {
         closeSync(fd);

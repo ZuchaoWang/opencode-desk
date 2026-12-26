@@ -290,7 +290,8 @@ describe("conversation routes", () => {
       "assistant",
     ]);
     expect(body.messages.at(-1)).toMatchObject({ role: "assistant", state: "streaming" });
-    expect(body.pending).toEqual(["msg_second01"]);
+    expect(body.pending).toMatchObject([{ id: "msg_second01", text: "two" }]);
+    expect(typeof body.pending[0]?.createdAt).toBe("number");
     expect(body.forms).toEqual([
       {
         id: "frm_pending1",
@@ -856,21 +857,29 @@ describe("the conversation sync route", () => {
     expect(response.statusCode).toBe(204);
 
     // The copy lands in band: the last user message, the last assistant
-    // message, then the forms and the subagents — exactly once, and nothing
-    // else.
-    await alice.waitFor((text) => text.includes("subagents.updated"), 5000);
-    const added = dataFrames(alice.text()).slice(dataFrames(before).length);
+    // message, then the forms, the subagents and the pending messages —
+    // exactly once, and nothing else.
+    const beforeFrames = dataFrames(before).length;
+    await alice.waitFor(
+      (text) =>
+        dataFrames(text)
+          .slice(beforeFrames)
+          .some((frame) => frame.type === "pending.updated"),
+      5000,
+    );
+    const added = dataFrames(alice.text()).slice(beforeFrames);
     expect(added.map((frame) => frame.type)).toEqual([
       "message.updated",
       "message.updated",
       "forms.updated",
       "subagents.updated",
+      "pending.updated",
     ]);
     expect(messageCount(alice.text())).toBe(messageFrames + 2);
     for (const frame of added) {
       expect(() => deskEventSchema.parse(frame)).not.toThrow();
     }
-    const [user, assistant, forms, subagents] = added as [
+    const [user, assistant, forms, subagents, pending] = added as [
       { conversationId: string; message: { role: string } },
       {
         conversationId: string;
@@ -878,6 +887,7 @@ describe("the conversation sync route", () => {
       },
       { conversationId: string; forms: unknown[] },
       { conversationId: string; subagents: unknown[] },
+      { conversationId: string; pending: unknown[] },
     ];
     expect(user.conversationId).toBe("ses_sync0001");
     expect(user.message.role).toBe("user");
@@ -886,6 +896,7 @@ describe("the conversation sync route", () => {
     expect(assistant.message.parts[0]).toEqual({ type: "text", text: reply });
     expect(forms.forms).toEqual([]);
     expect(subagents.subagents).toEqual([]);
+    expect(pending.pending).toEqual([]);
 
     // The other user's stream carries nothing about the conversation.
     expect(JSON.stringify(dataFrames(bob.text()))).not.toContain("ses_sync0001");

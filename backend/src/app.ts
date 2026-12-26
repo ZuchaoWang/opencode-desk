@@ -187,7 +187,10 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   const projects = createProjectService();
   const conversations =
     options.conversations ?? createConversationService({ projects, passwords: options.passwords });
-  const files = createFileService();
+  const files = createFileService({
+    readAsOwner: (handle, relative) =>
+      conversations.clientFor(handle.user).readFile(handle.realPath, relative),
+  });
 
   // Called directly so the auth guard and `request.user` apply app-wide.
   await authPlugin(app, {

@@ -779,6 +779,18 @@ STATUS="$("$P" --rx /usr --ro-fd 3 -- touch "$T/started" >/dev/null 2>&1; echo $
 [ "$STATUS" = 125 ] || { echo "the grant on a file answered exit $STATUS"; exit 1; }
 [ ! -e "$T/started" ] || { echo "the program was started on a file grant"; exit 1; }'
 check "a descriptor grant on a file is refused" exec_as desk "$FD_FILE"
+
+# A file the project's account keeps private (0600) is unreadable to desk, but
+# the project's OpenCode server runs as that account and reads it for the
+# preview. The raw route (what text files preview through) and the PDF preview
+# row both answer through the owning server.
+exec_as user-01 'umask 077 && printf "user-only text\n" > "/home/user-01/workspace/Deploy test/private.txt" && chmod 600 "/home/user-01/workspace/Deploy test/private.txt" && printf "%%PDF-1.4\n" > "/home/user-01/workspace/Deploy test/private.pdf" && chmod 600 "/home/user-01/workspace/Deploy test/private.pdf"' \
+  || fail "could not write the user-only files"
+check_fails "desk cannot read the user-only text file" exec_as desk 'cat "/home/user-01/workspace/Deploy test/private.txt"'
+USER_ONLY_TEXT="$(api GET "/api/projects/Deploy%20test/files/raw?path=private.txt" -H "authorization: Bearer $TOKEN_01")"
+check "the raw route serves the user-only text file" test "$USER_ONLY_TEXT" = "user-only text"
+USER_ONLY_PDF="$(curl -s --max-time 30 -o /dev/null -w '%{http_code} %{content_type}' "http://127.0.0.1:$PORT/api/projects/Deploy%20test/files/preview?path=private.pdf" -H "authorization: Bearer $TOKEN_01")"
+check "the PDF preview serves the user-only file" test "$USER_ONLY_PDF" = "200 application/pdf"
 sudo -n docker rm -f "$NAME" >/dev/null
 CONTAINER_STARTED=0
 

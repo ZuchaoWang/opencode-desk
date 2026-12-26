@@ -12,6 +12,7 @@ import {
   loaded,
   messageUpdated,
   opened,
+  pendingUpdated,
   reset,
   subagentsUpdated,
   textDelta,
@@ -109,6 +110,89 @@ describe("conversation reducer", () => {
     const state = conversationReducer(withConversation(), opened(chatId));
     expect(state.openId).toBe(chatId);
     expect(conversationReducer(state, opened(null)).openId).toBeNull();
+  });
+
+  it("shows a pending message and removes it when the delivered message arrives", () => {
+    let state = withIdleConversation();
+    state = conversationReducer(
+      state,
+      pendingUpdated({
+        conversationId: chatId,
+        pending: [{ id: "msg_00000005", text: "While you work", createdAt: 2500 }],
+      }),
+    );
+    expect(state.byId[chatId]?.pending).toEqual([
+      { id: "msg_00000005", text: "While you work", createdAt: 2500 },
+    ]);
+
+    state = conversationReducer(
+      state,
+      messageUpdated({
+        conversationId: chatId,
+        message: userMessage("msg_00000005", "While you work"),
+      }),
+    );
+    expect(state.byId[chatId]?.pending).toEqual([]);
+    expect(
+      state.byId[chatId]?.messages.filter((message) => message.id === "msg_00000005"),
+    ).toHaveLength(1);
+  });
+
+  it("does not list a pending message whose delivered message already arrived", () => {
+    const delivered = userMessage("msg_00000005", "While you work");
+    let state = conversationReducer(
+      initialConversationState,
+      loaded(conversation({ messages: [delivered] })),
+    );
+    state = conversationReducer(
+      state,
+      pendingUpdated({
+        conversationId: chatId,
+        pending: [{ id: "msg_00000005", text: "While you work", createdAt: 2500 }],
+      }),
+    );
+    expect(state.byId[chatId]?.pending).toEqual([]);
+
+    state = conversationReducer(
+      state,
+      loaded(
+        conversation({
+          messages: [delivered],
+          pending: [{ id: "msg_00000005", text: "While you work", createdAt: 2500 }],
+        }),
+      ),
+    );
+    expect(state.byId[chatId]?.pending).toEqual([]);
+  });
+
+  it("applies a live pending update", () => {
+    const state = conversationReducer(
+      withIdleConversation(),
+      handleEvent({
+        type: "pending.updated",
+        conversationId: chatId,
+        pending: [{ id: "msg_00000006", text: "Next step", createdAt: 2600 }],
+      }),
+    );
+    expect(state.byId[chatId]?.pending).toMatchObject([{ id: "msg_00000006", text: "Next step" }]);
+  });
+
+  it("keeps pending messages out when a loaded answer repeats a delivered one", () => {
+    const state = conversationReducer(
+      initialConversationState,
+      loaded(
+        conversation({
+          messages: [userMessage("msg_00000005", "Already here")],
+          pending: [
+            { id: "msg_00000005", text: "Already here", createdAt: 2500 },
+            { id: "msg_00000006", text: "Still waiting", createdAt: 2600 },
+          ],
+        }),
+      ),
+    );
+    expect(state.byId[chatId]?.pending).toEqual([
+      { id: "msg_00000006", text: "Still waiting", createdAt: 2600 },
+    ]);
   });
 
   it("creates the streaming assistant message on the first text delta", () => {

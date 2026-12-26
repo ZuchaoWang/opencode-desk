@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { closeSync, existsSync, readFileSync } from "node:fs";
 import {
   chmod,
   lstat,
@@ -20,6 +20,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type UserContext, userContext } from "../../src/common/config.js";
 import { DeskError } from "../../src/common/errors.js";
 import { createFileService, MAX_REMOVAL_ATTEMPTS } from "../../src/files/service.js";
+import { OpenCodeError } from "../../src/opencode/errors.js";
 import {
   closeProject,
   createProjectService,
@@ -702,5 +703,197 @@ describe("an upload whose folder changes before the commit", () => {
     expect(existsSync(join(projectDir, "gone"))).toBe(false);
     const names = await readdir(projectDir);
     expect(names.filter((name) => name.endsWith(".part"))).toEqual([]);
+  });
+});
+
+// A file the desk account cannot open (mode 000 in this single-account test,
+// the way mode 600 under the user's uid is in the deployment) is read through
+// the project's owning server when the service is wired with `readAsOwner`.
+// Desk still enforces containment and hidden entries before asking.
+describe("owner fallback for unreadable files", () => {
+  async function streamText(stream: Readable): Promise<string> {
+    const chunks: Buffer[] = [];
+    for await (const chunk of stream) chunks.push(Buffer.from(chunk as Uint8Array));
+    return Buffer.concat(chunks).toString("utf8");
+  }
+
+  it("reads a mode-000 file and materializes an office source", async () => {
+    const file = join(projectDir, "owner-only.txt");
+    await writeFile(file, "secret text");
+    await chmod(file, 0o000);
+    const requested: string[] = [];
+    const service = createFileService({
+      readAsOwner: async (_handle, relative) => {
+        requested.push(relative);
+        const body = Buffer.from("secret text");
+        return {
+          stream: Readable.from([body]),
+          size: body.length,
+          mtime: new Date(1_700_000_000_000),
+        };
+      },
+    });
+    try {
+      await withHandle(async (handle) => {
+        const opened = await service.open(handle, "owner-only.txt");
+        expect(await streamText(opened.stream)).toBe("secret text");
+        expect(opened.size).toBe(11);
+        expect(opened.mtime.getTime()).toBe(1_700_000_000_000);
+
+        const source = await service.openSource(handle, "owner-only.txt");
+        try {
+          expect(await readFile(`/proc/self/fd/${source.fd}`, "utf8")).toBe("secret text");
+          expect(source.size).toBe(11);
+          expect(source.mtimeMs).toBe(1_700_000_000_000);
+        } finally {
+          closeSync(source.fd);
+        }
+      });
+      expect(requested).toEqual(["owner-only.txt", "owner-only.txt"]);
+    } finally {
+      await chmod(file, 0o600).catch(() => {});
+      await rm(file, { force: true });
+    }
+  });
+
+  it("requests the resolved target of an in-project symlink", async () => {
+    const target = join(projectDir, "owner-target.txt");
+    const alias = join(projectDir, "owner-alias.txt");
+    await writeFile(target, "through a link");
+    await chmod(target, 0o000);
+    await symlink("owner-target.txt", alias);
+    const requested: string[] = [];
+    const service = createFileService({
+      readAsOwner: async (_handle, relative) => {
+        requested.push(relative);
+        const body = Buffer.from("through a link");
+        return {
+          stream: Readable.from([body]),
+          size: body.length,
+          mtime: new Date(1_700_000_000_000),
+        };
+      },
+    });
+    try {
+      await withHandle(async (handle) => {
+        const opened = await service.open(handle, "owner-alias.txt");
+        expect(await streamText(opened.stream)).toBe("through a link");
+      });
+      expect(requested).toEqual(["owner-target.txt"]);
+    } finally {
+      await chmod(target, 0o600).catch(() => {});
+      await rm(alias, { force: true });
+      await rm(target, { force: true });
+    }
+  });
+
+  it("does not fall back for hidden, outside, or missing targets", async () => {
+    const hiddenDir = join(projectDir, ".opencode");
+    await mkdir(hiddenDir, { recursive: true });
+    const hidden = join(hiddenDir, "owner-hidden.txt");
+    await writeFile(hidden, "hidden");
+    await chmod(hidden, 0o000);
+    const outside = join(homeRoot, "owner-outside.txt");
+    await writeFile(outside, "outside");
+    await chmod(outside, 0o000);
+    const link = join(projectDir, "owner-outside-link.txt");
+    await symlink(outside, link);
+    let calls = 0;
+    const service = createFileService({
+      readAsOwner: async () => {
+        calls += 1;
+        throw new Error("the fallback must not be asked");
+      },
+    });
+    try {
+      await withHandle(async (handle) => {
+        await expect(service.open(handle, ".opencode/owner-hidden.txt")).rejects.toMatchObject({
+          status: 404,
+          code: "not_found",
+        });
+        await expect(service.open(handle, "owner-outside-link.txt")).rejects.toMatchObject({
+          status: 404,
+          code: "not_found",
+        });
+        await expect(service.open(handle, "owner-missing.txt")).rejects.toMatchObject({
+          status: 404,
+          code: "not_found",
+        });
+      });
+      expect(calls).toBe(0);
+    } finally {
+      await chmod(hidden, 0o600).catch(() => {});
+      await chmod(outside, 0o600).catch(() => {});
+      await rm(hidden, { force: true });
+      await rm(link, { force: true });
+      await rm(outside, { force: true });
+    }
+  });
+
+  it("maps a missing owner read to 404 and a server fault to 503", async () => {
+    const file = join(projectDir, "owner-errors.txt");
+    await writeFile(file, "secret");
+    await chmod(file, 0o000);
+    try {
+      const missing = createFileService({
+        readAsOwner: async () => {
+          throw new OpenCodeError("http", { status: 404, tag: "FileNotFoundError" });
+        },
+      });
+      await withHandle(async (handle) => {
+        await expect(missing.open(handle, "owner-errors.txt")).rejects.toMatchObject({
+          status: 404,
+          code: "not_found",
+        });
+      });
+
+      const down = createFileService({
+        readAsOwner: async () => {
+          throw new OpenCodeError("network", {});
+        },
+      });
+      await withHandle(async (handle) => {
+        await expect(down.open(handle, "owner-errors.txt")).rejects.toMatchObject({
+          status: 503,
+          code: "opencode_unavailable",
+        });
+      });
+    } finally {
+      await chmod(file, 0o600).catch(() => {});
+      await rm(file, { force: true });
+    }
+  });
+
+  it("closes the remote stream when the target changes during the read", async () => {
+    const target = join(projectDir, "owner-swap.txt");
+    const alias = join(projectDir, "owner-swap-link.txt");
+    const outside = join(homeRoot, "owner-swap-outside.txt");
+    await writeFile(target, "secret");
+    await chmod(target, 0o000);
+    await symlink("owner-swap.txt", alias);
+    await writeFile(outside, "outside");
+    let remoteStream: Readable | null = null;
+    const service = createFileService({
+      readAsOwner: async () => {
+        remoteStream = Readable.from([Buffer.from("secret")]);
+        await chmod(target, 0o600);
+        await rm(target);
+        await symlink(outside, target);
+        return { stream: remoteStream, size: 6, mtime: new Date(1_700_000_000_000) };
+      },
+    });
+    try {
+      await withHandle(async (handle) => {
+        await expect(service.open(handle, "owner-swap-link.txt")).rejects.toMatchObject({
+          status: 404,
+          code: "not_found",
+        });
+      });
+      expect(remoteStream?.destroyed).toBe(true);
+    } finally {
+      await rm(alias, { force: true });
+      await rm(target, { force: true });
+      await rm(outside, { force: true });
+    }
   });
 });
