@@ -305,6 +305,8 @@ On the Project Overview, where no conversation is open, three sections show, in 
 - **Git repository:** as above.
 - **Automations:** as above.
 
+A project's times are the folder's and a conversation's times are the chat's. Activity comes from the conversation's own record in OpenCode, and no folder time is read for a conversation; a project's Folder section reads nothing but the folder.
+
 ```text
 ACTIVITY
 First activity        3 Dec 2026, 14:02
