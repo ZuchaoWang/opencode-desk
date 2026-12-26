@@ -159,11 +159,6 @@ export function FilesView({ projectId, openPath, onOpen, onPathChanged }: FilesV
             onPreviewPathChanged={changePreviewPath}
             listRef={listRef}
           />
-          {/* Without a file the note closes the browser region; with one it
-              closes the preview region instead (PreviewView). */}
-          {openPath === null ? (
-            <p className={files.note}>{t("Local version history is saved automatically.")}</p>
-          ) : null}
         </SteadyTree>
       </div>
       {openPath !== null ? (

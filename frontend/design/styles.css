@@ -104,10 +104,6 @@ a {
   font-size: 12px;
 }
 
-.muted.spaced {
-  margin-top: 20px;
-}
-
 /* --- shell --- */
 
 .app {
@@ -761,10 +757,6 @@ a {
 
 .preview-mode .tree {
   margin-bottom: 8px;
-}
-
-.preview-mode .browser > .muted.spaced {
-  display: none;
 }
 
 /* With a file open the body is cut in half: the browser and the preview
@@ -1496,8 +1488,7 @@ a {
   }
 
   .preview-mode .browser,
-  .preview-mode .previewarea > .small.tight,
-  .preview-mode .previewarea > .muted.spaced {
+  .preview-mode .previewarea > .small.tight {
     display: none;
   }
 
@@ -1529,20 +1520,12 @@ a {
 /* A window at least 768 px wide and under 560 px high: the application's
    browser region grows to fill the body there while the list is short and
    runs past it with a long one. Nothing the eye sees depends on the
-   region's height — it has no background and no border, and the note
-   follows the rows — but the mockup is measured against the application,
-   so it grows as the application does. */
+   region's height — it has no background and no border — but the mockup
+   is measured against the application, so it grows as the application
+   does. */
 @media (min-width: 768px) and (max-height: 559.98px) {
   .right:not(.preview-mode) .browser {
     flex: 1 0 auto;
-  }
-}
-
-/* On a short split panel the note under the preview would cost a quarter
-   of what the two regions share. */
-@media (min-width: 768px) and (min-height: 560px) and (max-height: 699px) {
-  .preview-mode .muted.spaced {
-    display: none;
   }
 }
 

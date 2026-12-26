@@ -233,7 +233,6 @@ export const en = {
   Preview: "Preview",
   Upload: "Upload",
   Download: "Download",
-  "Local version history is saved automatically.": "Local version history is saved automatically.",
   "Back to files": "Back to files",
   "Previous slide": "Previous slide",
   "Next slide": "Next slide",

@@ -223,7 +223,6 @@
     'Download': '下载',
     'Downloading…': '正在下载…',
     'File preview': '文件预览',
-    'Local version history is saved automatically.': '本地版本历史会自动保存。',
     'Primary agent': '主代理',
     'Subagents · 2': '子代理 · 2',
     'Subagent': '子代理',
