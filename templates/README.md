@@ -15,6 +15,7 @@ The application configuration, mounted read-only at `/etc/opencode-desk/config.j
 | `users[].uid` | Linux uid of `user-<id>`. 1000 is `desk`; keep each uid stable across rebuilds. |
 | `users[].gid` | gid of `workspace-<id>`, the group that shares the workspace with `desk`. |
 | `users[].opencodeUrl` | That user's OpenCode server on container loopback, `http://127.0.0.1:<port>`. One distinct port per user, different from `port`. |
+| `gitSnapshots` | Optional boolean, default `true`. When `false`, Desk makes no automatic Git snapshot commits; the user's agent commits its own work. |
 
 Before `docker compose up`, on the host:
 

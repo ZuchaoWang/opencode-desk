@@ -218,6 +218,23 @@ describe("snapshot", () => {
     expect(results.filter(Boolean)).toHaveLength(1);
     expect(commitCount(first)).toBe(2);
   });
+
+  it("writes repository metadata group-writable", async () => {
+    const dir = await projectWithSnapshot({ "a.txt": "one" });
+    await writeFile(join(dir, "a.txt"), "two");
+    expect(await snapshot(dir, "modes")).toBe(true);
+
+    for (const rel of [
+      ".git/HEAD",
+      ".git/config",
+      ".git/index",
+      ".git/refs/heads/master",
+      ".git/logs/HEAD",
+      ".git/logs/refs/heads/master",
+    ]) {
+      expect(statSync(join(dir, rel)).mode & 0o777, rel).toBe(0o664);
+    }
+  });
 });
 
 describe("the confinement boundary", () => {

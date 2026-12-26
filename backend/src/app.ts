@@ -233,17 +233,23 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
     info: (message) => app.log.info(message),
     warn: (message) => app.log.warn(message),
   };
-  wireGitSnapshots(hub, snapshotLog);
+  const gitSnapshots = options.config.gitSnapshots;
+  if (gitSnapshots) {
+    wireGitSnapshots(hub, snapshotLog);
+  }
   wireConversationLists(hub, conversations);
 
-  // Startup catch-up per user: commits what an earlier run or the agent left
-  // behind before this process started. Runs in the background; it never
-  // blocks the start and its failure never fails it.
-  for (const user of options.config.users) {
-    const context = userContext(options.config, user);
-    void catchUp(context, snapshotLog).catch(() => {
-      app.log.warn({ userId: user.id }, "startup catch-up failed");
-    });
+  // Startup catch-up per user, when automatic snapshots are enabled: commits
+  // what an earlier run or the agent left behind before this process started.
+  // Runs in the background; it never blocks the start and its failure never
+  // fails it.
+  if (gitSnapshots) {
+    for (const user of options.config.users) {
+      const context = userContext(options.config, user);
+      void catchUp(context, snapshotLog).catch(() => {
+        app.log.warn({ userId: user.id }, "startup catch-up failed");
+      });
+    }
   }
 
   app.addHook("onClose", async () => {
@@ -254,18 +260,25 @@ export async function buildApp(options: BuildAppOptions): Promise<FastifyInstanc
   await app.register(gitRoutes);
   await app.register(automationRoutes, { conversations, projects });
   await app.register(conversationRoutes, { conversations, hub });
+  // The default hook commits the project after every browser write; tests
+  // pass a spy instead. The project travels by id. With automatic snapshots
+  // off, writes run no hook.
+  const fileHooks: FileHooks =
+    options.fileHooks ??
+    (gitSnapshots
+      ? {
+          afterWrite: (user, projectId) => {
+            void snapshotProject(user, projectId, "file write", snapshotLog);
+          },
+        }
+      : { afterWrite: () => {} });
+
   await app.register(filesRoutes, {
     files,
     maxUploadBytes: options.config.maxUploadBytes,
     maxUploadFiles: options.config.maxUploadFiles,
     maxUploadTotalBytes: options.config.maxUploadTotalBytes,
-    // The default hook commits the project after every browser write; tests
-    // pass a spy instead. The project travels by id.
-    hooks: options.fileHooks ?? {
-      afterWrite: (user, projectId) => {
-        void snapshotProject(user, projectId, "file write", snapshotLog);
-      },
-    },
+    hooks: fileHooks,
   });
   await app.register(previewRoutes, { files, config: options.config });
   await app.register(eventRoutes, {

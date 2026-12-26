@@ -48,8 +48,14 @@ describe("loadConfig", () => {
     const config: AppConfig = loadConfig(path);
     expect(config.port).toBe(8080);
     expect(config.homeRoot).toBe("/home");
+    expect(config.gitSnapshots).toBe(true);
     expect(config.users).toHaveLength(1);
     expect(config.users[0]?.username).toBe("alice");
+  });
+
+  it("reads gitSnapshots: false", async () => {
+    const path = await writeConfig({ ...validConfig, gitSnapshots: false });
+    expect(loadConfig(path).gitSnapshots).toBe(false);
   });
 
   it("rejects a duplicate username", async () => {

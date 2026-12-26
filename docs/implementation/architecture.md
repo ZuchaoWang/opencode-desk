@@ -118,9 +118,9 @@ Transient updates that OpenCode does not persist are not reconstructed; the inte
 
 ### 4.3 Files and versioning
 
-Uploads and edits land directly in the project directory. Commit uncommitted project changes after an explicit file operation, when a turn ends (including a confirmed interruption), or when a scheduled task ends. Commits are serialized within a project. Writes can overlap, so a snapshot may include changes from several operations. The native per-turn diff lists the files a turn changed and can scope a commit when no writes overlapped.
+Uploads and edits land directly in the project directory. With the server-side setting `gitSnapshots` enabled (the default), Desk commits uncommitted project changes after an explicit file operation, when a turn ends (including a confirmed interruption), or when a scheduled task ends. Commits are serialized within a project. Writes can overlap, so a snapshot may include changes from several operations. The native per-turn diff lists the files a turn changed and can scope a commit when no writes overlapped.
 
-When the backend starts or reconnects to OpenCode after an event gap, check for uncommitted project changes. Take one catch-up snapshot per changed project once it is idle. Files already written remain in the workspace; any intermediate snapshots that were missed cannot be reconstructed.
+When the backend starts or reconnects to OpenCode after an event gap, check for uncommitted project changes. Take one catch-up snapshot per changed project once it is idle. Files already written remain in the workspace; any intermediate snapshots that were missed cannot be reconstructed. When `gitSnapshots` is `false`, none of these automatic commits runs: project directories are still initialized as repositories when created, the Status view still reads them, and committing is left to the user's agent.
 
 Files are the only exchange channel: users reference them by relative path in ordinary messages, and agents read and write them with their normal tools.
 
@@ -165,7 +165,7 @@ OpenCode Desk will use a pinned OpenCode V2 release through its [HTTP API](https
 | Forms | Native agent questions |
 | Permissions | Read the workspace, write the project; seeded rules and their limits |
 | Subagents | Child session discovery and status |
-| Automations | Completion events that trigger Git snapshots; the project's list of automations for the Status view, read-only |
+| Automations | Completion events that trigger Git snapshots when enabled; the project's list of automations for the Status view, read-only |
 
 Out of bounds by design: terminal parsing, `opencode run` subprocesses, an agent client protocol adapter, direct reads or writes of OpenCode's internal storage, and patches to OpenCode.
 

@@ -499,3 +499,99 @@ describe("the turn-end call site in buildApp", () => {
     expect(commitCount(notes())).toBe(1);
   });
 });
+
+// With the server-side switch off, Desk makes no commit of its own: no
+// startup catch-up, no hook after a browser write, and no hook at a turn end.
+// The repository is not created by any of them.
+describe("buildApp with gitSnapshots disabled", () => {
+  let homeRoot: string;
+  let app: FastifyInstance;
+  let token: string;
+  let mock: MockOpenCode | undefined;
+  const lab = () => join(homeRoot, "user-01", "workspace", "Lab");
+  const bearer = () => ({ authorization: `Bearer ${token}` });
+
+  async function settle(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+
+  beforeAll(async () => {
+    homeRoot = await mkdtemp(join(tmpdir(), "desk-wiring-off-"));
+    mock = await startMockOpenCode();
+    const passwordHash = await hashPassword("correct horse");
+    const config = appConfigSchema.parse({
+      homeRoot,
+      gitSnapshots: false,
+      users: [
+        {
+          username: "alice",
+          id: "01",
+          passwordHash,
+          uid: 1001,
+          gid: 2001,
+          opencodeUrl: mock.url,
+        },
+      ],
+    });
+    await mkdir(lab(), { recursive: true });
+    await writeFile(join(lab(), "left-behind.txt"), "from an earlier run");
+    app = await buildApp({
+      config,
+      tokenSecret: randomSecret(),
+      passwords: { "01": mock.password },
+      logLevel: "silent",
+    });
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      payload: { username: "alice", password: "correct horse" },
+    });
+    token = loginResponseSchema.parse(login.json()).token;
+    mock.control.seed({ id: "ses_off00001", directory: lab(), title: "Off" });
+  });
+
+  afterAll(async () => {
+    await app?.close();
+    await mock?.close();
+    await rm(homeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  });
+
+  it("makes no commit at startup, after an upload, or at a turn end", async () => {
+    await settle();
+    expect(existsSync(join(lab(), ".git"))).toBe(false);
+
+    const upload = await app.inject({
+      method: "POST",
+      url: "/api/projects/Lab/files/upload?path=",
+      headers: {
+        ...bearer(),
+        "content-type": "multipart/form-data; boundary=desk",
+      },
+      payload:
+        "--desk\r\n" +
+        'Content-Disposition: form-data; name="files"; filename="note.txt"\r\n' +
+        "Content-Type: text/plain\r\n\r\n" +
+        "uploaded\r\n--desk--\r\n",
+    });
+    expect(upload.statusCode).toBe(201);
+    await settle();
+    expect(existsSync(join(lab(), ".git"))).toBe(false);
+
+    const client = new OpenCodeClient({
+      baseUrl: mock?.url ?? "",
+      password: mock?.password ?? "",
+    });
+    await client.prompt("ses_off00001", {
+      id: "msg_off00001",
+      text: "Start the turn.",
+      delivery: "steer",
+    });
+    await eventually(
+      () => expect(mock?.control.session("ses_off00001")?.outcome).not.toBeNull(),
+      10_000,
+    );
+    await settle();
+    expect(existsSync(join(lab(), ".git"))).toBe(false);
+    expect(commitCount(lab())).toBe(0);
+  });
+});

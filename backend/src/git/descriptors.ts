@@ -234,20 +234,30 @@ export async function writeNewFileChain(
 }
 
 // Appends to a file through a pinned directory, creating it when missing. A
-// symlink at the name is refused, never followed.
+// symlink at the name is refused, never followed. A new reflog is created
+// group-writable so the user's own Git can append to it, regardless of the
+// caller's umask and the directory's ACL mask.
 export async function appendFileChain(dirFd: number, name: Buffer, data: Buffer): Promise<void> {
   let handle: FileHandle;
+  let created = false;
   try {
     handle = await open(
       procPath(dirFd, name),
-      C.O_WRONLY | C.O_APPEND | C.O_CREAT | C.O_NOFOLLOW,
-      0o644,
+      C.O_WRONLY | C.O_APPEND | C.O_CREAT | C.O_EXCL | C.O_NOFOLLOW,
+      0o664,
     );
+    created = true;
   } catch (error) {
-    throw changed(error);
+    if (codeOf(error) !== "EEXIST") throw changed(error);
+    try {
+      handle = await open(procPath(dirFd, name), C.O_WRONLY | C.O_APPEND | C.O_NOFOLLOW);
+    } catch (openError) {
+      throw changed(openError);
+    }
   }
   try {
     await handle.writeFile(data);
+    if (created) await handle.chmod(0o664);
   } finally {
     await handle.close();
   }

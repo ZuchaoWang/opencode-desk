@@ -290,9 +290,9 @@ async function createRepositorySkeleton(rootFd: number): Promise<void> {
       git.fd,
       Buffer.from("HEAD"),
       Buffer.from("ref: refs/heads/master\n"),
-      0o644,
+      0o664,
     );
-    await writeNewFileChain(git.fd, Buffer.from("config"), Buffer.from(GIT_CONFIG_CONTENT), 0o644);
+    await writeNewFileChain(git.fd, Buffer.from("config"), Buffer.from(GIT_CONFIG_CONTENT), 0o664);
   } finally {
     await git.close();
   }

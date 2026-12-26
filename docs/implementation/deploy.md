@@ -124,11 +124,11 @@ The administrator edits `/opt/opencode-desk/config/config.json`; the backend rea
 | `.config/`, `.local/`, `.cache/` within each home | Owning user, `0700` | Only the owning user among the unprivileged accounts. Keep other sensitive home files and directories private as well. |
 | `workspace/` within each home | Owning user and `workspace-<id>` group; `2770` with default ACLs | `desk` and the owning user can manage files. Other OpenCode accounts have no access. |
 
-Use numeric GID `1000` for the host configuration directory and file to match the `desk` group inside the container. Bind mounts retain numeric owners and groups. In each workspace, setgid directories preserve group ownership; default ACLs support shared access for normal file creation. Verify that both processes can also use files created with restrictive modes or moved into a workspace.
+Use numeric GID `1000` for the host configuration directory and file to match the `desk` group inside the container. Bind mounts retain numeric owners and groups. In each workspace, setgid directories preserve group ownership; default ACLs support shared access for normal file creation. Verify that both processes can also use files created with restrictive modes or moved into a workspace. Desk creates its writable files group-writable: project files and directories with modes `0664` and `2775`, and repository metadata (`HEAD`, `config`, index, refs, and reflogs) with mode `0664` so the user's own Git can append to a reflog Desk created. Git object files stay `0444`, as Git writes them.
 
 The `workspace/` entry itself must be a directory, and so must each project entry. Desk opens the workspace and each project entry without following links. A link or a regular file at the workspace entry is not a workspace: the listing answers no projects, files and previews answer 404, and a creation answers 409 until the entry is a directory again. A link or a regular file at a project entry is not a project: files and previews answer 404 and a creation with that name answers 409; the listing keeps the permanent project first, at 0 conversations when its own entry is the one that is not a directory, and any other project whose entry is not a directory leaves the listing, until the entry is a directory again. Restore the directory by hand; Desk never repairs the entry.
 
-Each project, including `default`, has its own Git repository. The workspace root itself is not a repository. If Git requires a `safe.directory` exception for a repository owned by a different account, scope it to that project.
+Each project, including `default`, has its own Git repository. The workspace root itself is not a repository. If Git requires a `safe.directory` exception for a repository whose root or `.git` is owned by a different account, add the exact project path to the affected user's `~/.gitconfig`; Git 2.39.5 does not expand a path ending in `/*` below `*`. A bare `*` trusts every repository and is broader than the deployment needs.
 
 ## 3. Configuration and administration
 
@@ -136,7 +136,7 @@ Configuration is server-side, through files. The application reads `/etc/opencod
 
 | Path in the container | Holds | Read by |
 |---|---|---|
-| `/etc/opencode-desk/config.json` | Application port, login names, internal IDs, password hashes, UIDs, workspace GIDs, OpenCode URLs, upload limits | Entrypoint and backend |
+| `/etc/opencode-desk/config.json` | Application port, login names, internal IDs, password hashes, UIDs, workspace GIDs, OpenCode URLs, upload limits, and whether Desk makes automatic Git snapshot commits (`gitSnapshots`, default `true`) | Entrypoint and backend |
 | `~/.config/opencode/` | Permissions, provider, MCP, and plugin definitions, default model, agents, commands, and skills | That user's OpenCode server |
 | `~/.config/opencode/opencode-env` | Provider credentials and model variables, one `KEY=VALUE` per line | The supervisor, at each launch of that user's OpenCode server |
 | `~/.local/share/opencode/` | Native database and credential store | That user's OpenCode server |

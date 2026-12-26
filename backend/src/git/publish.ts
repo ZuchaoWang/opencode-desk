@@ -252,7 +252,7 @@ export async function publishIndex(gitFd: number, privateDir: string): Promise<v
   let closed = false;
   try {
     await handle.writeFile(data);
-    await handle.chmod(0o644);
+    await handle.chmod(0o664);
     await handle.close();
     closed = true;
     await renameChain(gitFd, lock, gitFd, INDEX);
@@ -289,7 +289,7 @@ export async function publishRef(
         throw new Error("the branch moved during the snapshot");
       }
       await handle.writeFile(`${commit}\n`);
-      await handle.chmod(0o644);
+      await handle.chmod(0o664);
       await handle.close();
       closed = true;
       await renameChain(gitFd, Buffer.from("HEAD.lock"), gitFd, HEAD);
@@ -323,7 +323,7 @@ export async function publishRef(
       const current = await readRef(gitFd, head.ref);
       if (current !== parent) throw new Error("the branch moved during the snapshot");
       await handle.writeFile(`${commit}\n`);
-      await handle.chmod(0o644);
+      await handle.chmod(0o664);
       await handle.close();
       closed = true;
       await renameChain(dir.fd, lock, dir.fd, leaf);

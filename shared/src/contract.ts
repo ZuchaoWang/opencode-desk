@@ -57,6 +57,9 @@ export const appConfigSchema = z.strictObject({
     .int()
     .positive()
     .default(400 * 1024 * 1024),
+  // Desk commits project changes automatically after file writes, turn ends,
+  // and startup catch-up. Turn it off to leave commits to the agent.
+  gitSnapshots: z.boolean().default(true),
   users: z.array(userConfigSchema).min(1),
 });
 export type AppConfig = z.infer<typeof appConfigSchema>;
