@@ -44,7 +44,7 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 | **Credential store** | The native OpenCode auth store, or a private file referenced from configuration. OpenCode reads it; `desk` does not. | User home |
 | **Project** | One directory directly under the user's workspace, mapped to an OpenCode project. The directory name is the project name. | Sidebar, `:projectId` route segment |
 | **Default project** | The permanent `default` project provisioned for each user. | Sidebar |
-| **Project Overview** | The page with a project's name, **New Chat** action, conversation search, and conversation list. | `/projects/:projectId` |
+| **Project Overview** | The page with a project's name, **New Chat** action, conversation search, conversation list, and the project's Files and Status panel. | `/projects/:projectId` |
 | **Conversation** | One OpenCode session: an ordered exchange of user messages, agent responses, tool activity, questions, and control actions. Always belongs to exactly one project. | Center panel, left panel |
 | **Unsaved conversation** | The **New Chat** view before the first message creates an OpenCode session. It already belongs to a project. | `/projects/:projectId/new-chat` |
 | **Message** | A user message or an agent response inside a conversation. User messages are plain text. | Center panel |
@@ -69,12 +69,12 @@ Linux accounts and per-workspace groups separate users' files. Within a user's a
 - **Project vs location.** OpenCode binds a session to a location, which is a directory and resolves to a project. The UI's *project* is that directory; the user does not see locations.
 - **Agent vs assistant message.** The UI says *agent* for the running entity and *assistant response* for what it writes. There is no agent picker.
 - **Status vs execution state.** "Running" is an execution fact from OpenCode. "Connected" is a transport fact about this browser. The two must never be conflated in the interface.
-- **Files panel vs user workspace.** The *Files panel* is the right-hand panel that shows the open conversation's project files. The *user workspace* is the root directory holding all of one user's projects. Documents say "Files panel" when they mean the UI.
+- **Files panel vs user workspace.** The *Files panel* is the right-hand panel that shows the open page's project files: a conversation's, New Chat's, or the Project Overview's. The *user workspace* is the root directory holding all of one user's projects. Documents say "Files panel" when they mean the UI.
 
 ## 4. What "project-oriented" means
 
 - A conversation always belongs to a project, so files always have a home.
-- The Files panel follows the conversation's project without an extra selection step.
+- The Files panel follows the open page's project without an extra selection step: a conversation's, New Chat's, or the Project Overview's.
 - Creating a conversation from inside a project does not ask for a project again.
 - Two users may both have a project called `analysis`; they are unrelated directories.
 

@@ -30,6 +30,8 @@ export const en = {
   "Server unavailable": "Server unavailable",
   "Connection state": "Connection state",
   "Conversation views": "Conversation views",
+  "Project views": "Project views",
+  Overview: "Overview",
   "Collapse panel": "Collapse panel",
   "Expand panel": "Expand panel",
   "Collapse sidebar": "Collapse sidebar",
@@ -157,6 +159,11 @@ export const en = {
   "Page {current} of {total}": "Page {current} of {total}",
 
   // project status
+  Folder: "Folder",
+  Created: "Created",
+  Updated: "Updated",
+  "Not available": "Not available",
+  "Folder times are unavailable": "Folder times are unavailable",
   "Git repository": "Git repository",
   "No Git repository": "No Git repository",
   "Git information is unavailable": "Git information is unavailable",

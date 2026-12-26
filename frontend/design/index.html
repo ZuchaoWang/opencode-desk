@@ -14,6 +14,7 @@
     <symbol id="icon-chat" viewBox="0 0 24 24"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.5-3A7.5 7.5 0 1 1 20 11.5Z"/></symbol>
     <symbol id="icon-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></symbol>
     <symbol id="icon-status" viewBox="0 0 24 24"><path d="M3 12h4l3-6 4 12 3-6h4"/></symbol>
+    <symbol id="icon-overview" viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/></symbol>
     <symbol id="icon-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="icon-send" viewBox="0 0 24 24"><path d="M12 19V5m-6 6 6-6 6 6"/></symbol>
     <symbol id="icon-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="1" fill="currentColor" stroke="none"/></symbol>
@@ -96,7 +97,7 @@
       <section class="panel hidden" id="status" role="tabpanel" aria-labelledby="tabStatus" data-testid="workspace-status"></section>
     </aside>
 
-    <nav class="mobilebar" data-testid="mobile-nav" aria-label="Conversation views" data-i18n-aria="Conversation views">
+    <nav class="mobilebar" id="mobileBar" data-testid="mobile-nav" aria-label="Conversation views" data-i18n-aria="Conversation views">
       <button type="button" id="navChat" class="on" data-action="show-chat">
         <svg class="icon" aria-hidden="true"><use href="#icon-chat"/></svg>
         <span data-i18n="Chat">Chat</span>
@@ -106,6 +107,21 @@
         <span data-i18n="Files">Files</span>
       </button>
       <button type="button" id="navStatus" data-action="panel-status">
+        <svg class="icon" aria-hidden="true"><use href="#icon-status"/></svg>
+        <span data-i18n="Status">Status</span>
+      </button>
+    </nav>
+
+    <nav class="mobilebar hidden" id="projectBar" data-testid="project-mobile-nav" aria-label="Project views" data-i18n-aria="Project views">
+      <button type="button" id="navOverview" data-action="project-overview">
+        <svg class="icon" aria-hidden="true"><use href="#icon-overview"/></svg>
+        <span data-i18n="Overview">Overview</span>
+      </button>
+      <button type="button" id="navProjectFiles" data-action="panel-files">
+        <svg class="icon" aria-hidden="true"><use href="#icon-folder"/></svg>
+        <span data-i18n="Files">Files</span>
+      </button>
+      <button type="button" id="navProjectStatus" data-action="panel-status">
         <svg class="icon" aria-hidden="true"><use href="#icon-status"/></svg>
         <span data-i18n="Status">Status</span>
       </button>
@@ -240,6 +256,21 @@
       <div class="preview-fallback hidden" data-preview-fallback></div>
     </div>
     <p class="muted spaced" data-i18n="Local version history is saved automatically.">Local version history is saved automatically.</p>
+    </div>
+  </template>
+
+  <!-- The project's own Status: the folder's times; Git and automations follow. -->
+  <template id="tpl-project-folder">
+    <div class="statusbox">
+      <h4 data-i18n="Folder">Folder</h4>
+      <div class="statusitem">
+        <div><strong data-i18n="Created">Created</strong></div>
+        <span class="time" data-i18n="21 Dec 2026, 10:39">21 Dec 2026, 10:39</span>
+      </div>
+      <div class="statusitem">
+        <div><strong data-i18n="Updated">Updated</strong></div>
+        <span class="time" data-i18n="26 Dec 2026, 16:02">26 Dec 2026, 16:02</span>
+      </div>
     </div>
   </template>
 

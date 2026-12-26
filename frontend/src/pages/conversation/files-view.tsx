@@ -10,7 +10,6 @@
 import type { FileEntry } from "@desk/contract";
 import { Button, Loader, Modal, TextInput } from "@mantine/core";
 import { Component, type FormEvent, type ReactNode, type RefObject, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import {
   deskApi,
@@ -24,26 +23,22 @@ import { useFiles } from "../../hooks/use-files";
 import { useTranslation } from "../../hooks/use-language";
 import { useAppDispatch, useAppSelector } from "../../store";
 import { sessionExpired } from "../../store/session";
-import { newChatPreviewChanged } from "../../store/ui-slice";
 import files from "../../styles/files.module.css";
 import { type EntryNameProblem, validateEntryName } from "../../utils/file-name";
 import { uploadTouchesOpenPath } from "../../utils/open-path";
-import { filesPath, previewPath as previewHref } from "../../utils/path";
 import { PreviewView } from "./preview-view";
 
 export interface FilesViewProps {
   projectId: string;
-  // `null` in New Chat: the preview opens in local state, not in the URL.
-  chatId: string | null;
   // The project-relative path of the open preview, when one is open.
   openPath: string | null;
-  onBack: () => void;
+  onOpen: (path: string) => void;
+  onPathChanged: (next: string | null) => void;
 }
 
-export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProps) {
+export function FilesView({ projectId, openPath, onOpen, onPathChanged }: FilesViewProps) {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const navigate = useNavigate();
   const token = useAppSelector((state) => state.auth.token);
   const projects = useProjectsQuery();
   useFiles(projectId);
@@ -74,21 +69,14 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
   }`;
 
   const openFile = (entry: FileEntry) => {
-    if (chatId !== null) navigate(previewHref(projectId, chatId, entry.path));
-    else dispatch(newChatPreviewChanged({ projectId, path: entry.path }));
+    onOpen(entry.path);
   };
 
   // Keeps the preview in step with the listing after a delete or a rename in
-  // the tree: the path closes (or follows the rename) in the URL, or in the
-  // New Chat state when no session exists.
+  // the tree: the path closes (or follows the rename) in the route or state
+  // the caller owns.
   const changePreviewPath = (next: string | null) => {
-    if (chatId !== null) {
-      navigate(next === null ? filesPath(projectId, chatId) : previewHref(projectId, chatId, next));
-    } else if (next === null) {
-      dispatch(newChatPreviewChanged(null));
-    } else {
-      dispatch(newChatPreviewChanged({ projectId, path: next }));
-    }
+    onPathChanged(next);
   };
 
   const uploadPicked = async (picked: FileList | null) => {
@@ -185,7 +173,7 @@ export function FilesView({ projectId, chatId, openPath, onBack }: FilesViewProp
             projectId={projectId}
             path={openPath}
             uploadVersion={uploadVersion}
-            onBack={onBack}
+            onBack={() => onPathChanged(null)}
           />
         </>
       ) : null}

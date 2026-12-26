@@ -71,6 +71,7 @@ export function AppHeader({ route }: { route: AppRoute }) {
   const project = projects.data?.projects.find((candidate) => candidate.id === projectId);
 
   const isConversation = route.kind === "conversation" || route.kind === "new-chat";
+  const hasPanel = isConversation || route.kind === "project";
 
   let crumb: string | null = null;
   let heading: ReactNode = "OpenCode Desk";
@@ -134,7 +135,7 @@ export function AppHeader({ route }: { route: AppRoute }) {
       {isConversation ? <ConnectionBadge state={live.state} /> : null}
       {isConversation ? <ServerStateBadge /> : null}
 
-      {isConversation && !sidePanelOpen ? (
+      {hasPanel && !sidePanelOpen ? (
         <ActionIcon
           className={headerStyles.desktopOnly}
           aria-label={t("Expand panel")}

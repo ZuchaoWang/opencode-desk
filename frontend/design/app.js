@@ -158,6 +158,13 @@
     'Stop': '停止',
     'Back to files': '返回文件',
     'Conversation views': '对话视图',
+    'Project views': '项目视图',
+    'Overview': '概览',
+    'Folder': '文件夹',
+    'Created': '创建时间',
+    'Updated': '更新时间',
+    '21 Dec 2026, 10:39': '2026年12月21日 10:39',
+    '26 Dec 2026, 16:02': '2026年12月26日 16:02',
     'Previous slide': '上一页',
     'Next slide': '下一页',
     'Previous page': '上一页',
@@ -244,12 +251,19 @@
   const t = (key) => (lang === 'zh' ? ZH[key] ?? key : key);
   const uniqueId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   const projectPath = (project) => `/projects/${project.id}`;
+  const projectFilesPath = (project) => `${projectPath(project)}/files`;
+  const projectStatusPath = (project) => `${projectPath(project)}/status`;
+  const projectPreviewPath = (project, path) =>
+    `${projectFilesPath(project)}/${path.split('/').map(encodeURIComponent).join('/')}`;
   const chatPath = (project, chat) => `${projectPath(project)}/chats/${chat.id}`;
   const filesPath = (project, chat) => `${chatPath(project, chat)}/files`;
   const statusPath = (project, chat) => `${chatPath(project, chat)}/status`;
   const previewPath = (project, chat, path) =>
     `${filesPath(project, chat)}/${path.split('/').map(encodeURIComponent).join('/')}`;
   const findProject = (id) => projects.find((project) => project.id === id) ?? null;
+  const PROJECT_PAGE_KINDS = ['project', 'project-files', 'project-status', 'project-preview'];
+  const isProjectPageKind = (kind) => PROJECT_PAGE_KINDS.includes(kind);
+  const isProjectPage = () => isProjectPageKind(view.kind);
 
   function el(tag, className, text) {
     const node = document.createElement(tag);
@@ -405,6 +419,18 @@
         }
       }
       if (parts.length === 2) return { kind: 'project', project };
+      if (parts[2] === 'files') {
+        if (parts.length === 3) return { kind: 'project-files', project };
+        const path = parts.slice(3).map((part) => {
+          try {
+            return decodeURIComponent(part);
+          } catch {
+            return part;
+          }
+        }).join('/');
+        if (path) return { kind: 'project-preview', project, path };
+      }
+      if (parts[2] === 'status' && parts.length === 3) return { kind: 'project-status', project };
     }
 
     return null;
@@ -418,7 +444,7 @@
 
     for (const project of projects) {
       const row = el('div', 'project');
-      if (view.project === project && view.kind === 'project') row.classList.add('active');
+      if (view.project === project && isProjectPage()) row.classList.add('active');
 
       const toggle = el('button', 'project-toggle', project.expanded ? '⌄' : '›');
       toggle.type = 'button';
@@ -661,7 +687,7 @@
       page = 1;
       const pageNode = files.querySelector('[data-page]');
       if (pageNode) pageNode.textContent = pageLabel();
-      if (view.kind === 'preview') openFile(view.path);
+      if (view.kind === 'preview' || view.kind === 'project-preview') openFile(view.path);
       return;
     }
 
@@ -795,6 +821,12 @@
     status.replaceChildren();
     if (!view.project) return;
 
+    if (isProjectPage()) {
+      status.append(template('tpl-project-folder'), gitSection(), automationsSection());
+      applyLanguage(status);
+      return;
+    }
+
     const chat = view.chat;
     const sample = Boolean(chat?.sample);
     if (chat) {
@@ -839,7 +871,12 @@
   function renderWorkspace() {
     renderFiles();
     renderStatus();
-    setPanel(view.kind === 'status' ? 'status' : 'files');
+    const onStatus = view.kind === 'status' || view.kind === 'project-status';
+    setPanel(onStatus ? 'status' : 'files');
+    const viewsLabel = isProjectPage() ? 'Project views' : 'Conversation views';
+    const tablist = $('#workspace .tabs');
+    tablist.dataset.i18nAria = viewsLabel;
+    tablist.setAttribute('aria-label', t(viewsLabel));
     $('#workspace').classList.toggle('hidden', view.kind === 'home' || view.kind === 'login');
   }
 
@@ -864,7 +901,9 @@
   }
 
   function showFiles(afterBack = false) {
-    if (inConversation()) {
+    if (isProjectPage()) {
+      go(projectFilesPath(view.project));
+    } else if (inConversation()) {
       go(filesPath(view.project, view.chat));
     } else if (view.kind === 'draft') {
       // On New Chat an opened file stays open while the panel is left and
@@ -875,7 +914,9 @@
   }
 
   function showStatus() {
-    if (inConversation()) {
+    if (isProjectPage()) {
+      go(projectStatusPath(view.project));
+    } else if (inConversation()) {
       go(statusPath(view.project, view.chat));
     } else if (view.kind === 'draft') {
       renderStatus();
@@ -900,7 +941,7 @@
     } else if (view.kind === 'login') {
       page.append(template('tpl-login'));
       wireLogin(page);
-    } else if (view.kind === 'project') {
+    } else if (isProjectPage()) {
       page.append(template('tpl-project'));
       renderProjectPage(page);
     }
@@ -1114,6 +1155,7 @@
     settings: () => go('/settings'),
     logout: () => go('/login'),
     'new-chat': () => view.project && go(`${projectPath(view.project)}/new-chat`),
+    'project-overview': () => view.project && go(projectPath(view.project)),
     'show-chat': showChat,
     'panel-files': () => showFiles(),
     'close-preview': () => showFiles(true),
@@ -1149,6 +1191,10 @@
     if (view.kind === 'draft') {
       setMobileView('files');
       openFile(path);
+      return;
+    }
+    if (isProjectPage()) {
+      go(projectPreviewPath(view.project, path));
       return;
     }
     go(previewPath(view.project, view.chat, path));
@@ -1313,7 +1359,9 @@
 
     const routeKey = route.chat
       ? `${route.project.id}:${route.chat.id}`
-      : `${route.kind}:${route.project?.id ?? ''}`;
+      : isProjectPageKind(route.kind)
+        ? `project:${route.project.id}`
+        : `${route.kind}:${route.project?.id ?? ''}`;
     if (lastRouteKey !== null && routeKey !== lastRouteKey) {
       $('#status').scrollTop = 0;
       clearDraft();
@@ -1327,13 +1375,22 @@
 
     view = route;
     const app = $('#app');
+    const projectPage = isProjectPageKind(route.kind);
     app.classList.toggle('home-view', route.kind === 'home');
-    app.classList.toggle('page-mode', ['home', 'project', 'new-project', 'settings'].includes(route.kind));
+    app.classList.toggle('page-mode', ['home', 'new-project', 'settings'].includes(route.kind));
+    app.classList.toggle('project-mode', projectPage);
     app.classList.toggle('login-mode', route.kind === 'login');
-    app.classList.toggle('show-right', ['files', 'status', 'preview'].includes(route.kind));
+    app.classList.toggle('show-right', [
+      'files', 'status', 'preview', 'project-files', 'project-status', 'project-preview',
+    ].includes(route.kind));
+    $('#mobileBar').classList.toggle('hidden', projectPage);
+    $('#projectBar').classList.toggle('hidden', !projectPage);
     $('#navChat').classList.toggle('on', route.kind === 'chat');
     $('#navFiles').classList.toggle('on', route.kind === 'files' || route.kind === 'preview');
     $('#navStatus').classList.toggle('on', route.kind === 'status');
+    $('#navOverview').classList.toggle('on', route.kind === 'project');
+    $('#navProjectFiles').classList.toggle('on', route.kind === 'project-files' || route.kind === 'project-preview');
+    $('#navProjectStatus').classList.toggle('on', route.kind === 'project-status');
 
     applyLanguage(document);
     renderSidebar();

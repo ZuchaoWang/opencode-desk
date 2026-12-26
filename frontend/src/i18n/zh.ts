@@ -31,6 +31,8 @@ export const zh: Record<MessageKey, string> = {
   "Server unavailable": "服务器不可用",
   "Connection state": "连接状态",
   "Conversation views": "对话视图",
+  "Project views": "项目视图",
+  Overview: "概览",
   "Collapse panel": "收起面板",
   "Expand panel": "展开面板",
   "Collapse sidebar": "收起侧边栏",
@@ -152,6 +154,11 @@ export const zh: Record<MessageKey, string> = {
   "Page {current} of {total}": "第 {current} / {total} 页",
 
   // project status
+  Folder: "文件夹",
+  Created: "创建时间",
+  Updated: "更新时间",
+  "Not available": "不可用",
+  "Folder times are unavailable": "无法读取文件夹时间",
   "Git repository": "Git 仓库",
   "No Git repository": "没有 Git 仓库",
   "Git information is unavailable": "无法读取 Git 信息",

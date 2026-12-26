@@ -7,6 +7,21 @@ export function projectPath(projectId: string): string {
   return `/projects/${encode(projectId)}`;
 }
 
+export function projectFilesPath(projectId: string): string {
+  return `${projectPath(projectId)}/files`;
+}
+
+export function projectStatusPath(projectId: string): string {
+  return `${projectPath(projectId)}/status`;
+}
+
+// A project-relative path keeps its separators; every filename segment is
+// percent-encoded, as on a conversation's preview route.
+export function projectPreviewPath(projectId: string, relativePath: string): string {
+  const encoded = relativePath.split("/").map(encode).join("/");
+  return `${projectFilesPath(projectId)}/${encoded}`;
+}
+
 export function newChatPath(projectId: string): string {
   return `${projectPath(projectId)}/new-chat`;
 }
@@ -55,7 +70,12 @@ export type AppRoute =
   | { kind: "login" }
   | { kind: "new-project" }
   | { kind: "settings" }
-  | { kind: "project"; projectId: string }
+  | {
+      kind: "project";
+      projectId: string;
+      panel: "overview" | "files" | "status" | "preview";
+      previewPath: string | null;
+    }
   | { kind: "new-chat"; projectId: string }
   | {
       kind: "conversation";
@@ -84,7 +104,27 @@ export function parseAppRoute(pathname: string): AppRoute {
 
   const projectId = decode(second);
   if (projectId === null) return { kind: "unknown" };
-  if (third === undefined) return { kind: "project", projectId };
+  if (third === undefined) {
+    return { kind: "project", projectId, panel: "overview", previewPath: null };
+  }
+
+  if (third === "status") {
+    if (parts.length !== 3) return { kind: "unknown" };
+    return { kind: "project", projectId, panel: "status", previewPath: null };
+  }
+
+  if (third === "files") {
+    const pathSegments = parts.slice(3);
+    if (pathSegments.length === 0) {
+      return { kind: "project", projectId, panel: "files", previewPath: null };
+    }
+    return {
+      kind: "project",
+      projectId,
+      panel: "preview",
+      previewPath: parseRelativePath(pathSegments).join("/"),
+    };
+  }
 
   if (third === "new-chat" && rest.length === 0) {
     return { kind: "new-chat", projectId };

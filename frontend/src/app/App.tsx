@@ -111,14 +111,25 @@ function Layout() {
     dispatch(newChatPreviewChanged(null));
   }, [dispatch, newChatPage]);
 
-  const isConversation = route.kind === "conversation" || route.kind === "new-chat";
+  const hasPanel =
+    route.kind === "conversation" || route.kind === "new-chat" || route.kind === "project";
+  // Only a route that actually renders a panel may hide the content on a
+  // phone; a leftover New Chat panel must not blank another page.
   const mobilePanelOpen =
-    route.kind === "conversation" ? route.panel !== "chat" : mobilePanel !== "chat";
+    route.kind === "conversation"
+      ? route.panel !== "chat"
+      : route.kind === "project"
+        ? route.panel !== "overview"
+        : route.kind === "new-chat"
+          ? mobilePanel !== "chat"
+          : false;
   // The URL names an open panel for Files, Status, and Preview routes even when
   // the desktop panel was collapsed; desktop CSS hides it in that case. On
   // mobile the bottom navigation switches through `data-mobile-panel`.
-  const routePanelOpen = route.kind === "conversation" && route.panel !== "chat";
-  const panelVisible = isConversation && (sidePanelOpen || routePanelOpen);
+  const routePanelOpen =
+    (route.kind === "conversation" && route.panel !== "chat") ||
+    (route.kind === "project" && route.panel !== "overview");
+  const panelVisible = hasPanel && (sidePanelOpen || routePanelOpen);
   const style = {
     "--sidebar-width": `${sidebarWidth}px`,
     "--panel-width": `${panelWidth}px`,

@@ -17,17 +17,17 @@ Pages, navigation, and user-visible behavior. The [low-fidelity, interactive moc
 
 ### 2.1 Desktop
 
-Three panels when a conversation is active:
+Three panels when a conversation or a project page is active:
 
 | Panel | Purpose |
 |---|---|
 | Left | Project and conversation navigation |
-| Middle | Conversation and message input |
-| Right | Project files, previews, and conversation status |
+| Middle | Conversation and message input, or the project overview |
+| Right | Project files, previews, and status |
 
-The sidebar stays available on signed-in pages. Home, Project Overview, New Project, and Settings use a single content area beside it.
+The sidebar stays available on signed-in pages. Home, New Project, and Settings use a single content area beside it.
 
-The right panel holds two top-level tabs, Files and Status; it has no separate container title. Inside the Files tab, in a window at least 768 px wide and 560 px high, the panel's body does not scroll as a whole: the file browser fills the body and scrolls inside itself until a file is opened, and from then on the browser and the preview are two regions of equal height, divided by a line that runs from one edge of the panel to the other, and each region scrolls inside itself. In a narrower or shorter window without a preview the body scrolls the whole view, the project's name included, and a short list keeps the height of its rows. In such a window a preview replaces the browser, with a **Back** button, and takes the height it needs up to what the body has, so a PDF's page buttons stay in view without scrolling the panel. On a narrow screen the selected panel replaces the conversation body between the header and the bottom navigation. Side panels are collapsible and resizable.
+The right panel holds two top-level tabs, Files and Status; it has no separate container title. It belongs to the project: a conversation, New Chat, and the Project Overview show the same panel for the same project, and only Status differs, because the overview has no conversation to report (§4.8). Inside the Files tab, in a window at least 768 px wide and 560 px high, the panel's body does not scroll as a whole: the file browser fills the body and scrolls inside itself until a file is opened, and from then on the browser and the preview are two regions of equal height, divided by a line that runs from one edge of the panel to the other, and each region scrolls inside itself. In a narrower or shorter window without a preview the body scrolls the whole view, the project's name included, and a short list keeps the height of its rows. In such a window a preview replaces the browser, with a **Back** button, and takes the height it needs up to what the body has, so a PDF's page buttons stay in view without scrolling the panel. On a narrow screen the selected panel replaces the page's body between the header and the bottom navigation. Side panels are collapsible and resizable.
 
 ### 2.2 Mobile
 
@@ -37,18 +37,18 @@ The same pages and interaction logic, presented one panel at a time:
 |---|---|
 | Sidebar | Not an overlay drawer; its contents are the Home page |
 | Home | Project and conversation navigation, including Settings; no welcome text |
-| Project overview | Full-screen conversation list |
+| Project overview | Full-screen conversation list, or the selected panel between the header and bottom navigation |
 | New project | Full-screen form |
 | New chat | Full-screen chat |
 | Conversation | Full-screen chat |
-| Files | Conversation body between the header and bottom navigation |
-| Status | Conversation body between the header and bottom navigation |
-| Preview | Conversation body; header and bottom navigation stay |
+| Files | Page body between the header and bottom navigation |
+| Status | Page body between the header and bottom navigation |
+| Preview | Page body; header and bottom navigation stay |
 | Settings | Full-screen page, reached from Home |
 
-On mobile, the top-left button on a project page, New Project, Settings, New Chat, or a conversation returns to Home. Chat, Files, Status, and Preview keep the same conversation header and bottom navigation; only the content between them changes. Use Chat in the bottom navigation to return to the transcript. Preview has a back action to Files.
+On mobile, the top-left button on a project page, New Project, Settings, New Chat, or a conversation returns to Home. Chat, Files, Status, and Preview keep the same header and bottom navigation; only the content between them changes. Use Chat in the bottom navigation to return to the transcript. Preview has a back action to Files.
 
-While a conversation or New Chat is open, bottom navigation switches between Chat, Files, and Status. The mobile app can be installed from the browser; it needs a connection to load projects and conversations.
+While a conversation or New Chat is open, bottom navigation switches between Chat, Files, and Status. While a project page is open, it switches between Overview, Files, and Status, and Overview returns to the conversation list. The mobile app can be installed from the browser; it needs a connection to load projects and conversations.
 
 The page itself stays put. A drag that reaches the end of a view's scroll area does not move the header, the bottom navigation, or the page behind them, and does not start the browser's pull-to-refresh; only the view's own scroll area moves. In the installed app, pinch zoom is off, and double-tap does not zoom either; a browser tab keeps its zoom. The page keeps the panning it needs for its own scroll areas, and if a browser still magnifies the page (an ignored block, or the operating system's zoom), a one-finger drag pans the visual viewport, so a zoomed reader is not trapped.
 
@@ -61,19 +61,22 @@ The page itself stays put. A drag that reaches the end of a view's scroll area d
 | Login | `/login` | Login name and password |
 | Home | `/` | Project navigation; welcome message on a wide screen |
 | New Project | `/new-project` | Project name input |
-| Project Overview | `/projects/:projectId` | New Chat button and conversation list |
+| Project Overview | `/projects/:projectId` | New Chat button and conversation list, with the Files and Status panel on desktop |
 | New Chat | `/projects/:projectId/new-chat` | Unsaved conversation interface |
 | Conversation | `/projects/:projectId/chats/:chatId` | Conversation, with the Files and Status panel on desktop |
 | Files | `/projects/:projectId/chats/:chatId/files` | File browser; desktop panel, mobile middle view |
 | Status | `/projects/:projectId/chats/:chatId/status` | Conversation activity and agents, the project's Git repository and automations; desktop panel, mobile middle view |
 | File preview | `/projects/:projectId/chats/:chatId/files/:path` | One file, read-only; desktop panel, mobile middle view |
+| Project Files | `/projects/:projectId/files` | The project's file browser; desktop panel, mobile middle view |
+| Project Status | `/projects/:projectId/status` | The project folder's times, the project's Git repository and automations; desktop panel, mobile middle view |
+| Project file preview | `/projects/:projectId/files/:path` | One file of the project, read-only; desktop panel, mobile middle view |
 | Settings | `/settings` | Language selection and logout |
 
 Treat `:projectId` and `:chatId` as opaque navigation IDs. For `:path`, percent-encode each filename segment and join the segments with slashes. The backend still authorizes the project and validates the decoded file path.
 
 Browser Back, Forward, refresh, and direct URL entry all work. Routes are client-side and resolved under a hash prefix (`/#/projects/…`), so the app mounts under any URL prefix without server rewrite rules.
 
-A signed-out request for a protected page goes to Login first; after signing in, the app always opens Home, so the original destination is not resumed. Unknown or inaccessible project, conversation, and file IDs return to Home. The Files, Status, and File preview routes exist once a session exists; an unsaved New Chat shows the same views without a route (§4.5).
+A signed-out request for a protected page goes to Login first; after signing in, the app always opens Home, so the original destination is not resumed. Unknown or inaccessible project, conversation, and file IDs return to Home. The Files, Status, and File preview routes exist once a session exists; an unsaved New Chat shows the same views without a route (§4.5). The project page has its own three routes, which name no conversation.
 
 ### 3.2 Flow
 
@@ -89,6 +92,9 @@ flowchart TD
   conversation --> files["Files"]
   files --> preview["File preview"]
   conversation --> status["Conversation Status"]
+  project --> projectFiles["Project Files"]
+  projectFiles --> projectPreview["Project file preview"]
+  project --> projectStatus["Project Status"]
   home --> settings["Settings"]
   settings --> logout["Logout"]
 ```
@@ -120,6 +126,8 @@ No conversation is created automatically.
 ### 4.4 Project Overview
 
 The overview shows the project name, a **New Chat** button, and the conversation list. Search filters conversation titles within this project.
+
+The overview also carries the project's Files and Status panel: on desktop beside the conversation list, on mobile through the bottom navigation, which switches between Overview, Files, and Status. The panel has its own addresses, which name the project alone: `/projects/:projectId/files`, `/projects/:projectId/status`, and `/projects/:projectId/files/:path`. A file opened from the overview is previewed in the panel as on a conversation, and the overview's Status is the project's (§4.8).
 
 There is no composer and no chat welcome prompt here. Projects cannot be renamed in the initial release: the name is the folder name. Deletion is not offered, and the default project is permanent.
 
@@ -153,19 +161,19 @@ OpenCode titles a conversation from its first message. The interface does not of
 
 ### 4.7 Files
 
-A project-relative file browser for the open conversation's project. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation. Rows are compact: one row is at most 30 px high, with the name on one line cut off by an ellipsis and the size at its end, so the tree shows many files at once. Every row has a menu: rename and delete for a folder; rename, copy relative path, download, and delete for a file. Download returns the original file without opening its preview. In a window at least 768 px wide and 560 px high, a preview open below the tree takes half of the panel's body and the tree the other half, whatever the length of the tree; a line runs between the two regions from one edge of the panel to the other, and each region scrolls inside itself. Without a preview the tree fills the body and scrolls inside itself. In a narrower or shorter window — a phone in any orientation, a laptop window cut short — the preview replaces the tree, with a **Back** button, and never reaches past the bottom of the panel, so a PDF's page buttons stay in view without scrolling. In windows 560 to 699 px high the note under the preview is hidden. Without a preview in such a window the whole view scrolls in the panel, the project's name included, and a short list keeps the height of its rows. The lines that report an upload or a download stay at the top of the panel while the view scrolls, and the tree keeps its place when such a line appears or goes away: only while the project's name is in view does a line push the tree down under it. A download reports itself from the moment it starts: the file's row shows a spinner in its menu button while its bytes are fetched, and the line under the project's name carries one too.
+A project-relative file browser for the open page's project: a conversation's, New Chat's, or the Project Overview's. On desktop it is the right panel beside the page; on mobile it replaces the page's body between the header and the bottom navigation. Rows are compact: one row is at most 30 px high, with the name on one line cut off by an ellipsis and the size at its end, so the tree shows many files at once. Every row has a menu: rename and delete for a folder; rename, copy relative path, download, and delete for a file. Download returns the original file without opening its preview. In a window at least 768 px wide and 560 px high, a preview open below the tree takes half of the panel's body and the tree the other half, whatever the length of the tree; a line runs between the two regions from one edge of the panel to the other, and each region scrolls inside itself. Without a preview the tree fills the body and scrolls inside itself. In a narrower or shorter window — a phone in any orientation, a laptop window cut short — the preview replaces the tree, with a **Back** button, and never reaches past the bottom of the panel, so a PDF's page buttons stay in view without scrolling. In windows 560 to 699 px high the note under the preview is hidden. Without a preview in such a window the whole view scrolls in the panel, the project's name included, and a short list keeps the height of its rows. The lines that report an upload or a download stay at the top of the panel while the view scrolls, and the tree keeps its place when such a line appears or goes away: only while the project's name is in view does a line push the tree down under it. A download reports itself from the moment it starts: the file's row shows a spinner in its menu button while its bytes are fetched, and the line under the project's name carries one too.
 
 See [file operations](#71-files).
 
 ### 4.8 Status
 
-The execution view for the open conversation and the state of its project: the conversation's first and last activity, the project root's Git repository, the primary agent, its subagents, and the project's automations, in that order. The Git repository and Automations sections belong to the project, so they also show on New Chat, where there is no conversation and no Activity section. On desktop it is the right panel beside the conversation; on mobile it replaces the transcript between the header and the bottom navigation.
+The execution view for the open conversation and the state of its project: the conversation's first and last activity, the project root's Git repository, the primary agent, its subagents, and the project's automations, in that order. The Git repository and Automations sections belong to the project, so they also show on New Chat, where there is no conversation and no Activity section. On the Project Overview, where no conversation is open at all, Status shows the project alone: when the project folder was created and when it last changed, the project root's Git repository, and the project's automations, in that order, with no Activity, Primary agent, or Subagents section. On desktop it is the right panel beside the page; on mobile it replaces the page's body between the header and the bottom navigation.
 
 The contents are in §7.2.
 
 ### 4.9 File preview
 
-A read-only rendering of one file, opened from the file browser. On desktop, when the window is at least 768 px wide and 560 px high, it is the lower half of the right panel's body, below the file browser, with a line between the two regions. In a narrower or shorter window it replaces the file browser, with a **Back** button, and takes the height it needs up to what the panel has. In both layouts it scrolls inside itself. On mobile it replaces the transcript and keeps the header and bottom navigation. The preview shows no Copy path button and no Download button: the menu of a file's row copies the file's project-relative path and downloads the file itself (§4.7), and a download always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened. A plain-text file — including dotfiles such as `.gitignore` and `.env`, extensionless files such as `Dockerfile` and `Makefile`, and unknown extensions whose bytes are valid UTF-8 without a NUL byte — shows as plain text. A known binary file such as a `.zip`, an unsupported format, or bytes that fail the UTF-8 check shows "No preview available" and downloads from its row like any other file. A CSV or TSV renders as a table by default, with a **View as text** toggle in the preview header that toggles to **View as table**; that toggle is the preview's only button besides **Back** in the standalone layout. A video or audio file plays in the browser's own player, with the browser's controls; a file the browser cannot decode shows "This browser cannot play this file" and no player, and downloads from its row like any other file. A media preview is not interrupted when another file of the project changes. For a paged document, the page navigation — previous, page count, next — sticks to the bottom of the preview's scroll area, so the buttons stay in view at every scroll position and sit right under a page shorter than the preview.
+A read-only rendering of one file, opened from the file browser. On desktop, when the window is at least 768 px wide and 560 px high, it is the lower half of the right panel's body, below the file browser, with a line between the two regions. In a narrower or shorter window it replaces the file browser, with a **Back** button, and takes the height it needs up to what the panel has. In both layouts it scrolls inside itself. On mobile it replaces the page's body and keeps the header and bottom navigation. The preview shows no Copy path button and no Download button: the menu of a file's row copies the file's project-relative path and downloads the file itself (§4.7), and a download always returns the original file. The preview shows the file as it is now, so when an upload replaces the open file the preview shows the replacement without being reopened. A plain-text file — including dotfiles such as `.gitignore` and `.env`, extensionless files such as `Dockerfile` and `Makefile`, and unknown extensions whose bytes are valid UTF-8 without a NUL byte — shows as plain text. A known binary file such as a `.zip`, an unsupported format, or bytes that fail the UTF-8 check shows "No preview available" and downloads from its row like any other file. A CSV or TSV renders as a table by default, with a **View as text** toggle in the preview header that toggles to **View as table**; that toggle is the preview's only button besides **Back** in the standalone layout. A video or audio file plays in the browser's own player, with the browser's controls; a file the browser cannot decode shows "This browser cannot play this file" and no player, and downloads from its row like any other file. A media preview is not interrupted when another file of the project changes. For a paged document, the page navigation — previous, page count, next — sticks to the bottom of the preview's scroll area, so the buttons stay in view at every scroll position and sit right under a page shorter than the preview.
 
 See the [supported preview formats](#71-files).
 
@@ -256,11 +264,11 @@ The administrator seeds rules that let the agent read the user's workspace, incl
 
 ## 7. Files and Status
 
-Two top-level tabs: **Files** and **Status**. On desktop the panel sits beside the conversation, with no container title above the tabs. On mobile the selected panel replaces the conversation body between the header and the bottom navigation.
+Two top-level tabs: **Files** and **Status**. On desktop the panel sits beside the conversation or the project overview, with no container title above the tabs. On mobile the selected panel replaces the page's body between the header and the bottom navigation.
 
 ### 7.1 Files
 
-The browser follows the open conversation's project directory. The agent can read files in other projects, but the panel and its operations stay within the current one.
+The browser follows the open page's project directory. The agent can read files in other projects, but the panel and its operations stay within the current one.
 
 | Operation | Supported |
 |---|---|
@@ -281,13 +289,21 @@ Files are referenced by copying their project-relative path and pasting it into 
 
 ### 7.2 Status
 
-Five sections, in this order. Activity, Primary agent and Subagents belong to the open conversation. Git repository and Automations belong to the project, so they also show on New Chat, where there is no conversation.
+On a conversation, five sections, in this order:
 
 - **Activity:** when the conversation started and when it was last active, each as date and time in the browser's time zone. While a turn runs, the last activity follows what the page shows; when the turn ends, the time is OpenCode's.
 - **Git repository:** the repository at the project root, read-only.
 - **Primary agent:** state and elapsed time.
 - **Subagents:** description, state, duration.
 - **Automations:** the project's automations, read-only.
+
+Activity, Primary agent, and Subagents belong to the open conversation. Git repository and Automations belong to the project, so they also show on New Chat, where there is no conversation.
+
+On the Project Overview, where no conversation is open, three sections show, in this order:
+
+- **Folder:** when the project folder was created and when it last changed, each as date and time in the browser's time zone. Both are the folder's own times, read from the filesystem. Created is the folder's birth time; Updated moves when a file or folder is created, renamed, or removed directly in the project folder, and does not move when a file's contents change or when something changes inside a subfolder. A project copied from elsewhere therefore shows the day of the copy as its creation, not the day its files were made. While the times are being read the section says "Loading…"; where the filesystem records no birth time, Created says "Not available"; when the read fails, the section says "Folder times are unavailable".
+- **Git repository:** as above.
+- **Automations:** as above.
 
 ```text
 ACTIVITY
@@ -310,6 +326,18 @@ PRIMARY AGENT
 AUTOMATIONS · 2
 ● Active   Weekly summary          Every Monday at 09:00   7 Dec 2026, 09:00
 ○ Paused   Check the data folder   Every 30 minutes         —
+```
+
+On the Project Overview the same panel starts with the folder's times:
+
+```text
+FOLDER
+Created               21 Dec 2026, 10:39
+Updated               26 Dec 2026, 16:02
+
+GIT REPOSITORY
+Remote                origin  github.com/nemo/research
+…
 ```
 
 **Git repository.** It shows one row per remote, the one the branch tracks first: the remote's name and address, the address being a link only when it is a web address. Then the branch and its upstream branch; how far the branch is ahead of and behind the upstream as of the last fetch, since Desk never fetches; the uncommitted changes by kind, also before the first commit; and the latest commit with its short hash and time. A project root without a repository says "No Git repository"; a repository that cannot be read says "Git information is unavailable". There are no Git operations.

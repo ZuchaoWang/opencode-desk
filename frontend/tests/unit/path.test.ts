@@ -7,7 +7,10 @@ import {
   parseAppRoute,
   parseRelativePath,
   previewPath,
+  projectFilesPath,
   projectPath,
+  projectPreviewPath,
+  projectStatusPath,
   statusPath,
 } from "../../src/utils/path";
 
@@ -23,6 +26,13 @@ describe("project and conversation paths", () => {
     );
     expect(filesPath("p", "c")).toBe("/projects/p/chats/c/files");
     expect(statusPath("p", "c")).toBe("/projects/p/chats/c/status");
+  });
+
+  it("builds project panel paths from encoded segments", () => {
+    expect(projectFilesPath("Diabetes research")).toBe("/projects/Diabetes%20research/files");
+    expect(projectStatusPath("p")).toBe("/projects/p/status");
+    expect(projectPreviewPath("p", "a b/中.pdf")).toBe("/projects/p/files/a%20b/%E4%B8%AD.pdf");
+    expect(projectPreviewPath("p", "notes/today.md")).toBe("/projects/p/files/notes/today.md");
   });
 });
 
@@ -74,8 +84,32 @@ describe("parseAppRoute", () => {
     { path: "/settings", expected: { kind: "settings" } },
     {
       path: "/projects/Diabetes%20research",
-      expected: { kind: "project", projectId: "Diabetes research" },
+      expected: {
+        kind: "project",
+        projectId: "Diabetes research",
+        panel: "overview",
+        previewPath: null,
+      },
     },
+    {
+      path: "/projects/p/files",
+      expected: { kind: "project", projectId: "p", panel: "files", previewPath: null },
+    },
+    {
+      path: "/projects/p/status",
+      expected: { kind: "project", projectId: "p", panel: "status", previewPath: null },
+    },
+    {
+      path: "/projects/p/files/a%20b/report.pdf",
+      expected: {
+        kind: "project",
+        projectId: "p",
+        panel: "preview",
+        previewPath: "a b/report.pdf",
+      },
+    },
+    { path: "/projects/p/elsewhere", expected: { kind: "unknown" } },
+    { path: "/projects/p/status/extra", expected: { kind: "unknown" } },
     {
       path: "/projects/p/new-chat",
       expected: { kind: "new-chat", projectId: "p" },

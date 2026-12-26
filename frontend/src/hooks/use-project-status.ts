@@ -1,20 +1,32 @@
 import { useCallback, useEffect, useRef } from "react";
-import { useProjectAutomationsQuery, useProjectGitQuery } from "../api/deskApi";
+import {
+  useProjectAutomationsQuery,
+  useProjectGitQuery,
+  useProjectTimesQuery,
+} from "../api/deskApi";
 import { useAppSelector } from "../store";
 
-export function useProjectStatus(projectId: string) {
+// `withTimes` is for the project page's Status, the only view that shows the
+// folder's times; a conversation's Status does not read them.
+export function useProjectStatus(projectId: string, withTimes = false) {
   const git = useProjectGitQuery(projectId, { refetchOnMountOrArgChange: true });
+  const times = useProjectTimesQuery(projectId, {
+    refetchOnMountOrArgChange: true,
+    skip: !withTimes,
+  });
   const automations = useProjectAutomationsQuery(projectId, { refetchOnMountOrArgChange: true });
   const filesVersion = useAppSelector((state) => state.conversation.filesVersions[projectId] ?? 0);
   const turnEnds = useAppSelector((state) => state.conversation.turnEnds);
   const lastTurn = useRef(turnEnds);
   const lastFiles = useRef(filesVersion);
   const { refetch: refreshGit } = git;
+  const { refetch: refreshTimes } = times;
   const { refetch: refreshAutomations } = automations;
   const refresh = useCallback(() => {
     void refreshGit();
+    if (withTimes) void refreshTimes();
     void refreshAutomations();
-  }, [refreshGit, refreshAutomations]);
+  }, [refreshGit, refreshTimes, refreshAutomations, withTimes]);
 
   useEffect(() => {
     if (lastTurn.current === turnEnds) return;
@@ -38,5 +50,5 @@ export function useProjectStatus(projectId: string) {
     return () => clearInterval(timer);
   }, [refresh]);
 
-  return { git, automations };
+  return { git, automations, times };
 }

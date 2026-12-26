@@ -15,6 +15,7 @@ import {
   filesResponseSchema,
   filesUploadResponseSchema,
   projectGitResponseSchema,
+  projectTimesResponseSchema,
 } from "@desk/contract";
 import { type BaseQueryFn, createApi, type TagDescription } from "@reduxjs/toolkit/query/react";
 import type { z } from "zod";
@@ -22,6 +23,7 @@ import { clearStoredToken, sessionExpired } from "../store/session";
 import { ApiError, apiFetch } from "./client";
 
 type ProjectGitResponse = z.infer<typeof projectGitResponseSchema>;
+type ProjectTimesResponse = z.infer<typeof projectTimesResponseSchema>;
 type AutomationsResponse = z.infer<typeof automationsResponseSchema>;
 type ProjectsResponse = z.infer<typeof projectsResponseSchema>;
 type ConversationsResponse = z.infer<typeof conversationsResponseSchema>;
@@ -125,7 +127,7 @@ export async function uploadFiles(
 export const deskApi = createApi({
   reducerPath: "deskApi",
   baseQuery,
-  tagTypes: ["Project", "Conversation", "ConversationList", "File", "Git", "Automations"],
+  tagTypes: ["Project", "Conversation", "ConversationList", "File", "Git", "Automations", "Times"],
   endpoints: (build) => ({
     login: build.mutation<LoginResponse, { username: string; password: string }>({
       query: (credentials) => ({
@@ -152,6 +154,11 @@ export const deskApi = createApi({
       query: (projectId) => `projects/${encodeProject(projectId)}/git`,
       providesTags: (_result, _error, id) => [{ type: "Git", id }],
       transformResponse: (response) => projectGitResponseSchema.parse(response),
+    }),
+    projectTimes: build.query<ProjectTimesResponse, string>({
+      query: (projectId) => `projects/${encodeProject(projectId)}/times`,
+      providesTags: (_result, _error, id) => [{ type: "Times", id }],
+      transformResponse: (response) => projectTimesResponseSchema.parse(response),
     }),
     projectAutomations: build.query<AutomationsResponse, string>({
       query: (projectId) => `projects/${encodeProject(projectId)}/automations`,
@@ -247,6 +254,7 @@ export const {
   useProjectsQuery,
   useProjectQuery,
   useProjectGitQuery,
+  useProjectTimesQuery,
   useProjectAutomationsQuery,
   useCreateProjectMutation,
   useConversationsQuery,

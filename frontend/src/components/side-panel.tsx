@@ -12,10 +12,23 @@ import {
 } from "../store/ui-slice";
 import styles from "../styles/side-panel.module.css";
 import type { AppRoute } from "../utils/path";
-import { filesPath, statusPath } from "../utils/path";
+import {
+  filesPath,
+  previewPath,
+  projectFilesPath,
+  projectPreviewPath,
+  projectStatusPath,
+  statusPath,
+} from "../utils/path";
+import { ProjectStatusPanel } from "./status/project-status-panel";
 import { StatusPanel } from "./status-panel";
 
 function resolveTab(route: AppRoute, storedPanel: string): "files" | "status" {
+  if (route.kind === "project") {
+    if (route.panel === "status") return "status";
+    if (route.panel === "files" || route.panel === "preview") return "files";
+    return storedPanel === "status" ? "status" : "files";
+  }
   if (route.kind !== "conversation") return storedPanel === "status" ? "status" : "files";
   if (route.panel === "status") return "status";
   if (route.panel === "files" || route.panel === "preview") return "files";
@@ -33,43 +46,72 @@ export function SidePanel({ route }: { route: AppRoute }) {
   const newChatPreview = useAppSelector((state) => state.ui.newChatPreview);
 
   const activeTab = resolveTab(route, storedPanel);
+  const isConversation = route.kind === "conversation";
+  const isProject = route.kind === "project";
+  const isNewChat = route.kind === "new-chat";
+  const viewsLabel = isProject ? t("Project views") : t("Conversation views");
 
   const selectTab = (tab: "files" | "status") => {
     dispatch(sidePanelOpened(tab));
-    if (route.kind === "conversation") {
+    if (isConversation) {
       navigate(
         tab === "files"
           ? filesPath(route.projectId, route.chatId)
           : statusPath(route.projectId, route.chatId),
+      );
+    } else if (isProject) {
+      navigate(
+        tab === "files" ? projectFilesPath(route.projectId) : projectStatusPath(route.projectId),
       );
     } else {
       dispatch(mobilePanelChanged(tab));
     }
   };
 
-  const isConversation = route.kind === "conversation";
-  const isNewChat = route.kind === "new-chat";
-  // A preview is open: named by the route on a conversation, by the stored
-  // state in New Chat — but only the state that was opened on this very
-  // page's project, so an arrival at another project's New chat page finds
-  // none — where no preview route exists.
+  // A preview is open: named by the route on a conversation or a project, by
+  // the stored state in New Chat — but only the state that was opened on this
+  // very page's project, so an arrival at another project's New chat page
+  // finds none — where no preview route exists.
   const openPath =
     isConversation && route.panel === "preview"
       ? route.previewPath
-      : isNewChat
-        ? newChatPreview?.projectId === route.projectId
-          ? newChatPreview.path
-          : null
-        : null;
+      : isProject && route.panel === "preview"
+        ? route.previewPath
+        : isNewChat
+          ? newChatPreview?.projectId === route.projectId
+            ? newChatPreview.path
+            : null
+          : null;
 
-  const backToFiles = () => {
-    if (isConversation) navigate(filesPath(route.projectId, route.chatId));
-    else dispatch(newChatPreviewChanged(null));
+  const openFile = (path: string) => {
+    if (isConversation) navigate(previewPath(route.projectId, route.chatId, path));
+    else if (isProject) navigate(projectPreviewPath(route.projectId, path));
+    else if (isNewChat) dispatch(newChatPreviewChanged({ projectId: route.projectId, path }));
+  };
+
+  const changePath = (next: string | null) => {
+    if (isConversation) {
+      navigate(
+        next === null
+          ? filesPath(route.projectId, route.chatId)
+          : previewPath(route.projectId, route.chatId, next),
+      );
+    } else if (isProject) {
+      navigate(
+        next === null
+          ? projectFilesPath(route.projectId)
+          : projectPreviewPath(route.projectId, next),
+      );
+    } else if (isNewChat) {
+      dispatch(
+        newChatPreviewChanged(next === null ? null : { projectId: route.projectId, path: next }),
+      );
+    }
   };
 
   return (
-    <aside className={styles.panel} aria-label={t("Conversation views")}>
-      <div className={styles.tabs} role="tablist" aria-label={t("Conversation views")}>
+    <aside className={styles.panel} aria-label={viewsLabel}>
+      <div className={styles.tabs} role="tablist" aria-label={viewsLabel}>
         <button
           type="button"
           role="tab"
@@ -113,7 +155,7 @@ export function SidePanel({ route }: { route: AppRoute }) {
         aria-labelledby={activeTab === "files" ? "side-tab-files" : "side-tab-status"}
       >
         {activeTab === "files" ? (
-          isConversation || isNewChat ? (
+          isConversation || isNewChat || isProject ? (
             // Bound to the project the address names: keyed so a switch
             // between projects remounts the browser — the tree, its dialogs,
             // its upload state — instead of showing the project just left's
@@ -121,11 +163,13 @@ export function SidePanel({ route }: { route: AppRoute }) {
             <FilesView
               key={route.projectId}
               projectId={route.projectId}
-              chatId={isConversation ? route.chatId : null}
               openPath={openPath}
-              onBack={backToFiles}
+              onOpen={openFile}
+              onPathChanged={changePath}
             />
           ) : null
+        ) : isProject ? (
+          <ProjectStatusPanel key={route.projectId} projectId={route.projectId} />
         ) : isConversation || isNewChat ? (
           <StatusPanel
             key={route.projectId}

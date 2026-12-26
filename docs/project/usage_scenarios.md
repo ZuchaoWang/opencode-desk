@@ -108,3 +108,10 @@ If the connection drops during the first Send, Desk checks OpenCode. If OpenCode
 - **Goal:** Read the interface in Chinese without changing anything about the work.
 - **Action:** Settings, then Language, then 简体中文.
 - **Result:** Labels, buttons, and messages switch immediately and stay that way after a reload on that browser. Existing conversations, project names, and file names remain exactly as written; nothing on disk changes.
+
+## 16. Checking a project without opening a conversation
+
+- **Situation:** A user returns to a project after a week and wants to know what is in it and whether anything is still running on its own.
+- **Goal:** See the project's files, when it was created and last changed, its Git state, and its automations, without opening a conversation.
+- **Action:** Open the project page and use its Files and Status panel: beside the page on a wide screen, through the bottom navigation on a phone.
+- **Result:** Files lists the project's files with the same preview, upload, download, rename, and delete as inside a conversation, and a file opened from the page has an address of its own. Status shows when the project folder was created and when it last changed, what the project's Git repository looks like (branch, remote, uncommitted changes, latest commit), and which automations the project has and when they run next. It shows no agent: which agent runs, and for how long, belongs to a conversation's Status.

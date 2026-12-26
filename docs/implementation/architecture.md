@@ -55,7 +55,7 @@ The backend is responsible for:
 - **Live updates** — share upstream subscriptions across a user's browsers and forward only the events those browsers may see.
 - **Files** — list, upload, download, rename, delete, and preview entries inside the user's project directories, never the project root, refusing traversal and symlink escapes.
 - **Versioning** — serialize automatic Git commits within each project.
-- **Project status** — report the project root's Git repository (branch, upstream, remote, uncommitted changes, latest commit) and the project's automations for the Status view, both read-only.
+- **Project status** — report the project folder's created and updated times, the project root's Git repository (branch, upstream, remote, uncommitted changes, latest commit) and the project's automations for the Status view, all read-only.
 - **Sessions** — issue and validate a signed session token with a fixed 30-day lifetime; keep no server-side session store and no user preferences.
 - **Routing** — map each user to that user's server port and authenticate with that server's control password. It does not start, stop, or supervise the servers.
 - **Health** — check each server endpoint and report connection state; process lifecycle belongs to the container supervisor.

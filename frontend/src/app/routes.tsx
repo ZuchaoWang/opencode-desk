@@ -52,6 +52,9 @@ export function AppRoutes() {
         <Route path="/" element={<HomePage />} />
         <Route path="/new-project" element={<NewProjectPage />} />
         <Route path="/projects/:projectId" element={<ProjectPage />} />
+        <Route path="/projects/:projectId/files" element={<ProjectPage />} />
+        <Route path="/projects/:projectId/status" element={<ProjectPage />} />
+        <Route path="/projects/:projectId/files/*" element={<ProjectPage />} />
         <Route path="/projects/:projectId/new-chat" element={<NewChatPage />} />
         <Route path="/projects/:projectId/chats/:chatId" element={<ConversationPage />} />
         <Route path="/projects/:projectId/chats/:chatId/files" element={<ConversationPage />} />
