@@ -1,12 +1,15 @@
 // The read-only preview of one file. The kind from the extension decides where
 // the bytes come from: `pdf` and `office` from the preview route (PDF or a
-// conversion), the other supported kinds from the raw route. Every fetch
-// carries the bearer token, so images, video and audio use object URLs; they are
-// revoked when the path changes or the component unmounts. A name without a
-// preview kind shows "No preview available" without a fetch. A 404 means the
-// open path is gone and shows the not-found sentence. The preview has no
-// buttons of its own: the menu of its row (file-tree.tsx) copies the file's
-// path and downloads the file itself.
+// conversion), the other supported kinds from the raw route. Unknown names —
+// including dotfiles and extensionless files — are fetched raw and rendered as
+// text when they decode as UTF-8 without a NUL byte, or show no preview.
+// Every fetch carries the bearer token, so images, video and audio use object
+// URLs; they are revoked when the path changes or the component unmounts. A
+// name known to be binary shows "No preview available" without a fetch. A 404
+// means the open path is gone and shows the not-found sentence. The preview
+// has no buttons of its own except a CSV's View as text / View as table
+// toggle: the menu of its row (file-tree.tsx) copies the file's path and
+// downloads the file itself.
 import { ActionIcon, Loader } from "@mantine/core";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -22,6 +25,7 @@ import {
   previewKindUsesPreviewUrl,
   previewKindUsesRawUrl,
 } from "../utils/preview-kind";
+import { decodePreviewText } from "../utils/preview-text";
 import { CsvTable } from "./csv-table";
 import { Markdown } from "./markdown";
 import { PdfDocument } from "./pdf-document";
@@ -70,6 +74,10 @@ export function FilePreview({
   // (rename, navigation), the old bytes are gone from that same render — they
   // never stay on screen under a path they were not fetched for.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  // The CSV path whose preview is showing raw text instead of the table; a
+  // new path starts back on the table.
+  const [csvAsTextFor, setCsvAsTextFor] = useState<string | null>(null);
+  const csvAsText = csvAsTextFor === path;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: filesVersion and uploadVersion are refetch triggers (a files.changed event, an upload that wrote the open path), not values the effect reads
   useEffect(() => {
@@ -84,6 +92,16 @@ export function FilePreview({
         return;
       }
       try {
+        if (kind === "auto") {
+          const blob = await apiFetchBlob(rawUrl(projectId, path), { token });
+          const text = decodePreviewText(await blob.arrayBuffer());
+          if (detached) return;
+          setLoadedFor(path);
+          setLoaded(
+            text === null ? { status: "unavailable" } : { status: "ready", kind: "text", text },
+          );
+          return;
+        }
         if (previewKindUsesPreviewUrl(kind)) {
           const blob = await apiFetchBlob(previewUrl(projectId, path), { token });
           const data = await blob.arrayBuffer();
@@ -132,11 +150,11 @@ export function FilePreview({
     };
   }, [dispatch, kind, path, projectId, filesVersion, uploadVersion, token]);
 
-  // The state this render shows: for a name without a preview kind, no
-  // preview — decided from the name alone, on the first render of the path.
-  // Otherwise the loaded state only for the path it was fetched for, the
-  // loading state the moment the path differs — so a path change clears the
-  // old content in the same render that names the new path.
+  // The state this render shows: a known-unpreviewable name shows the
+  // sentence from the first render, while any other kind shows the loaded
+  // state only for the path it was fetched for and loading the moment the
+  // path differs — so a path change clears the old content in the same
+  // render that names the new path.
   const current: Loaded =
     kind === "none"
       ? { status: "unavailable" }
@@ -185,7 +203,9 @@ export function FilePreview({
       </div>
     );
   } else if (current.kind === "csv") {
-    body = (
+    body = csvAsText ? (
+      <pre className={styles.previewText}>{current.text}</pre>
+    ) : (
       <CsvTable text={current.text} separator={name.toLowerCase().endsWith(".tsv") ? "\t" : ","} />
     );
   } else {
@@ -204,6 +224,15 @@ export function FilePreview({
           <IconArrowLeft size={16} />
         </ActionIcon>
         <span className={styles.previewName}>{name}</span>
+        {kind === "csv" && current.status === "ready" && current.kind === "csv" ? (
+          <button
+            type="button"
+            className={styles.previewToggle}
+            onClick={() => setCsvAsTextFor(csvAsText ? null : path)}
+          >
+            {csvAsText ? t("View as table") : t("View as text")}
+          </button>
+        ) : null}
       </div>
       <div className={styles.previewBody}>{body}</div>
     </div>

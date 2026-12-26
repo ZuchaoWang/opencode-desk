@@ -143,6 +143,8 @@ export const zh: Record<MessageKey, string> = {
   "Copy relative path": "复制相对路径",
   "Could not load the files. Try again.": "无法加载文件，请重试。",
   "No preview available": "暂无预览",
+  "View as text": "以文本查看",
+  "View as table": "以表格查看",
   "This browser cannot play this file": "此浏览器无法播放此文件",
   "This file cannot be previewed": "无法预览此文件",
   "Previous page": "上一页",

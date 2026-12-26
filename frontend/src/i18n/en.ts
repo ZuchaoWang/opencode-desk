@@ -148,6 +148,8 @@ export const en = {
   "Copy relative path": "Copy relative path",
   "Could not load the files. Try again.": "Could not load the files. Try again.",
   "No preview available": "No preview available",
+  "View as text": "View as text",
+  "View as table": "View as table",
   "This browser cannot play this file": "This browser cannot play this file",
   "This file cannot be previewed": "This file cannot be previewed",
   "Previous page": "Previous page",

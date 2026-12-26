@@ -6,10 +6,10 @@ import {
 } from "../../src/utils/preview-kind";
 
 describe("previewKindFor", () => {
-  it("matches the server's pdf table exactly", () => {
+  it("recognizes PDFs regardless of case", () => {
     expect(previewKindFor("report.pdf")).toBe("pdf");
     expect(previewKindFor("REPORT.PDF")).toBe("pdf");
-    expect(previewKindFor("report.pdfx")).toBe("none");
+    expect(previewKindFor("report.pdfx")).toBe("auto");
   });
 
   it("matches the server's office table exactly", () => {
@@ -68,11 +68,24 @@ describe("previewKindFor", () => {
     }
   });
 
-  it("answers none for missing and unknown extensions", () => {
-    expect(previewKindFor("Makefile")).toBe("none");
+  it("uses auto for extensionless names, dotfiles, and unknown extensions", () => {
+    for (const name of [
+      "Makefile",
+      "Dockerfile",
+      ".gitignore",
+      ".env",
+      ".hidden",
+      "script.py",
+      "report.pdfx",
+    ]) {
+      expect(previewKindFor(name)).toBe("auto");
+    }
+  });
+
+  it("answers none for known binary formats", () => {
     expect(previewKindFor("archive.zip")).toBe("none");
     expect(previewKindFor("data.bin")).toBe("none");
-    expect(previewKindFor(".hidden")).toBe("none");
+    expect(previewKindFor("bundle.tar.gz")).toBe("none");
   });
 });
 
@@ -80,13 +93,22 @@ describe("which kinds use which url", () => {
   it("sends pdf and office to the preview url", () => {
     expect(previewKindUsesPreviewUrl("pdf")).toBe(true);
     expect(previewKindUsesPreviewUrl("office")).toBe(true);
-    for (const kind of ["markdown", "image", "video", "audio", "csv", "text", "none"] as const) {
+    for (const kind of [
+      "markdown",
+      "image",
+      "video",
+      "audio",
+      "csv",
+      "text",
+      "auto",
+      "none",
+    ] as const) {
       expect(previewKindUsesPreviewUrl(kind)).toBe(false);
     }
   });
 
   it("sends browser-rendered kinds to the raw url", () => {
-    for (const kind of ["markdown", "image", "video", "audio", "csv", "text"] as const) {
+    for (const kind of ["markdown", "image", "video", "audio", "csv", "text", "auto"] as const) {
       expect(previewKindUsesRawUrl(kind)).toBe(true);
     }
     for (const kind of ["pdf", "office", "none"] as const) {

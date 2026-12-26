@@ -134,7 +134,9 @@ What a snapshot does not record, and the limits it enforces:
 
 ### 4.4 Previews
 
-The backend authorizes preview requests against the source project. It converts Office documents to PDF and caches the result by user, project, and file. A change in source modification time or size invalidates the cached conversion, and a file-change event refreshes an open preview. Supported files that need no conversion render in the browser. Downloads return the original file.
+The backend authorizes preview requests against the source project. It converts Office documents to PDF and caches the result by user, project, and file. A change in source modification time or size invalidates the cached conversion, and a file-change event refreshes an open preview. PDFs, Markdown, images, video, audio, CSV, and plain text render in the browser from the returned bytes; downloads return the original file.
+
+Plain text covers the named text extensions and any other file — including dotfiles such as `.gitignore` and `.env`, extensionless names such as `Dockerfile` and `Makefile`, and unknown extensions — whose raw bytes are valid UTF-8 with no NUL byte. Known binary formats (archives, executables, and unsupported Office formats) and files that fail that check show "No preview available". A CSV or TSV renders as a table by default, with a toggle in the preview header to view its raw text and back.
 
 Video and audio files are fetched whole, as images are, and played by the browser's own player; a file the browser cannot decode shows a sentence instead and is downloaded from its row like any other file. An open media preview is not fetched again when another file of the project changes, so an agent's writes do not interrupt playback; it is fetched again when its own file changes or is replaced by an upload.
 

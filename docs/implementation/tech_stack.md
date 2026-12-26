@@ -43,7 +43,7 @@ No ORM, no database driver, and no queue library: the architecture has none of t
 | Choice | Why |
 |---|---|
 | LibreOffice (headless) | Converts Word, PowerPoint, and Excel to PDF for preview; the same binary handles the three formats users actually produce. |
-| Client-side rendering | pdf.js for PDFs, including converted Office files. The browser also renders Markdown, images, CSV tables, and plain text directly. |
+| Client-side rendering | pdf.js for PDFs, including converted Office files. The browser also renders Markdown, images, CSV tables and their raw-text view, and plain text — including valid UTF-8 extensionless, dotfile, and unknown-extension files. |
 
 Previews are read-only by design, so a converter that produces a faithful PDF is sufficient; no round-trip editing is needed.
 

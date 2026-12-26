@@ -105,6 +105,20 @@ test.describe("the file preview", () => {
       .toBeGreaterThan(0);
   });
 
+  test("a csv can be viewed as plain text and back as a table", async ({ page }) => {
+    const env = await deskEnv();
+    await openFile(page, env.files.csv);
+    const toggle = page.getByRole("button", { name: "View as text" });
+    await expect(page.locator("table")).toBeVisible();
+    await toggle.click();
+    await expect(page.locator("table")).toHaveCount(0);
+    const body = page.locator('[class*="previewBody"]');
+    await expect(body.locator("pre")).toContainText("site,visit,subject");
+    await page.getByRole("button", { name: "View as table" }).click();
+    await expect(page.locator("table")).toBeVisible();
+    await expect(body.locator("pre")).toHaveCount(0);
+  });
+
   test("a multi-page pdf renders and its page navigation works", async ({ page }) => {
     const env = await deskEnv();
     await openFile(page, env.files.pdf);
@@ -723,10 +737,11 @@ test.describe("media previews", () => {
 });
 
 // A project of this spec's own, so no fixture project's file set is touched:
-// the names without a preview kind are written into its workspace directory
-// before any page reads the listing, and nothing needs restoring.
-test.describe("a file that has no preview kind", () => {
-  test("shows no preview, not an endless wait", async ({ page }) => {
+// the extensionless, dotfile, unknown-extension, and binary names are written
+// into its workspace directory before any page reads the listing, and nothing
+// needs restoring.
+test.describe("text and binary files without a known preview extension", () => {
+  test("shows text for UTF-8 files and no preview for binary ones", async ({ page }) => {
     const env = await deskEnv();
     const project = "Kind checks";
     const created = await page.request.post(`${env.baseUrl}api/projects`, {
@@ -739,7 +754,9 @@ test.describe("a file that has no preview kind", () => {
     const dir = env.dirOf("demo", project);
     await writeFile(join(dir, "first.md"), "The body of the first file.\n", "utf8");
     await writeFile(join(dir, "Dockerfile"), "FROM scratch\n", "utf8");
-    await writeFile(join(dir, "archive.zip"), "not an archive\n", "utf8");
+    await writeFile(join(dir, ".gitignore"), "node_modules/\n", "utf8");
+    await writeFile(join(dir, "settings.cfg"), "mode=fast\n", "utf8");
+    await writeFile(join(dir, "archive.zip"), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]));
 
     await login(page, env);
     // The New chat page's panel holds the file browser; the preview opens
@@ -750,40 +767,44 @@ test.describe("a file that has no preview kind", () => {
 
     const box = page.locator('[class*="previewBox"]');
     const name = box.locator('[class*="previewName"]');
+    const body = box.locator('[class*="previewBody"]');
     const bodyLoader = box.locator('[class*="previewBody"] [class*="loader"]');
 
-    // A direct visit to a file that has no preview kind: the sentence at
-    // once, no loader left in the body, and its row's menu returns the
-    // original.
+    // An extensionless text file previews as text.
     await openFile(page, "Dockerfile");
     await expect(name).toHaveText("Dockerfile");
-    await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
+    await expect(body.locator("pre")).toHaveText("FROM scratch");
     await expect(bodyLoader).toHaveCount(0);
 
-    // The archive: the same, with no request behind it.
+    // A dotfile and an unknown text extension do the same.
+    await openFile(page, ".gitignore");
+    await expect(name).toHaveText(".gitignore");
+    await expect(body.locator("pre")).toHaveText("node_modules/");
+    await openFile(page, "settings.cfg");
+    await expect(name).toHaveText("settings.cfg");
+    await expect(body.locator("pre")).toHaveText("mode=fast");
+
+    // A known binary extension shows the sentence without a request or loader.
     await openFile(page, "archive.zip");
     await expect(name).toHaveText("archive.zip");
     await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
     await expect(bodyLoader).toHaveCount(0);
 
-    // A switch to such a file from a previewable one: the previous file's
-    // body goes, and the sentence comes in the same render that names the
-    // new path.
+    // A switch to such a file from a previewable one clears the previous
+    // body in the same render that names the new path and shows the sentence.
     await openFile(page, "first.md");
-    await expect(box.locator('[class*="previewBody"]')).toContainText(
-      "The body of the first file.",
-    );
-    await openFile(page, "Dockerfile");
-    await expect(name).toHaveText("Dockerfile");
+    await expect(body).toContainText("The body of the first file.");
+    await openFile(page, "archive.zip");
+    await expect(name).toHaveText("archive.zip");
     await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
     await expect(bodyLoader).toHaveCount(0);
 
     // A file without a preview kind downloads like any other, from its row:
     // the tree is shown above the preview here.
     const saved = page.waitForEvent("download");
-    await fileRow(page, "Dockerfile").getByRole("button", { name: "Actions" }).click();
+    await fileRow(page, "archive.zip").getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Download" }).click();
-    expect((await saved).suggestedFilename()).toBe("Dockerfile");
+    expect((await saved).suggestedFilename()).toBe("archive.zip");
   });
 });
 
