@@ -144,12 +144,13 @@ Rename and delete never target the project root. File and preview responses carr
 
 ## 6. Project status
 
-Two read-only routes feed the Status view. Both are project-wide: neither needs a conversation, and neither changes anything. Desk never contacts a Git remote and never changes an automation.
+Three read-only routes feed the Status view. All are project-wide: none needs a conversation, and none changes anything. Desk never contacts a Git remote and never changes an automation.
 
 | Method and path | Request | Response |
 |---|---|---|
 | `GET /api/projects/:projectId/git` | — | `200 { git: ProjectGit }` or `404` |
 | `GET /api/projects/:projectId/automations` | — | `200 { automations: Automation[], supported: boolean }`, `404`, `503` |
+| `GET /api/projects/:projectId/times` | — | `200 { createdAt: number \| null, updatedAt: number }` or `404` |
 
 ### 6.1 Git repository
 
@@ -198,6 +199,16 @@ type Automation = {
 - `conversation` is the project's root conversation that created the automation, or `null` when its session is a child session, belongs to another project, or is absent.
 - The list is sorted for reading: active first by next run (those without one last), then paused, then done; ties by name, then id.
 - A native record that does not have the expected shape fails the request with `500 internal` instead of being skipped.
+
+### 6.3 Folder times
+
+```ts
+type ProjectTimes = { createdAt: number | null; updatedAt: number };
+```
+
+- Both are the project folder's own times in epoch milliseconds. `createdAt` is the folder's birth time, and `null` when the filesystem records none. `updatedAt` is the folder's last change: a top-level entry created, renamed or removed moves it; a change inside a file or a subfolder does not.
+- Neither time comes from Git or from a conversation. The route reads one `fstat` of the directory the project handle pins, so the answer describes the project that was opened, whatever happened to the names since.
+- A project whose entry is not a directory answers `404`, like its detail.
 
 ## 7. Events
 

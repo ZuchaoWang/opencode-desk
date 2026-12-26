@@ -359,7 +359,17 @@ export const renameRequestSchema = z.object({
   name: z.string().min(1).max(FILE_NAME_MAX_LENGTH),
 });
 
-// --- project status: Git repository and automations (read-only) -------------------
+// --- project status: folder times, Git repository and automations (read-only) -----
+
+// The project folder's own times in epoch milliseconds. `createdAt` is the
+// folder's birth time, and null when the filesystem records none. `updatedAt`
+// is the folder's last change: a top-level entry created, renamed or removed
+// moves it; a change inside a file or a subfolder does not.
+export const projectTimesResponseSchema = z.object({
+  createdAt: z.number().int().nonnegative().nullable(),
+  updatedAt: z.number().int().nonnegative(),
+});
+export type ProjectTimesResponse = z.infer<typeof projectTimesResponseSchema>;
 
 // The remote a Git repository fetches from.
 export const gitRemoteSchema = z.object({

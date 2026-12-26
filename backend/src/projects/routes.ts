@@ -7,7 +7,8 @@ import {
 import type { FastifyPluginAsync } from "fastify";
 import { jsonError } from "../common/http.js";
 import type { ConversationService } from "../conversations/service.js";
-import type { ProjectService } from "./service.js";
+import { closeProject, openProject, type ProjectService } from "./service.js";
+import { readProjectTimes } from "./times.js";
 
 export interface ProjectRoutesOptions {
   projects: ProjectService;
@@ -52,5 +53,21 @@ export const projectRoutes: FastifyPluginAsync<ProjectRoutesOptions> = async (ap
       return jsonError(reply, 404, errorCodes.notFound, "this project does not exist");
     }
     return projectResponseSchema.parse({ project, conversations });
+  });
+
+  // The project folder's own times: read-only, and independent of any
+  // conversation. A project whose entry is not a directory answers 404, like
+  // its detail.
+  app.get("/api/projects/:projectId/times", async (request, reply) => {
+    const { projectId } = request.params as { projectId: string };
+    const handle = openProject(request.user, projectId);
+    if (handle === null) {
+      return jsonError(reply, 404, errorCodes.notFound, "this project does not exist");
+    }
+    try {
+      return readProjectTimes(handle);
+    } finally {
+      closeProject(handle);
+    }
   });
 };
