@@ -30,7 +30,7 @@ flowchart TD
 ```
 
 - The container carries the whole application: frontend, backend, one pinned OpenCode V2 release, a process supervisor, and the runtime dependencies.
-- The container has N+1 unprivileged Linux accounts: `desk` runs the backend, and one account per application user runs that user's `opencode serve`. None has root.
+- The container has N+1 unprivileged Linux accounts: `desk` runs the backend, and one account per application user runs that user's `opencode serve`. Each application account may use `sudo` inside the container to install software (§3.2). On ordinary Docker container root is host root; §1.3 covers running the container on rootless Docker, where it is not.
 - Each user's home is bind-mounted whole from the host. It holds OpenCode configuration, credentials, state, database, workspace, and local Git history, so one mount preserves and restores all of it.
 - The backend runs as `desk`. It connects to the OpenCode servers over container loopback. Each server requires its own control password.
 - A reverse proxy terminates HTTPS. Only the application port is published, bound to loopback or a private interface.
@@ -48,6 +48,7 @@ The deployment requires no external database, execution service, Open WebUI, or 
 - A research runtime for the document- and data-producing agent skills (see §3.1): one system-wide Python environment with pinned packages, the document and OCR tools (`pandoc`, `poppler-utils`, `qpdf`, `tesseract-ocr`), a system Chromium plus the Chromium builds the two browser CLIs use, and the npm globals and CLIs those skills call.
 - A process supervisor that starts the backend and one OpenCode server per user, each under the right Linux account.
 - Account and permission tools (`useradd`, `usermod`, `setfacl`, and their libraries).
+- For software the users install themselves (§3.2): `sudo` with a passwordless rule for the application accounts, `nvm` and `pyenv` (with `pyenv-virtualenv`) pinned as the toolchain seeds that the entrypoint copies into each home, and the compiler and libraries `pyenv install` builds a Python version with.
 
 ### 1.2 Starting and stopping
 
@@ -72,6 +73,28 @@ The supervisor runs one program for the backend and one for each user's `opencod
 After a restart, the backend waits for the server's info endpoint and a loaded model catalog before accepting a Send. The catalog is briefly empty on a fresh start, and a message sent in that window would fail or pick the wrong model. The conversation header shows that the server is unavailable until it is ready. [Architecture §4.6](architecture.md#46-disconnection-and-recovery) defines this behavior; verifying it in the packaged deployment is a [deployment check](architecture.md#72-packaged-deployment).
 
 Shutdown stops the backend and the OpenCode servers. History, credentials, and project files remain in the mounted homes. A turn interrupted by shutdown follows the same behavior as a crashed server.
+
+`compose.yaml` also caps the container's memory, memory plus swap, CPUs, and processes (`mem_limit`, `memswap_limit`, `cpus`, `pids_limit`), so runaway agent work cannot starve the host. Raise or remove them on a host larger than the defaults assume (10 GB, 12 GB, 3 CPUs, 4096 processes leave the host its own memory and a core on a 14 GB, 4-core machine). Storage is not capped separately: the container's layers, images, and build cache sit on the filesystem of Docker's data root, and user data in the bind-mounted homes on theirs.
+
+### 1.3 Rootless Docker
+
+Container root is host root under ordinary Docker. A deployment whose users may run `sudo` inside the container (§3.2) should therefore run the container on **rootless Docker** under a dedicated, unprivileged host account. Rootless or not, `compose.yaml` and the image are the same.
+
+- **Host account.** One per deployment (for example `agent-runner`), with its own subuid and subgid range in `/etc/subuid` and `/etc/subgid`, no host `sudo`, and no membership in the `docker` group. Its own useradd-assigned range is enough; give it exactly one range. Enable lingering (`loginctl enable-linger`) so its user manager starts at boot.
+- **Daemon.** Run `dockerd-rootless.sh` from the release matching the installed engine (the script in `contrib/` of that release) as a systemd user unit of that account, with `rootlesskit` and `slirp4netns` from the distribution and `uidmap` for `newuidmap`/`newgidmap`. The daemon's data root stays in the account's home. Reach it from the operator's shell as that account:
+
+  ```bash
+  uid="$(id -u agent-runner)"
+  sudo -u agent-runner -H env XDG_RUNTIME_DIR="/run/user/$uid" \
+    DOCKER_HOST="unix:///run/user/$uid/docker.sock" docker compose up -d
+  ```
+
+  The host's proxy variables reach the user manager through `/etc/environment`; inside the daemon's network namespace `127.0.0.1` is not the host, so the unit clears them (`UnsetEnvironment=HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy`) and pulls go direct.
+- **UID mapping.** Container uid 0 is the host account; container ids 1 and up are the account's subuid range. With the range `200000:65536`, container uid or gid `N` (N ≥ 1) is host id `199999 + N`. Host files are owned by the mapped ids: for example `config/` is the account's uid with group `199999 + 1000` (the container's `desk` group), and a home's owner is `199999 + <uid>`. An id outside the mapping appears as `nobody` in the container and its files cannot be read or written. A directory moved from an ordinary deployment must therefore be copied (not moved) with numeric ownership and ACLs, then have owners and ACL entries mapped; changing the daemon to or from rootless is not an in-place operation.
+- **Limits.** Rootless containers enforce cgroup limits only where the account's user manager is delegated the controllers. With systemd, a drop-in for that account alone, `/etc/systemd/system/user@<uid>.service.d/delegate.conf`, with `[Service]` and `Delegate=cpu cpuset io memory pids`. Storage limits are not available on an overlay data root.
+- **Network.** Containers leave through `slirp4netns`. The host's loopback is not reachable from them (`--disable-host-loopback`, the rootless default). A host service an agent should use must listen on a host interface address, not on `127.0.0.1`; the deployment's proxy forwarder is an example.
+- **What is lost.** AppArmor profiles are not applied to rootless containers; seccomp is. Kernel vulnerabilities remain a risk in both modes.
+- **Backup and restore** (§5) are unchanged, except that `config/` and `data/` carry mapped ids and must be restored as taken.
 
 ## 2. Persistent storage
 
@@ -115,16 +138,20 @@ volumes:
 
 The administrator edits `/opt/opencode-desk/config/config.json`; the backend reads that same file at `/etc/opencode-desk/config.json` through the read-only mount. The host needs no application-specific files under `/etc`. Add one home mount per user. Generated previews stay under `/tmp/opencode-desk/previews/user-<id>/` in the container and can be discarded on restart.
 
+Each home also holds its own copies of `nvm` and `pyenv` (`.nvm/`, `.pyenv/`), seeded from the image at first start and owned by the account; the versions a user installs with them live there (§3.2). On the host, the numeric owner of a home is the container's uid under ordinary Docker and the mapped id under rootless Docker (§1.3).
+
 ### 2.2 Filesystem permissions
 
 | Path in the container | Ownership and mode | Access |
 |---|---|---|
 | `/etc/opencode-desk/` and `config.json` | Both `root:desk`; directory `0750`, file `0640` | Root provisions; `desk` reads. OpenCode accounts have no access. |
 | `/home/user-<id>/` | Owning user, `0711` | The owner can list it. Other accounts can traverse it by known path but cannot list it. |
-| `.config/`, `.local/`, `.cache/` within each home | Owning user, `0700` | Only the owning user among the unprivileged accounts. Keep other sensitive home files and directories private as well. |
+| `.config/`, `.local/`, `.cache/`, `.nvm/`, `.pyenv/` within each home | Owning user, `0700` | Only the owning user among the unprivileged accounts. Keep other sensitive home files and directories private as well. |
 | `workspace/` within each home | Owning user and `workspace-<id>` group; `2770` with default ACLs | `desk` and the owning user can manage files. Other OpenCode accounts have no access. |
 
-Use numeric GID `1000` for the host configuration directory and file to match the `desk` group inside the container. Bind mounts retain numeric owners and groups. In each workspace, setgid directories preserve group ownership; default ACLs support shared access for normal file creation. Verify that both processes can also use files created with restrictive modes or moved into a workspace. A project file only the user's account can read — for example one created with mode `0600` — still previews through the Files panel: the backend reads it through that user's OpenCode server, which runs as the owning account, after its own containment and hidden-entry checks; it does not widen the file's permissions. Desk creates its writable files group-writable: project files and directories with modes `0664` and `2775`, and repository metadata (`HEAD`, `config`, index, refs, and reflogs) with mode `0664` so the user's own Git can append to a reflog Desk created. Git object files stay `0444`, as Git writes them.
+These modes separate the accounts from one another; they do not confine an account that uses `sudo`, which reaches everything in the container including the other homes and `config.json`. Treat the users of one deployment as trusting each other, or do not give them `sudo` (§3.2).
+
+Use numeric GID `1000` for the host configuration directory and file to match the `desk` group inside the container. Bind mounts retain numeric owners and groups; under rootless Docker the host-side ids are those of §1.3's mapping. In each workspace, setgid directories preserve group ownership; default ACLs support shared access for normal file creation. Verify that both processes can also use files created with restrictive modes or moved into a workspace. A project file only the user's account can read — for example one created with mode `0600` — still previews through the Files panel: the backend reads it through that user's OpenCode server, which runs as the owning account, after its own containment and hidden-entry checks; it does not widen the file's permissions. Desk creates its writable files group-writable: project files and directories with modes `0664` and `2775`, and repository metadata (`HEAD`, `config`, index, refs, and reflogs) with mode `0664` so the user's own Git can append to a reflog Desk created. Git object files stay `0444`, as Git writes them.
 
 The `workspace/` entry itself must be a directory, and so must each project entry. Desk opens the workspace and each project entry without following links. A link or a regular file at the workspace entry is not a workspace: the listing answers no projects, files and previews answer 404, and a creation answers 409 until the entry is a directory again. A link or a regular file at a project entry is not a project: files and previews answer 404 and a creation with that name answers 409; the listing keeps the permanent project first, at 0 conversations when its own entry is the one that is not a directory, and any other project whose entry is not a directory leaves the listing, until the entry is a directory again. Restore the directory by hand; Desk never repairs the entry.
 
@@ -141,13 +168,14 @@ Configuration is server-side, through files. The application reads `/etc/opencod
 | `~/.config/opencode/opencode-env` | Provider credentials and model variables, one `KEY=VALUE` per line | The supervisor, at each launch of that user's OpenCode server |
 | `~/.local/share/opencode/` | Native database and credential store | That user's OpenCode server |
 | `/opt/opencode-desk/docker/runtime.env` | The variables the installed research tools need (`NODE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`) and the two switches that keep `chrome-devtools` from sending usage data and checking for updates | The supervisor, into every OpenCode server's environment |
+| `/opt/opencode-desk/docker/shell-env.sh` | What a user's bash loads: the account's `nvm` and `pyenv` on `PATH`; named by `BASH_ENV` | Every non-interactive bash an OpenCode server starts for that user |
 | `/run/user/<uid>/` | The account's sockets and temporary files, the fixed-name state of the tools its agent runs (`XDG_RUNTIME_DIR`, `TMPDIR`) | That user's OpenCode server and the tools it runs |
 
 The optional `~/.config/opencode/opencode-env` carries the variables that must reach that user's OpenCode server process itself: provider credentials and the model variables a provider setup expects. One `KEY=VALUE` per line; `#` comment lines and blank lines are ignored; an optional leading `export ` and matching surrounding quotes are stripped; no variable expansion. The supervisor reads the file at every launch of that server and adds its variables to the server's environment.
 
 The image also carries `/opt/opencode-desk/docker/runtime.env`, with variables that are properties of the image, loaded before the user's file: a variable in the user's file overrides it, and the supervisor's own variables win over both. A missing image file is fine; a malformed or unreadable one counts as that server's startup failure, like the user's file.
 
-- The supervisor's own variables always win: `HOME`, the four XDG paths, `XDG_RUNTIME_DIR`, `TMPDIR`, `OPENCODE_PASSWORD`, `OPENCODE_DISABLE_AUTOUPDATE`, `PATH`, and `LANG` in either file are ignored, with one warning that names the variable and the file — never a value.
+- The supervisor's own variables always win: `HOME`, the four XDG paths, `XDG_RUNTIME_DIR`, `TMPDIR`, `OPENCODE_PASSWORD`, `OPENCODE_DISABLE_AUTOUPDATE`, `BASH_ENV`, `PATH`, and `LANG` in either file are ignored, with one warning that names the variable and the file — never a value.
 - A line that is not `KEY=VALUE` with a valid name, or an unreadable file, counts as that server's startup failure and follows the restart and give-up path.
 
 Each OpenCode server runs with one directory of its own, `/run/user/<uid>/`, as `XDG_RUNTIME_DIR` and as `TMPDIR`. The tools an agent runs keep fixed-name state under the temp directory — `playwright-cli` its socket directory and one file per page — and the container's `/tmp` is shared by every account: on a staging copy with two accounts, the second one to run the CLI met the first one's files and failed with `EACCES`. The supervisor makes the directory at every launch of that server, owned by the account with mode `0700`. Its parent, `/run/user`, is root's, so no account can create or swap an entry there, and nothing below it is ever changed by root, because the account may replace anything inside it with a link. The directory is not a volume: a recreated container starts without it.
@@ -206,13 +234,13 @@ To add a user, allocate unused identifiers, add the account to `config/config.js
 
 Use the planned `templates/` as a starting point for the application configuration and each home. Put personal configuration and skills under the user's `~/.config/opencode/`. Use the env file above or the native credential store for provider keys. OpenCode documents [home and project configuration](https://opencode.ai/docs/config); confirm reload behavior for configuration and credentials on the chosen release. Apply OpenCode changes to the affected user's server.
 
-Application accounts are provisioned by the administrator: no public registration, no password reset, no profile editing, and no self-service account changes. Linux accounts are invisible to browser users: no password, no login shell, no SSH, and no sudo.
+Application accounts are provisioned by the administrator: no public registration, no password reset, no profile editing, and no self-service account changes. Linux accounts are invisible to browser users: no password, no login shell, and no SSH. They have `sudo` inside the container by design; see §3.2 for what that grants and how to turn it off.
 
 Third-party skills, MCP servers, plugins, and LLM services are not bundled or maintained by this project. They are installed by the operator, and their behavior is their own.
 
 ### 3.1 The research runtime
 
-The image carries the runtime that the document- and data-producing agent skills call, because the product's users analyze data and produce documents and no user can install system packages.
+The image carries the runtime that the document- and data-producing agent skills call, so that the skills work before any user installs anything.
 
 - **Python 3.11**, in one system-wide virtual environment at `/opt/venv`, on `PATH` for every account through the image's `ENV`. Every package, including transitive dependencies, is pinned in `docker/requirements-research.txt` (`pip freeze` output), so a rebuild installs the same versions. The direct pins are the versions the skills were reviewed against — `markitdown[pdf,docx,pptx,xlsx]`, `pymupdf` (the 1.x line), `pdfplumber`, `statsmodels`, `pingouin` — plus the analysis and document packages those skills import: numpy, pandas, scipy, matplotlib, seaborn, plotly, pypdf, python-docx, python-pptx, openpyxl, reportlab, pytesseract, pdf2image, requests, beautifulsoup4, lxml, pillow, defusedxml, PyYAML.
 - **Document and OCR tools**: `pandoc`, `poppler-utils`, `qpdf`, `tesseract-ocr`.
@@ -222,6 +250,15 @@ The image carries the runtime that the document- and data-producing agent skills
 Left out on purpose, as in the deployments this runtime replaces: xelatex and Beamer PDF export (the affected skill degrades to another export format), the static plotly export engine (`kaleido`), `scholarly`, `parallel-cli`, `autocorrect`, Jupyter, and a build toolchain.
 
 `docker/runtime.env` holds the variables the installed tools need (`NODE_PATH`, `PLAYWRIGHT_BROWSERS_PATH`), with a comment above each saying what reads it. It also sets the two switches of `chrome-devtools-mcp`, which by default collects usage data for Google at each start and periodically asks the npm registry for a newer release: the image pins its version, and a self-hosted deployment sends no usage data. The supervisor loads the file into every OpenCode server's environment, ahead of the user's own `opencode-env`. The system Chromium runs with `--no-sandbox` through a flag file in `/etc/chromium.d/`: under Docker's default seccomp and AppArmor profiles no account inside the container can create the namespaces the sandbox needs, not even through the setuid helper package. Verified by launching Chromium headless as an unprivileged account, with and without the helper. The build stays mirror-agnostic: where the default Python index is slow or blocked, set `PIP_INDEX_URL` to a mirror the way `BASE_IMAGE` is set for a registry mirror (§1.2).
+
+### 3.2 Software the users install
+
+Each application account may install software inside the container:
+
+- **System packages.** Every application account is in the group `desk-sudo`, whose rule in `/etc/sudoers.d/desk` (`%desk-sudo ALL=(ALL:ALL) NOPASSWD: ALL`) lets it run any command as container root without a password. `sudo -n apt-get update && sudo -n apt-get install -y <package>` installs a Debian package; the rule sets `!use_pty` so background processes a command starts are not tied to a pseudo-terminal. `desk` is not in the group and cannot use `sudo`. To withdraw the grant, remove `usermod -aG desk-sudo "$user"` from `docker/provision.sh` and delete that user from the group in a running container; container root is otherwise unchanged.
+- **Node and Python versions, per account.** `nvm` and `pyenv` (with `pyenv-virtualenv`) are installed in the image and copied once into each home as `~/.nvm` and `~/.pyenv`, owned by the account. An existing directory is the user's and is never overwritten. The supervisor sets `BASH_ENV=/opt/opencode-desk/docker/shell-env.sh` for each OpenCode server, so every non-interactive bash the agent runs sources `nvm.sh` and `pyenv init -`: `nvm install 22 / nvm alias default 22`, `pyenv install 3.12 / pyenv local 3.12` and the `node`, `npm`, `pyenv`, `python` and `pip` they select all work the way they do in a login shell. With neither manager installed the file changes nothing; the image's own Node 24 and `/opt/venv` (Python 3.11, §3.1) stay on `PATH`, and the `pyenv` shims fall through to them until a user selects a version.
+- **Survives what.** Versions installed with `nvm` and `pyenv` live in the bind-mounted home and survive a rebuilt container. Debian packages and anything else installed into the container's filesystem survive a restart and are lost when the container is recreated from a new image (§2): repeat them in a Dockerfile, or keep the list, when they should outlive a rebuild.
+- **Boundary.** `sudo` reaches everything inside the container: other users' homes, `config.json`, the other servers' control passwords. It is not a per-user sandbox (§2.2). Run such a deployment on rootless Docker (§1.3) so that container root is an unprivileged host account; on ordinary Docker, container root is host root.
 
 ## 4. Networking and HTTPS
 
@@ -235,7 +272,7 @@ Left out on purpose, as in the deployments this runtime replaces: xelatex and Be
 
 - **Backup** — stop the stack with `docker compose stop`, then copy `config/` and `data/` together. Preserve numeric ownership, modes, and ACLs. The copy contains password hashes and provider credentials; restrict access to it.
 - **Live backup, if downtime is unacceptable** — snapshot `config/` and `data/` at the same instant, not one after another: a single snapshot covering them, or a coordinated snapshot across the volumes. Independent snapshots taken minutes apart will restore application accounts and user data from different points in time. Validate the snapshot and a test restore on the target storage before relying on it.
-- **Restore** — restore `config/` and `data/` from the same backup to a deployment of the same application version. Mount the restored homes and start the container. Verify the home UIDs, workspace GIDs and ACLs, conversation history, and project files.
+- **Restore** — restore `config/` and `data/` from the same backup to a deployment of the same application version. Mount the restored homes and start the container. Verify the home UIDs, workspace GIDs and ACLs, conversation history, and project files. Under rootless Docker restore numeric ownership as taken (§1.3); ids from an ordinary deployment do not map there.
 - **Upgrade** — take a stopped backup, pull the new source, and rebuild. The entrypoint recreates accounts with the same IDs and reuses the existing mounts. Check the release notes for changes to OpenCode's configuration or storage format.
 - **Rollback** — rebuild from the previous source revision. If OpenCode's own storage changed format, restore the pre-upgrade backup instead; do not mix a new home or database with an older release. OpenCode 2.6.0 made its SQLite migrations forward-only, so a home that a 2.6.x server has opened is one an earlier release is not documented to read: to go back to a release before 2.6.0, restore the pre-upgrade backup rather than reuse the home.
 
@@ -262,7 +299,7 @@ From there, users research, investigate, analyze, and produce documents without 
 ## 8. Assumptions and limits
 
 - One Linux host with Docker and Compose; no orchestration, no horizontal scaling.
-- A small number of trusted users. Accounts are provisioned by the administrator, not self-registered.
+- A small number of trusted users. Accounts are provisioned by the administrator, not self-registered. Each application account has `sudo` inside the container (§3.2), so the users of one deployment can reach each other's homes and must trust each other; they cannot reach the host where the container runs on rootless Docker (§1.3), and do reach it on ordinary Docker. Remove the grant before serving users who should not.
 - The entrypoint provisions accounts and permissions as root. The supervisor retains the privilege to start and restart services under their assigned accounts. The backend runs as `desk`, and each OpenCode server runs as its own user.
 - Users are separated by Linux accounts, home permissions, and workspace permissions. The backend is trusted across all workspaces and cannot read the private directories inside a home.
 - The backend never reads provider keys, OpenCode configuration, or the private directories inside a home. Only the user's own OpenCode process reads those.

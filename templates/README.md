@@ -25,6 +25,8 @@ sudo chown root:1000 config/config.json && sudo chmod 0640 config/config.json
 sudo install -d -o 1001 -g 1001 data/user-01   # uid/gid of the account; the entrypoint fixes modes and ACLs
 ```
 
+Under rootless Docker the host-side ids are the mapped ones: `root:1000` becomes the daemon account and its subgid for container gid 1000, and `1001:1001` becomes the mapped ids of container 1001:1001 ([deploy.md §1.3](../docs/implementation/deploy.md#13-rootless-docker)).
+
 Add one bind mount per user to `compose.yaml` (`../data/user-<id>:/home/user-<id>`).
 
 ## `opencode.json` → `/opt/opencode-desk/data/user-<id>/.config/opencode/opencode.json`
@@ -33,4 +35,4 @@ That user's OpenCode configuration: permissions, the default `model`, providers,
 
 ## `opencode-env` → `/opt/opencode-desk/data/user-<id>/.config/opencode/opencode-env`
 
-Optional. One `KEY=VALUE` per line (`#` comments; an optional leading `export ` and matching surrounding quotes are stripped; no expansion): the supervisor adds these variables to that user's OpenCode server environment at every launch — provider credentials and model variables, as the provider setup expects. The supervisor's own variables (`HOME`, the XDG paths, `OPENCODE_PASSWORD`, `OPENCODE_DISABLE_AUTOUPDATE`, `PATH`, `LANG`) cannot be overridden from the file. Own the file by the user's uid, mode `0600`; a change applies at that server's next launch, and values from the file are never logged. See [deploy.md §3](../docs/implementation/deploy.md#3-configuration-and-administration).
+Optional. One `KEY=VALUE` per line (`#` comments; an optional leading `export ` and matching surrounding quotes are stripped; no expansion): the supervisor adds these variables to that user's OpenCode server environment at every launch — provider credentials and model variables, as the provider setup expects. The supervisor's own variables (`HOME`, the XDG paths, `OPENCODE_PASSWORD`, `OPENCODE_DISABLE_AUTOUPDATE`, `BASH_ENV`, `PATH`, `LANG`) cannot be overridden from the file. Own the file by the user's uid, mode `0600`; a change applies at that server's next launch, and values from the file are never logged. See [deploy.md §3](../docs/implementation/deploy.md#3-configuration-and-administration).

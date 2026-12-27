@@ -4,9 +4,10 @@
 # sudo for it. Usage: scripts/test-deploy.sh [--no-build]
 #
 # Sets up a throwaway config/ and data/ tree, starts the container the way
-# compose.yaml does, and checks account provisioning, permissions, control
-# passwords, the backend API, persistence across a recreate, and the uid
-# conflict guard. Stops at the first failure and prints what passed.
+# compose.yaml does, and checks account provisioning, permissions, software
+# installation (sudo, nvm, pyenv), control passwords, the backend API,
+# persistence across a recreate, and the uid conflict guard. Stops at the
+# first failure and prints what passed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -107,6 +108,7 @@ cat > "$WORK/opencode-env" <<EOF
 DESK_ENV_MARKER=from-env-file
 DESK_ENV_DUMMY_KEY=$DESK_ENV_DUMMY
 OPENCODE_PASSWORD=file-attempt-loses
+BASH_ENV=/elsewhere
 export DESK_ENV_QUOTED="value with spaces"
 EOF
 # The override: user-02's file sets the image's variable under the same name
@@ -223,6 +225,36 @@ check "the user can write and desk can then replace it" exec_as user-01 'echo a 
 check_fails "user-02 cannot list user-01's workspace" exec_as user-02 'ls /home/user-01/workspace'
 check_fails "user-01 cannot list user-02's workspace" exec_as user-01 'ls /home/user-02/workspace'
 check_fails "desk cannot enter user-02's private dirs" exec_as desk 'ls /home/user-02/.config'
+
+# --- 2b. software installation: sudo, nvm, pyenv --------------------------------
+# deploy.md §3.2: each application account may use sudo inside the container
+# without a password, through the desk-sudo group and the image's sudoers
+# rule; nvm and pyenv are seeded into each home from the image.
+check "desk-sudo exists and both accounts are members" sudo -n docker exec "$NAME" sh -c 'test "$(getent group desk-sudo | cut -d: -f3)" != "" && for u in user-01 user-02; do id -nG "$u" | grep -qw desk-sudo || exit 1; done'
+check "the sudoers rule is installed and valid" sudo -n docker exec "$NAME" sh -c 'test "$(stat -c %a:%u:%g /etc/sudoers.d/desk)" = 440:0:0 && visudo -cf /etc/sudoers.d/desk >/dev/null'
+check "user-01 and user-02 may use sudo without a password" sudo -n docker exec "$NAME" sh -c 'for u in user-01 user-02; do test "$(runuser -u "$u" -- sudo -n id -u)" = 0 || exit 1; done'
+check "sudo gives user-01 root over the image's files" exec_as user-01 'sudo -n sh -c "echo x > /usr/local/lib/desk-sudo-probe && rm /usr/local/lib/desk-sudo-probe"'
+check "a user without desk-sudo cannot use sudo" sudo -n docker exec "$NAME" sh -c '! runuser -u desk -- sudo -n true 2>/dev/null'
+check "nvm and pyenv are seeded into each home, private to the account" sudo -n docker exec "$NAME" sh -c 'for u in user-01 user-02; do uid="$(id -u "$u")"; for t in .nvm .pyenv; do test "$(stat -c %a:%u "/home/$u/$t")" = "700:$uid" || exit 1; done; test -s "/home/$u/.nvm/nvm.sh" && test -x "/home/$u/.pyenv/bin/pyenv" && test -x "/home/$u/.pyenv/plugins/pyenv-virtualenv/bin/pyenv-virtualenv" && test ! -e "/home/$u/.nvm/.git" || exit 1; done'
+check "the image carries no .git in the toolchain seeds" sudo -n docker exec "$NAME" sh -c 'test ! -e /opt/opencode-desk/toolchains/nvm/.git && test ! -e /opt/opencode-desk/toolchains/pyenv/.git && test ! -e /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv/.git'
+check "a shell with BASH_ENV loads nvm and pyenv for user-01" sudo -n docker exec "$NAME" runuser -u user-01 -- env BASH_ENV=/opt/opencode-desk/docker/shell-env.sh bash -c 'test "$(type -t nvm)" = function && test "$(nvm --version)" = 0.42.0 && test "$(command -v pyenv)" = /home/user-01/.pyenv/bin/pyenv && pyenv --version | grep -q "^pyenv 2.9.1"'
+check "a shell without BASH_ENV has neither nvm nor pyenv" sudo -n docker exec "$NAME" runuser -u user-01 -- env -u BASH_ENV bash -c '! command -v nvm >/dev/null 2>&1 && ! command -v pyenv >/dev/null 2>&1'
+check "user-01's server sets BASH_ENV to the shell environment file" sudo -n docker exec -u user-01 "$NAME" sh -c '
+  for p in /proc/[0-9]*; do
+    if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4096"; then
+      tr "\0" "\n" < "$p/environ" | grep -q "^BASH_ENV=/opt/opencode-desk/docker/shell-env.sh$"
+      exit $?
+    fi
+  done; exit 1'
+check "the reserved BASH_ENV attempt is named in the log" bash -c "sudo -n docker logs \"$NAME\" 2>&1 | grep -q 'opencode-env sets BASH_ENV'"
+check "user-02's server keeps the supervisor's BASH_ENV" sudo -n docker exec -u user-02 "$NAME" sh -c '
+  for p in /proc/[0-9]*; do
+    if tr "\0" " " < "$p/cmdline" 2>/dev/null | grep -q "^opencode serve.*--port 4097"; then
+      tr "\0" "\n" < "$p/environ" | grep -q "^BASH_ENV=/opt/opencode-desk/docker/shell-env.sh$"
+      exit $?
+    fi
+  done; exit 1'
+check "the compiler and libraries pyenv needs are installed" sudo -n docker exec "$NAME" sh -c 'command -v gcc >/dev/null && command -v make >/dev/null && dpkg -s libssl-dev libsqlite3-dev zlib1g-dev libffi-dev >/dev/null'
 
 # --- 3. OpenCode servers: ports and control passwords -----------------------------------
 # The control passwords live only in the supervisor's environment and each

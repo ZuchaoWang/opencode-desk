@@ -26,6 +26,13 @@ services:
     image: opencode-desk:local
     restart: unless-stopped
     stop_grace_period: 20s
+    # Caps for agent work, in case it runs away. They leave the host its own
+    # memory and one core; raise or remove them on a larger host (deploy.md
+    # §1.3). Storage is bounded by the disk the Docker data root sits on.
+    mem_limit: 10g
+    memswap_limit: 12g
+    cpus: 3.0
+    pids_limit: 4096
     ports:
       # Published on host loopback by default; a reverse proxy terminates HTTPS.
       # The container port must equal `port` in config/config.json.

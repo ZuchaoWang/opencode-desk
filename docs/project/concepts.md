@@ -30,14 +30,14 @@ flowchart LR
 
 Every user has exactly one Linux account, which owns their home and workspace and runs their OpenCode server; configuration and credentials in the home stay private. Every project sits inside exactly one workspace, every conversation inside exactly one project, and every project's files carry their own local Git history. The application enforces that chain: it serves a user only their own workspace, projects, conversations, and files, and checks ownership on every request.
 
-Linux accounts and per-workspace groups separate users' files. Within a user's account, the seeded permission rules allow reads across that user's workspace and writes only inside the current project. The browser has no permission prompts. Shell commands and symlinks can still cross that boundary. See the [security boundary](../implementation/architecture.md#6-security-boundary).
+Linux accounts and per-workspace groups separate users' files. Within a user's account, the seeded permission rules allow reads across that user's workspace and writes only inside the current project. The browser has no permission prompts. Shell commands and symlinks can still cross that boundary. Each account may also use `sudo` inside the container to install software, which reaches everything in the container — see [Deployment §3.2](../implementation/deploy.md#32-software-the-users-install) and the [security boundary](../implementation/architecture.md#6-security-boundary).
 
 ## 2. Core vocabulary
 
 | Term | Meaning | Where it appears |
 |---|---|---|
 | **Login name** | The name a user signs in with. The application maps it to a stable internal ID, so a login name can be an email address without becoming part of a filesystem path. | Login page, deployment configuration |
-| **Linux account** | An unprivileged container account. `desk` runs the backend; one account per user, named `user-<id>`, runs that user's OpenCode server. No password, no login shell, no sudo; invisible in the interface. | Container, process supervision |
+| **Linux account** | An unprivileged container account. `desk` runs the backend; one account per user, named `user-<id>`, runs that user's OpenCode server. No password, no login shell; may use `sudo` inside the container to install software; invisible in the interface. | Container, process supervision |
 | **User home** | The account's home, bind-mounted whole: OpenCode configuration, credentials, state, database, and workspace. Traverse-only to the backend; private directories are readable only by that account. | Filesystem |
 | **Workspace** | `~/workspace/` in the user's home. It contains project directories and is shared with `desk` for file management. | Filesystem, backend access checks |
 | **OpenCode configuration** | Administrator-seeded settings for permissions, models, agents, commands, skills, providers, MCP servers, and plugins. OpenCode reads the home configuration and any project overrides. | `~/.config/opencode/` and project configuration |

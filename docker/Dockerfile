@@ -31,9 +31,10 @@ ENV DEBIAN_FRONTEND=noninteractive \
     DESK_STATIC_DIR=/opt/opencode-desk/frontend/dist \
     NODE_ENV=production
 
-# Account and ACL tools (useradd, usermod, setpriv, setfacl), Git for the
-# per-project snapshots, LibreOffice for Office previews, and fonts so
-# converted documents render with Latin and CJK text.
+# Account and ACL tools (useradd, usermod, setpriv, setfacl), sudo for software
+# installation inside the container (deploy.md §3.2), Git for the per-project
+# snapshots, LibreOffice for Office previews, and fonts so converted documents
+# render with Latin and CJK text.
 RUN apt-get update \
   && apt-get install -y --no-install-recommends \
     acl \
@@ -47,6 +48,7 @@ RUN apt-get update \
     libreoffice-impress \
     libreoffice-writer \
     passwd \
+    sudo \
     tini \
     util-linux \
   && rm -rf /var/lib/apt/lists/*
@@ -153,13 +155,61 @@ RUN npm install -g @opencode/cli@2.6.7 --no-audit --no-fund \
   && opencode --version \
   && rm -rf /tmp/opencode
 
+# Software the users install themselves (deploy.md §3.2). The compiler and
+# libraries are what pyenv needs to build a Python version; they are the set
+# its wiki lists for Debian. The two version managers, nvm and pyenv (with
+# pyenv-virtualenv), are pinned like the research runtime and copied into each
+# account's home at container start (docker/provision.sh); no version of Node
+# or Python is installed here. This layer comes after the heavy downloads so
+# that changing a manager or the library list rebuilds none of them.
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    build-essential \
+    libbz2-dev \
+    libffi-dev \
+    libgdbm-dev \
+    liblzma-dev \
+    libncurses-dev \
+    libreadline-dev \
+    libsqlite3-dev \
+    libssl-dev \
+    libxml2-dev \
+    libxmlsec1-dev \
+    libzstd-dev \
+    patch \
+    pkg-config \
+    tk-dev \
+    xz-utils \
+    zlib1g-dev \
+  && rm -rf /var/lib/apt/lists/*
+
+ARG NVM_VERSION=v0.42.0
+ARG PYENV_VERSION=v2.9.1
+ARG PYENV_VIRTUALENV_VERSION=v1.4.1
+RUN git clone --depth 1 --branch "$NVM_VERSION" https://github.com/nvm-sh/nvm.git \
+      /opt/opencode-desk/toolchains/nvm \
+  && git clone --depth 1 --branch "$PYENV_VERSION" https://github.com/pyenv/pyenv.git \
+      /opt/opencode-desk/toolchains/pyenv \
+  && git clone --depth 1 --branch "$PYENV_VIRTUALENV_VERSION" \
+      https://github.com/pyenv/pyenv-virtualenv.git \
+      /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv \
+  && rm -rf /opt/opencode-desk/toolchains/nvm/.git \
+      /opt/opencode-desk/toolchains/pyenv/.git \
+      /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv/.git
+
 # The image's own files come last, below the layers that download: a change to
 # a script or to runtime.env then rebuilds none of them.
 COPY docker docker
 
 # Application configuration is bind-mounted read-only at /etc/opencode-desk
 # (root:desk, 0750 / 0640 on the host). Previews live under /tmp/opencode-desk.
-RUN install -d -o root -g desk -m 0750 /etc/opencode-desk \
+# The desk-sudo group and its sudoers rule let the accounts provisioned at
+# start install software inside the container without a password; visudo
+# checks the rule at build time.
+RUN groupadd --system desk-sudo \
+  && install -m 0440 -o root -g root docker/sudoers-desk /etc/sudoers.d/desk \
+  && visudo -cf /etc/sudoers.d/desk \
+  && install -d -o root -g desk -m 0750 /etc/opencode-desk \
   && install -d -o desk -g desk -m 0750 /tmp/opencode-desk
 
 EXPOSE 8080

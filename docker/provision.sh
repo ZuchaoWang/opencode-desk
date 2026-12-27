@@ -46,6 +46,13 @@ while IFS=$'\t' read -r id uid gid port; do
   usermod -aG "$group" "$user"
   usermod -aG "$group" desk
 
+  # Software installation inside the container (deploy.md §3.2): the account
+  # may use sudo without a password. The group and its sudoers rule come with
+  # the image; container root is an unprivileged host account when the
+  # deployment runs on rootless Docker.
+  getent group desk-sudo >/dev/null || fail "group desk-sudo is missing from the image"
+  usermod -aG desk-sudo "$user"
+
   # The whole home is bind-mounted from the host. A home that is not a mount
   # point would live in the container layer and vanish on the next rebuild.
   if ! mountpoint -q "$home"; then
@@ -63,6 +70,17 @@ while IFS=$'\t' read -r id uid gid port; do
   # Private directories: configuration, credentials, state, cache.
   for dir in .config .local .cache .local/share .local/state; do
     install -d -o "$user" -g "$user" -m 0700 "$home/$dir"
+  done
+
+  # nvm and pyenv: seeded from the image into the home's own copy, so the
+  # Node and Python versions a user installs with them stay in the
+  # bind-mounted home across a rebuilt container. An existing directory is the
+  # user's and is left alone.
+  for tool in nvm pyenv; do
+    [ -e "$home/.$tool" ] && continue
+    cp -a "$APP/toolchains/$tool" "$home/.$tool"
+    chown -R "$user:$user" "$home/.$tool"
+    chmod 0700 "$home/.$tool"
   done
 
   # Workspace: shared with desk through the workspace group; setgid keeps the

@@ -24,6 +24,7 @@ export const RESERVED_NAMES = [
   "TMPDIR",
   "OPENCODE_PASSWORD",
   "OPENCODE_DISABLE_AUTOUPDATE",
+  "BASH_ENV",
   "PATH",
   "LANG",
 ];

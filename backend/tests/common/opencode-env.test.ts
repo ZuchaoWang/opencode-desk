@@ -172,6 +172,7 @@ describe("layerEnv", () => {
       "TMPDIR",
       "OPENCODE_PASSWORD",
       "OPENCODE_DISABLE_AUTOUPDATE",
+      "BASH_ENV",
       "PATH",
       "LANG",
     ])

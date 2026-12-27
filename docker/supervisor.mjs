@@ -132,6 +132,9 @@ function programsFromEnv() {
         TMPDIR: runtimeDir,
         OPENCODE_PASSWORD: password,
         OPENCODE_DISABLE_AUTOUPDATE: "1",
+        // Every non-interactive bash the agent runs sources this file, which
+        // puts the account's nvm and pyenv on PATH (deploy.md §3.2).
+        BASH_ENV: `${APP}/docker/shell-env.sh`,
       },
       // Provider credentials and model variables for this server arrive
       // through this file in the user's own home, over the image's
