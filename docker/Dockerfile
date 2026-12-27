@@ -54,12 +54,13 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 # The research runtime. The product's users analyze data and produce documents
-# through agent skills, and no user can install system packages, so the image
-# carries what those skills call: document and OCR tools, a system Chromium
-# for the two browser CLIs, one system-wide Python environment, and the npm
-# globals and browsers they need. Versions the skills were reviewed against
-# are pinned here and in docker/requirements-research.txt, so a rebuild
-# installs the same runtimes. See docs/implementation/deploy.md §3.1.
+# through agent skills, and the skills need runtimes a fresh container would
+# otherwise lack, so the image carries what those skills call: document and OCR
+# tools, a system Chromium for the two browser CLIs, one system-wide Python
+# environment, and the npm globals and browsers they need. Versions the skills
+# were reviewed against are pinned here and in docker/requirements-research.txt,
+# so a rebuild installs the same runtimes. See docs/implementation/deploy.md
+# §3.1.
 
 # Document, OCR, and PDF tooling plus a system Chromium. The chromium package
 # brings the shared libraries the Playwright browser build below also needs;
@@ -186,16 +187,20 @@ RUN apt-get update \
 ARG NVM_VERSION=v0.42.0
 ARG PYENV_VERSION=v2.9.1
 ARG PYENV_VIRTUALENV_VERSION=v1.4.1
-RUN git clone --depth 1 --branch "$NVM_VERSION" https://github.com/nvm-sh/nvm.git \
-      /opt/opencode-desk/toolchains/nvm \
-  && git clone --depth 1 --branch "$PYENV_VERSION" https://github.com/pyenv/pyenv.git \
-      /opt/opencode-desk/toolchains/pyenv \
-  && git clone --depth 1 --branch "$PYENV_VIRTUALENV_VERSION" \
-      https://github.com/pyenv/pyenv-virtualenv.git \
+# Release tarballs from GitHub's codeload host. A git clone over HTTP/2 failed
+# in the rootless build on this host ("curl 16 Error in the HTTP2 framing
+# layer"), and a tarball leaves no .git to remove.
+RUN mkdir -p /opt/opencode-desk/toolchains/nvm \
       /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv \
-  && rm -rf /opt/opencode-desk/toolchains/nvm/.git \
-      /opt/opencode-desk/toolchains/pyenv/.git \
-      /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv/.git
+  && curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+      "https://github.com/nvm-sh/nvm/archive/refs/tags/${NVM_VERSION}.tar.gz" \
+    | tar -xzf - --strip-components=1 -C /opt/opencode-desk/toolchains/nvm \
+  && curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+      "https://github.com/pyenv/pyenv/archive/refs/tags/${PYENV_VERSION}.tar.gz" \
+    | tar -xzf - --strip-components=1 -C /opt/opencode-desk/toolchains/pyenv \
+  && curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
+      "https://github.com/pyenv/pyenv-virtualenv/archive/refs/tags/${PYENV_VIRTUALENV_VERSION}.tar.gz" \
+    | tar -xzf - --strip-components=1 -C /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv
 
 # The image's own files come last, below the layers that download: a change to
 # a script or to runtime.env then rebuilds none of them.
