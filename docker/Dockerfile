@@ -187,20 +187,22 @@ RUN apt-get update \
 ARG NVM_VERSION=v0.42.0
 ARG PYENV_VERSION=v2.9.1
 ARG PYENV_VIRTUALENV_VERSION=v1.4.1
-# Release tarballs from GitHub's codeload host. A git clone over HTTP/2 failed
-# in the rootless build on this host ("curl 16 Error in the HTTP2 framing
-# layer"), and a tarball leaves no .git to remove.
+# Release tarballs from GitHub's codeload host, fetched over HTTP/1.1: a git
+# clone and curl over HTTP/2 both failed inside the rootless build on this host
+# ("curl 16 Error in the HTTP2 framing layer", "HTTP/2 stream 1 was not closed
+# cleanly"). A tarball leaves no .git to remove.
 RUN mkdir -p /opt/opencode-desk/toolchains/nvm \
       /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv \
-  && curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
-      "https://github.com/nvm-sh/nvm/archive/refs/tags/${NVM_VERSION}.tar.gz" \
-    | tar -xzf - --strip-components=1 -C /opt/opencode-desk/toolchains/nvm \
-  && curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
-      "https://github.com/pyenv/pyenv/archive/refs/tags/${PYENV_VERSION}.tar.gz" \
-    | tar -xzf - --strip-components=1 -C /opt/opencode-desk/toolchains/pyenv \
-  && curl -fsSL --retry 3 --retry-delay 2 --connect-timeout 30 \
-      "https://github.com/pyenv/pyenv-virtualenv/archive/refs/tags/${PYENV_VIRTUALENV_VERSION}.tar.gz" \
-    | tar -xzf - --strip-components=1 -C /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv
+  && curl --http1.1 -4 -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30 \
+      -o /tmp/nvm.tar.gz "https://github.com/nvm-sh/nvm/archive/refs/tags/${NVM_VERSION}.tar.gz" \
+  && tar -xzf /tmp/nvm.tar.gz --strip-components=1 -C /opt/opencode-desk/toolchains/nvm \
+  && curl --http1.1 -4 -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30 \
+      -o /tmp/pyenv.tar.gz "https://github.com/pyenv/pyenv/archive/refs/tags/${PYENV_VERSION}.tar.gz" \
+  && tar -xzf /tmp/pyenv.tar.gz --strip-components=1 -C /opt/opencode-desk/toolchains/pyenv \
+  && curl --http1.1 -4 -fsSL --retry 5 --retry-all-errors --retry-delay 2 --connect-timeout 30 \
+      -o /tmp/pyenv-virtualenv.tar.gz "https://github.com/pyenv/pyenv-virtualenv/archive/refs/tags/${PYENV_VIRTUALENV_VERSION}.tar.gz" \
+  && tar -xzf /tmp/pyenv-virtualenv.tar.gz --strip-components=1 -C /opt/opencode-desk/toolchains/pyenv/plugins/pyenv-virtualenv \
+  && rm -f /tmp/nvm.tar.gz /tmp/pyenv.tar.gz /tmp/pyenv-virtualenv.tar.gz
 
 # The image's own files come last, below the layers that download: a change to
 # a script or to runtime.env then rebuilds none of them.
