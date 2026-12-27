@@ -8,6 +8,10 @@
 # installation (sudo, nvm, pyenv), control passwords, the backend API,
 # persistence across a recreate, and the uid conflict guard. Stops at the
 # first failure and prints what passed.
+#
+# The container runs with memory, CPU and process limits below compose.yaml's,
+# and a check that gives no answer within CHECK_TIMEOUT seconds fails, so a
+# command that runs away inside the container cannot starve the host.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,13 +25,28 @@ LINK_PLANTED=0
 log() { printf '%s\n' "$*"; }
 pass() { PASSED=$((PASSED + 1)); log "ok   - $*"; }
 fail() { log "FAIL - $*" >&2; exit 1; }
+CHECK_TIMEOUT="${CHECK_TIMEOUT:-180}"
+# The command runs in a bash of its own, so the limit holds for a shell
+# function as well as for a program; the functions checks call are exported
+# where they are defined.
+limited() { timeout -k 5 "$CHECK_TIMEOUT" bash -c '"$@"' bash "$@"; }
 check() { # check <description> <command...>
-  local desc="$1" out; shift
-  if out="$( "$@" 2>&1 )"; then pass "$desc"; else fail "$desc${out:+ — command output: $out}"; fi
+  local desc="$1" out status; shift
+  out="$(limited "$@" 2>&1)" && status=0 || status=$?
+  case "$status" in
+    0) pass "$desc" ;;
+    124 | 137) fail "$desc — no answer within $CHECK_TIMEOUT s" ;;
+    *) fail "$desc${out:+ — command output: $out}" ;;
+  esac
 }
 check_fails() { # the command is expected to fail
-  local desc="$1"; shift
-  if "$@" >/dev/null 2>&1; then fail "$desc (command unexpectedly succeeded)"; else pass "$desc"; fi
+  local desc="$1" status; shift
+  limited "$@" >/dev/null 2>&1 && status=0 || status=$?
+  case "$status" in
+    0) fail "$desc (command unexpectedly succeeded)" ;;
+    124 | 137) fail "$desc — no answer within $CHECK_TIMEOUT s" ;;
+    *) pass "$desc" ;;
+  esac
 }
 cleanup() {
   local code=$?
@@ -121,7 +140,10 @@ sudo -n install -o 1002 -g 1002 -m 0600 "$WORK/opencode-env" "$WORK/data/user-02
 rm -f "$WORK/opencode-env"
 
 run_container() { # $1 = extra env assignments (may be empty)
+  # Limits below compose.yaml's (10 GB, 3 CPUs, 4096 processes): a check that
+  # runs away must hit a limit inside this container, not on the host.
   sudo -n docker run -d --name "$NAME" \
+    --memory=4g --memory-swap=4g --cpus=2 --pids-limit=1024 \
     -p 127.0.0.1::8080 \
     -v "$WORK/config:/etc/opencode-desk:ro" \
     -v "$WORK/data/user-01:/home/user-01" \
@@ -153,9 +175,12 @@ server_env_exec() { # server_env_exec <user> <port> <command...> — runs the co
 }
 api() { # api <method> <path> [curl args...]
   local method="$1" path="$2"; shift 2
-  curl -s -X "$method" "http://127.0.0.1:$PORT$path" "$@"
+  curl -s --max-time 120 -X "$method" "http://127.0.0.1:$PORT$path" "$@"
 }
 export -f api # used inside bash -c below
+# limited() runs a check's command in a bash of its own, which needs the
+# functions some checks call.
+export -f exec_as server_env_exec
 
 # --- 1. first start ---------------------------------------------------------------
 log "starting the container"

@@ -15,6 +15,9 @@ if [ -n "${HOME:-}" ]; then
     PYENV_ROOT="${PYENV_ROOT:-$HOME/.pyenv}"
     export PYENV_ROOT
     export PATH="$PYENV_ROOT/bin:$PATH"
-    eval "$(pyenv init -)"
+    # pyenv is a bash script, and BASH_ENV reaches every bash this file
+    # starts. The call clears it: otherwise each pyenv run would source this
+    # file again and start another one, without end.
+    eval "$(BASH_ENV= pyenv init -)"
   fi
 fi
