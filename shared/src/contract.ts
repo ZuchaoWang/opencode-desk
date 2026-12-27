@@ -496,6 +496,7 @@ export const deskEventSchema = z.discriminatedUnion("type", [
     conversation: conversationSummarySchema,
   }),
   z.object({ type: z.literal("conversation.deleted"), id: SESSION_ID }),
+  z.object({ type: z.literal("conversations.changed"), project: z.string().min(1) }),
   z.object({
     type: z.literal("message.updated"),
     conversationId: SESSION_ID,

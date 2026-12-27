@@ -2,7 +2,7 @@ import type { DeskEvent, OpencodeState } from "@desk/contract";
 import { useEffect } from "react";
 import { useStore } from "react-redux";
 import { API_BASE } from "../api/client";
-import { deskApi } from "../api/deskApi";
+import { conversationListTags, deskApi } from "../api/deskApi";
 import type { RootState } from "../store";
 import { useAppDispatch, useAppSelector } from "../store";
 import {
@@ -33,7 +33,7 @@ export interface EventStreamState {
 
 // Connects once per authenticated session, reconnects with exponential backoff,
 // and dispatches every valid DeskEvent. The stream is volatile: anything missed
-// during a disconnect is recovered by reloading the open conversation.
+// during a disconnect is recovered by refreshing the open chat and lists.
 export function useEventStream(): EventStreamState {
   const dispatch = useAppDispatch();
   const store = useStore<RootState>();
@@ -89,6 +89,17 @@ export function useEventStream(): EventStreamState {
       const event: DeskEvent = decoded.event;
       if (frame.event !== "message" && frame.event !== event.type) {
         console.warn("desk: ignored event stream frame (unknown event name)");
+        return;
+      }
+
+      if (event.type === "conversations.changed") {
+        // Archiving changes list membership and automation links, not the open chat.
+        dispatch(
+          deskApi.util.invalidateTags([
+            ...conversationListTags(event.project),
+            { type: "Automations", id: event.project },
+          ]),
+        );
         return;
       }
 
@@ -173,7 +184,10 @@ export function useEventStream(): EventStreamState {
           dispatch(streamStateChanged("connected"));
           // A browser reconnect does not mean the turn stopped; refresh what is
           // on screen because the stream does not replay missed events.
-          if (connectedBefore) reloadOpen();
+          if (connectedBefore) {
+            reloadOpen();
+            dispatch(deskApi.util.invalidateTags(["Project", "ConversationList", "Automations"]));
+          }
           connectedBefore = true;
 
           // A silently dead connection (a sleeping laptop, a dropped proxy

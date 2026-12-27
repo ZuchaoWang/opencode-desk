@@ -36,12 +36,8 @@ export interface EventsHooks {
   // The project travels by id; the hook opens it through the project opener
   // like every other privileged operation.
   onTurnEnd?: (user: UserContext, projectId: string, outcome: TurnOutcome) => void | Promise<void>;
-  // Called synchronously when a root session's summary is about to be emitted
-  // as changed, before the frame reaches any page: the wiring drops the
-  // conversation service's cached list of the session's project, so the
-  // refetch the frame triggers answers fresh. Synchronous on purpose — the
-  // drop must land before the page can react. The project travels by id,
-  // like onTurnEnd.
+  // Drop the cached list synchronously before reporting a change to a
+  // root session's summary or its membership in the list.
   onSummaryChanged?: (user: UserContext, projectId: string) => void;
 }
 
@@ -380,6 +376,16 @@ export class EventsHub {
         this.emit(stream, { type: "conversation.deleted", id: sessionId(sessionID) });
         return;
       }
+      case "session.archived":
+      case "session.unarchived": {
+        // Archiving affects navigation, not an open chat or a running turn.
+        if (sessionID === null) return;
+        const session = await stream.client.getSession(sessionID);
+        if (this.closed || session.parentID != null) return;
+        const project = this.invalidateList(stream, session.location.directory);
+        if (project !== null) this.emit(stream, { type: "conversations.changed", project });
+        return;
+      }
       case "session.execution.started": {
         if (sessionID === null) return;
         stream.running.add(sessionID);
@@ -496,6 +502,16 @@ export class EventsHub {
     }
   }
 
+  // Invalidate before sending the event so the browser's refetch sees the change.
+  private invalidateList(stream: UserStream, directory: string): string | null {
+    if (!inside(stream.user.workspace, directory)) return null;
+    const projectID = this.deps.projectForDirectory(stream.user, directory);
+    if (projectID === null) return null;
+    const user = this.deps.userFor(stream.user.config.id) ?? stream.user;
+    this.hooks.onSummaryChanged?.(user, projectID);
+    return projectID;
+  }
+
   // Refetch one session and write its summary, or its parent's subagent list
   // when it is a child. The event envelope was already checked; the session's
   // own directory must also be inside the workspace, or nothing is written.
@@ -523,17 +539,7 @@ export class EventsHub {
     if (options.force !== true && stream.summaries.get(nativeSessionID) === serialized) {
       return session;
     }
-    // The summary the lists show — the conversation itself, its state, or its
-    // title — is about to change: drop the project's cached list before the
-    // page hears it, so the refetch the frame triggers reads fresh answers
-    // instead of the entry a read during the turn filled. The directory maps
-    // to its project exactly like a turn end does; the workspace root and
-    // every path outside a project drop nothing.
-    const projectID = this.deps.projectForDirectory(stream.user, session.location.directory);
-    if (projectID !== null) {
-      const user = this.deps.userFor(stream.user.config.id) ?? stream.user;
-      this.hooks.onSummaryChanged?.(user, projectID);
-    }
+    this.invalidateList(stream, session.location.directory);
     stream.summaries.set(nativeSessionID, serialized);
     this.emit(stream, { type: "conversation.updated", conversation: summary });
     return session;

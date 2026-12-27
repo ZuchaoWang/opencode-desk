@@ -1,4 +1,4 @@
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import {
@@ -755,6 +755,10 @@ test.describe("text and binary files without a known preview extension", () => {
     await writeFile(join(dir, "first.md"), "The body of the first file.\n", "utf8");
     await writeFile(join(dir, "Dockerfile"), "FROM scratch\n", "utf8");
     await writeFile(join(dir, ".gitignore"), "node_modules/\n", "utf8");
+    await mkdir(join(dir, ".opencode"), { recursive: true });
+    await writeFile(join(dir, ".opencode", "agent.txt"), "Project instructions");
+    await writeFile(join(dir, "opencode.json"), '{"model":"demo"}');
+    await writeFile(join(dir, "opencode.jsonc"), "// project settings\n{}");
     await writeFile(join(dir, "settings.cfg"), "mode=fast\n", "utf8");
     await writeFile(join(dir, "archive.zip"), Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00]));
 
@@ -783,6 +787,15 @@ test.describe("text and binary files without a known preview extension", () => {
     await openFile(page, "settings.cfg");
     await expect(name).toHaveText("settings.cfg");
     await expect(body.locator("pre")).toHaveText("mode=fast");
+
+    await openFile(page, "opencode.json");
+    await expect(body.locator("pre")).toHaveText('{"model":"demo"}');
+    await openFile(page, "opencode.jsonc");
+    await expect(body.locator("pre")).toContainText("// project settings");
+    await fileRow(page, ".opencode").locator('[class*="rowMain"]').click();
+    await openFile(page, "agent.txt");
+    await expect(body.locator("pre")).toHaveText("Project instructions");
+    await expect(fileRow(page, ".git")).toHaveCount(0);
 
     // A known binary extension shows the sentence without a request or loader.
     await openFile(page, "archive.zip");

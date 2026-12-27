@@ -755,6 +755,81 @@ describe("project routes with conversations", () => {
   });
 });
 
+describe("archived conversations", () => {
+  it("excludes them from project counts, lists, and search while a direct link answers", async () => {
+    const f = await setup();
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_actv0001", directory: dir, title: "Active run" });
+    f.mock.control.seed({ id: "ses_actb0001", directory: dir, title: "Active notes" });
+    f.mock.control.seed({ id: "ses_arco0001", directory: dir, title: "Archived notes" });
+    f.mock.control.archiveSession("ses_arco0001");
+
+    const projects = projectsResponseSchema.parse(
+      (await get(f, f.aliceToken, "/api/projects")).json(),
+    );
+    expect(projects.projects.find((project) => project.id === "Lab")?.conversationCount).toBe(2);
+
+    const detail = projectResponseSchema.parse(
+      (await get(f, f.aliceToken, "/api/projects/Lab")).json(),
+    );
+    expect(detail.project).toMatchObject({ id: "Lab", conversationCount: 2 });
+    expect(detail.conversations.map((conversation) => conversation.id)).toEqual([
+      "ses_actb0001",
+      "ses_actv0001",
+    ]);
+
+    const list = conversationsResponseSchema.parse(
+      (await get(f, f.aliceToken, "/api/projects/Lab/conversations")).json(),
+    );
+    expect(list.conversations.map((conversation) => conversation.id)).toEqual([
+      "ses_actb0001",
+      "ses_actv0001",
+    ]);
+    const search = conversationsResponseSchema.parse(
+      (await get(f, f.aliceToken, "/api/projects/Lab/conversations?q=notes")).json(),
+    );
+    expect(search.conversations.map((conversation) => conversation.id)).toEqual(["ses_actb0001"]);
+
+    const direct = await get(f, f.aliceToken, "/api/projects/Lab/conversations/ses_arco0001");
+    expect(direct).toMatchObject({ statusCode: 200 });
+    expect(conversationSchema.parse(direct.json())).toMatchObject({
+      id: "ses_arco0001",
+      title: "Archived notes",
+    });
+  });
+
+  it("refreshes a cached list on session.archived and session.unarchived before the event", async () => {
+    const f = await setup({ cacheMs: 30_000 });
+    await f.app.listen({ port: 0, host: "127.0.0.1" });
+    openedApps.push(f.app);
+    const address = f.app.server.address() as AddressInfo;
+    const stream = await openEvents(`http://127.0.0.1:${address.port}`, f.aliceToken);
+    await awaitReady(f, f.aliceCtx);
+    const dir = f.aliceCtx.projectDir("Lab");
+    f.mock.control.seed({ id: "ses_keep0001", directory: dir, title: "Keep" });
+    f.mock.control.seed({ id: "ses_mark0001", directory: dir, title: "To archive" });
+
+    const listedIds = async (): Promise<string[]> =>
+      conversationsResponseSchema
+        .parse((await get(f, f.aliceToken, "/api/projects/Lab/conversations")).json())
+        .conversations.map((conversation) => conversation.id);
+    expect(await listedIds()).toEqual(["ses_mark0001", "ses_keep0001"]);
+
+    f.mock.control.archiveSession("ses_mark0001");
+    await stream.waitFor((text) => text.includes('"type":"conversations.changed"'), 5000);
+    expect(stream.text()).toContain('"project":"Lab"');
+    // The 30-second cache entry was dropped before the frame landed.
+    expect(await listedIds()).toEqual(["ses_keep0001"]);
+
+    f.mock.control.unarchiveSession("ses_mark0001");
+    await stream.waitFor(
+      (text) => text.split('"type":"conversations.changed"').length - 1 >= 2,
+      5000,
+    );
+    expect(await listedIds()).toEqual(["ses_mark0001", "ses_keep0001"]);
+  });
+});
+
 describe("the conversation sync route", () => {
   // The data frames one stream has carried, parsed loosely for counting and
   // strictly (contract schemas) for the payloads the test asserts on.

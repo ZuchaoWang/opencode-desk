@@ -247,9 +247,9 @@ describe("symlink entries", () => {
 
   it("never reads through a link whose target is a hidden entry", async () => {
     const service = createFileService();
-    await mkdir(join(projectDir, ".opencode"), { recursive: true });
-    await writeFile(join(projectDir, ".opencode", "secret.txt"), "s");
-    await symlink(".opencode/secret.txt", join(projectDir, "alias.txt"));
+    await mkdir(join(projectDir, ".git"), { recursive: true });
+    await writeFile(join(projectDir, ".git", "secret.txt"), "s");
+    await symlink(".git/secret.txt", join(projectDir, "alias.txt"));
 
     await withHandle(async (handle) => {
       await expect(service.open(handle, "alias.txt")).rejects.toMatchObject({
@@ -263,7 +263,7 @@ describe("symlink entries", () => {
       const renamed = await service.rename(handle, "alias.txt", "alias2.txt");
       expect(renamed).toMatchObject({ path: "alias2.txt" });
     });
-    expect(await readFile(join(projectDir, ".opencode", "secret.txt"), "utf8")).toBe("s");
+    expect(await readFile(join(projectDir, ".git", "secret.txt"), "utf8")).toBe("s");
   });
 });
 
@@ -788,7 +788,7 @@ describe("owner fallback for unreadable files", () => {
   });
 
   it("does not fall back for hidden, outside, or missing targets", async () => {
-    const hiddenDir = join(projectDir, ".opencode");
+    const hiddenDir = join(projectDir, ".git");
     await mkdir(hiddenDir, { recursive: true });
     const hidden = join(hiddenDir, "owner-hidden.txt");
     await writeFile(hidden, "hidden");
@@ -807,9 +807,9 @@ describe("owner fallback for unreadable files", () => {
     });
     try {
       await withHandle(async (handle) => {
-        await expect(service.open(handle, ".opencode/owner-hidden.txt")).rejects.toMatchObject({
-          status: 404,
-          code: "not_found",
+        await expect(service.open(handle, ".git/owner-hidden.txt")).rejects.toMatchObject({
+          status: 403,
+          code: "forbidden",
         });
         await expect(service.open(handle, "owner-outside-link.txt")).rejects.toMatchObject({
           status: 404,

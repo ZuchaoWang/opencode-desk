@@ -110,12 +110,16 @@ describe("OpenCodeClient", () => {
         ["/api/info", { version: "2.4.3" }],
         ["/api/model", { data: [{ id: "m1" }, { id: "m2" }] }],
         [
-          "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null",
+          "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null&archived=false",
           { data: [session], cursor: { previous: null, next: null } },
         ],
         [
-          "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null&search=plan&limit=20&order=asc&cursor=c1",
+          "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null&archived=false&search=plan&limit=20&order=asc&cursor=c1",
           { data: [session], cursor: { previous: null, next: "c2" } },
+        ],
+        [
+          "/api/session?parentID=ses_abcdefgh",
+          { data: [session], cursor: { previous: null, next: null } },
         ],
         ["/api/session/ses_abcdefgh", { data: session }],
         [
@@ -152,6 +156,9 @@ describe("OpenCodeClient", () => {
       cursor: "c1",
     });
     expect(filtered.cursor.next).toBe("c2");
+    expect((await c.listChildren("ses_abcdefgh")).map((child) => child.id)).toEqual([
+      "ses_abcdefgh",
+    ]);
     expect((await c.getSession("ses_abcdefgh")).title).toBe("Research plan");
     expect(await c.listMessages("ses_abcdefgh", "asc")).toEqual([]);
     expect(await c.getMessage("ses_abcdefgh", "msg_abcdefgh")).toMatchObject({
@@ -165,8 +172,9 @@ describe("OpenCodeClient", () => {
     const expectedUrls = [
       "/api/info",
       "/api/model",
-      "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null",
-      "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null&search=plan&limit=20&order=asc&cursor=c1",
+      "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null&archived=false",
+      "/api/session?directory=%2Fhome%2Fuser-01%2Fworkspace%2Fdefault&parentID=null&archived=false&search=plan&limit=20&order=asc&cursor=c1",
+      "/api/session?parentID=ses_abcdefgh",
       "/api/session/ses_abcdefgh",
       "/api/session/ses_abcdefgh/message?order=asc&limit=200",
       "/api/session/ses_abcdefgh/message/msg_abcdefgh",

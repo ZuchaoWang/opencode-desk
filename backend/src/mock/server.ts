@@ -474,6 +474,15 @@ function listSessions(state: MockState, query: URLSearchParams, res: ServerRespo
       parentID === "null" ? session.parentID === null : session.parentID === parentID,
     );
   }
+  const archived = query.get("archived");
+  if (archived !== null) {
+    if (archived !== "true" && archived !== "false") {
+      respondError(res, 400, "InvalidRequestError", 'archived must be "true" or "false"');
+      return;
+    }
+    const wantArchived = archived === "true";
+    list = list.filter((session) => (session.time.archived !== undefined) === wantArchived);
+  }
   const search = query.get("search");
   if (search !== null) {
     const needle = search.toLowerCase();
@@ -752,6 +761,12 @@ const CONTROL_HANDLERS: Record<string, (state: MockState, args: JsonObject) => u
   },
   renameSession: (state, args) => {
     state.renameSession(requireString(args, "id"), requireString(args, "title"));
+  },
+  archiveSession: (state, args) => {
+    state.archiveSession(requireString(args, "id"));
+  },
+  unarchiveSession: (state, args) => {
+    state.unarchiveSession(requireString(args, "id"));
   },
   deleteSession: (state, args) => {
     state.deleteSession(requireString(args, "id"));

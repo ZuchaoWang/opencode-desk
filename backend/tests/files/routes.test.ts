@@ -283,16 +283,17 @@ describe("file routes", () => {
     expect(hookCalls).toHaveLength(0);
   });
 
-  it("keeps nothing when a later file has a hidden name", async () => {
+  it("keeps nothing when a later file names an existing folder", async () => {
     hookCalls.length = 0;
+    mkdirSync(join(projectPath, "atomic-folder"), { recursive: true });
     const response = await upload("", [
-      { filename: "hidden-first.txt", content: "hi" },
-      { filename: "opencode.json", content: "hi" },
+      { filename: "atomic-first.txt", content: "hi" },
+      { filename: "atomic-folder", content: "hi" },
     ]);
-    expect(response.statusCode).toBe(403);
-    expect(response.json()).toMatchObject({ error: "forbidden" });
+    expect(response.statusCode).toBe(409);
+    expect(response.json()).toMatchObject({ error: "conflict" });
     const names = readdirSync(projectPath);
-    expect(names).not.toContain("hidden-first.txt");
+    expect(names).not.toContain("atomic-first.txt");
     expect(names.some((name) => name.endsWith(".part"))).toBe(false);
     expect(hookCalls).toHaveLength(0);
   });
@@ -515,15 +516,17 @@ describe("file routes", () => {
     expect(uploaded.json()).toMatchObject({ error: "forbidden" });
   });
 
-  it("lists entries with directories first and hides Desk's own entries", async () => {
+  it("lists entries with directories first and hides only Git metadata", async () => {
     writeFileSync(join(projectPath, "opencode.json"), "{}");
+    mkdirSync(join(projectPath, ".opencode"), { recursive: true });
     const response = await route("GET", "?path=");
     expect(response.statusCode).toBe(200);
     const body = filesResponseSchema.parse(response.json());
     expect(body.path).toBe("");
     const names = body.entries.map((entry) => entry.name);
     expect(names).not.toContain(".git");
-    expect(names).not.toContain("opencode.json");
+    expect(names).toContain("opencode.json");
+    expect(names).toContain(".opencode");
     expect(names).toContain("a.txt");
     expect(names.indexOf("docs")).toBeLessThan(names.indexOf("a.txt"));
   });
@@ -1241,56 +1244,35 @@ fs.writeFileSync(path.join(outdir, path.basename(source, path.extname(source)) +
     }
   });
 
-  it("never serves hidden entry content and refuses hidden write names", async () => {
+  it("lists, serves and writes the OpenCode configuration entries", async () => {
+    mkdirSync(join(projectPath, ".opencode"), { recursive: true });
+    writeFileSync(join(projectPath, ".opencode", "agent.json"), "{}");
     writeFileSync(join(projectPath, "opencode.json"), "{}");
+
+    const root = await route("GET", "?path=");
+    const rootNames = filesResponseSchema.parse(root.json()).entries.map((entry) => entry.name);
+    expect(rootNames).toEqual(expect.arrayContaining([".opencode", "opencode.json"]));
+
+    const inner = await route("GET", "?path=.opencode");
+    expect(inner.statusCode).toBe(200);
+    expect(filesResponseSchema.parse(inner.json()).entries.map((entry) => entry.name)).toEqual([
+      "agent.json",
+    ]);
+
     const raw = await route("GET", "/raw?path=opencode.json");
-    expect(raw.statusCode).toBe(404);
-    expect(raw.json()).toMatchObject({ error: "not_found" });
+    expect(raw.statusCode).toBe(200);
+    expect(raw.body).toBe("{}");
+    const innerRaw = await route("GET", "/raw?path=.opencode/agent.json");
+    expect(innerRaw.statusCode).toBe(200);
+    expect(innerRaw.body).toBe("{}");
 
-    const previewJson = await route("GET", "/preview?path=opencode.json");
-    expect(previewJson.statusCode).toBe(404);
-    expect(previewJson.json()).toMatchObject({ error: "not_found" });
-
-    mkdirSync(join(projectPath, ".opencode"), { recursive: true });
-    writeFileSync(join(projectPath, ".opencode", "x.pdf"), "%PDF-1.4\n");
-    const previewPdf = await route("GET", "/preview?path=.opencode/x.pdf");
-    expect(previewPdf.statusCode).toBe(404);
-    expect(previewPdf.json()).toMatchObject({ error: "not_found" });
-
-    writeFileSync(join(projectPath, ".opencode", "x.docx"), "not a document");
-    const previewOffice = await route("GET", "/preview?path=.opencode/x.docx");
-    expect(previewOffice.statusCode).toBe(404);
-
+    // A configuration file is created, replaced, renamed and removed like
+    // any other. The per-file upload limit of this app is two bytes.
     const uploaded = await upload("", [{ filename: "opencode.jsonc", content: "{}" }]);
-    expect(uploaded.statusCode).toBe(403);
-    expect(uploaded.json()).toMatchObject({ error: "forbidden" });
-
-    const created = await app.inject({
-      method: "POST",
-      url: `/api/projects/${PROJECT}/files/mkdir`,
-      headers: auth(aliceToken),
-      payload: { path: "", name: "opencode.jsonc" },
-    });
-    expect(created.statusCode).toBe(403);
-    expect(created.json()).toMatchObject({ error: "forbidden" });
-
-    await writeFile(join(projectPath, "hidden-source.txt"), "hi");
-    const renamed = await app.inject({
-      method: "POST",
-      url: `/api/projects/${PROJECT}/files/rename`,
-      headers: auth(aliceToken),
-      payload: { path: "hidden-source.txt", name: "opencode.json" },
-    });
-    expect(renamed.statusCode).toBe(403);
-    expect(renamed.json()).toMatchObject({ error: "forbidden" });
-
-    // Removal stays allowed so the user can delete a file the agent created.
-    const removed = await route("DELETE", "?path=opencode.json");
-    expect(removed.statusCode).toBe(204);
-  });
-
-  it("refuses writes anywhere under a hidden directory", async () => {
-    mkdirSync(join(projectPath, ".opencode"), { recursive: true });
+    expect(uploaded.statusCode).toBe(201);
+    const replaced = await upload("", [{ filename: "opencode.json", content: "[]" }]);
+    expect(replaced.statusCode).toBe(201);
+    expect(await readFile(join(projectPath, "opencode.json"), "utf8")).toBe("[]");
 
     const created = await app.inject({
       method: "POST",
@@ -1298,64 +1280,50 @@ fs.writeFileSync(path.join(outdir, path.basename(source, path.extname(source)) +
       headers: auth(aliceToken),
       payload: { path: ".opencode", name: "sub" },
     });
-    expect(created.statusCode).toBe(403);
-    expect(created.json()).toMatchObject({ error: "forbidden" });
-    expect(statSync(join(projectPath, ".opencode"), { throwIfNoEntry: false })?.isDirectory()).toBe(
-      true,
-    );
-    expect(() => statSync(join(projectPath, ".opencode", "sub"))).toThrow();
+    expect(created.statusCode).toBe(201);
+    const uploadedInside = await upload(".opencode", [{ filename: "note.txt", content: "hi" }]);
+    expect(uploadedInside.statusCode).toBe(201);
 
-    const uploaded = await upload(".opencode", [{ filename: "secret.txt", content: "hi" }]);
-    expect(uploaded.statusCode).toBe(403);
-    expect(uploaded.json()).toMatchObject({ error: "forbidden" });
-    expect(() => statSync(join(projectPath, ".opencode", "secret.txt"))).toThrow();
-
-    // Rename cannot move across directories (the new name is a leaf), so the
-    // closest reachable target is a file inside the hidden directory.
-    await writeFile(join(projectPath, ".opencode", "move-me.txt"), "hi");
+    const renamed = await app.inject({
+      method: "POST",
+      url: `/api/projects/${PROJECT}/files/rename`,
+      headers: auth(aliceToken),
+      payload: { path: "opencode.json", name: "opencode.json.bak" },
+    });
+    expect(renamed.statusCode).toBe(200);
     const renamedInside = await app.inject({
       method: "POST",
       url: `/api/projects/${PROJECT}/files/rename`,
       headers: auth(aliceToken),
-      payload: { path: ".opencode/move-me.txt", name: "moved.txt" },
+      payload: { path: ".opencode/note.txt", name: "moved.txt" },
     });
-    expect(renamedInside.statusCode).toBe(403);
-    expect(renamedInside.json()).toMatchObject({ error: "forbidden" });
-    expect(await readFile(join(projectPath, ".opencode", "move-me.txt"), "utf8")).toBe("hi");
+    expect(renamedInside.statusCode).toBe(200);
+    expect(await readFile(join(projectPath, ".opencode", "moved.txt"), "utf8")).toBe("hi");
 
-    writeFileSync(join(projectPath, "opencode.json"), "{}");
-    const renamedSource = await app.inject({
-      method: "POST",
-      url: `/api/projects/${PROJECT}/files/rename`,
-      headers: auth(aliceToken),
-      payload: { path: "opencode.json", name: "notes.txt" },
-    });
-    expect(renamedSource.statusCode).toBe(403);
-    expect(renamedSource.json()).toMatchObject({ error: "forbidden" });
-    expect(await readFile(join(projectPath, "opencode.json"), "utf8")).toBe("{}");
-
-    writeFileSync(join(projectPath, ".opencode", "x"), "hi");
-    const removed = await route("DELETE", "?path=.opencode/x");
+    const removed = await route("DELETE", "?path=.opencode/moved.txt");
     expect(removed.statusCode).toBe(204);
   });
 
-  it("never serves hidden content reached through a project-internal symlink", async () => {
-    mkdirSync(join(projectPath, ".opencode"), { recursive: true });
-    writeFileSync(join(projectPath, ".opencode", "secret.json"), "{}");
-    writeFileSync(join(projectPath, ".opencode", "secret.docx"), "not a document");
-    writeFileSync(join(projectPath, "opencode.json"), "{}");
+  it("never serves Git metadata reached through a project-internal symlink", async () => {
+    mkdirSync(join(projectPath, ".git"), { recursive: true });
+    writeFileSync(join(projectPath, ".git", "secret.json"), "{}");
+    writeFileSync(join(projectPath, ".git", "secret.docx"), "not a document");
+    writeFileSync(join(projectPath, ".git", "secret.txt"), "s");
 
-    await symlink(".opencode", join(projectPath, "alias"));
+    await symlink(".git", join(projectPath, "alias"));
+    expect((await route("GET", "?path=alias")).statusCode).toBe(403);
+    expect((await route("DELETE", "?path=alias/secret.json")).statusCode).toBe(403);
+    expect((await upload("alias", [{ filename: "x", content: "hi" }])).statusCode).toBe(403);
     const aliasRaw = await route("GET", "/raw?path=alias/secret.json");
     expect(aliasRaw.statusCode).toBe(404);
     expect(aliasRaw.json()).toMatchObject({ error: "not_found" });
 
-    await symlink("opencode.json", join(projectPath, "notes.txt"));
+    await symlink(".git/secret.txt", join(projectPath, "notes.txt"));
     const notes = await route("GET", "/raw?path=notes.txt");
     expect(notes.statusCode).toBe(404);
     expect(notes.json()).toMatchObject({ error: "not_found" });
 
-    await symlink(".opencode/secret.docx", join(projectPath, "alias.docx"));
+    await symlink(".git/secret.docx", join(projectPath, "alias.docx"));
     const office = await route("GET", "/preview?path=alias.docx");
     expect(office.statusCode).toBe(404);
     expect(office.json()).toMatchObject({ error: "not_found" });

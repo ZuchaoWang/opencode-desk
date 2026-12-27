@@ -125,7 +125,7 @@ No conversation is created automatically.
 
 ### 4.4 Project Overview
 
-The overview shows the project name, a **New Chat** button, and the conversation list. Search filters conversation titles within this project.
+The overview shows the project name, a **New Chat** button, and the conversation list. Search filters conversation titles within this project. The sidebar, overview, search results, and conversation counts exclude archived sessions. A direct link still opens an archived conversation.
 
 The overview also carries the project's Files and Status panel: on desktop beside the conversation list, on mobile through the bottom navigation, which switches between Overview, Files, and Status. The panel has its own addresses, which name the project alone: `/projects/:projectId/files`, `/projects/:projectId/status`, and `/projects/:projectId/files/:path`. A file opened from the overview is previewed in the panel as on a conversation, and the overview's Status is the project's (§4.8).
 
@@ -285,7 +285,9 @@ The browser follows the open page's project directory. The agent can read files 
 
 PDF, Markdown, images, CSV, and plain text render in the browser. Plain text also covers dotfiles, extensionless names, and other files whose bytes are valid UTF-8 without a NUL byte; known binary formats show no preview. A CSV or TSV renders as a table by default and has a **View as text** toggle. The backend converts Word, PowerPoint, and Excel to PDF for read-only preview. Video (`.mp4`, `.m4v`, `.webm`, `.ogv`, `.mov`, `.mkv`) and audio (`.mp3`, `.wav`, `.ogg`, `.oga`, `.opus`, `.m4a`, `.aac`, `.flac`, `.weba`) play in the browser's own player; a format the browser cannot decode says so. A PDF's page navigation stays visible while its pages scroll (§4.9).
 
-Files are referenced by copying their project-relative path and pasting it into a message. A file is downloaded from the menu of its row; a folder cannot be downloaded. Files hides OpenCode configuration, credential files, and Git metadata.
+Files are referenced by copying their project-relative path and pasting it into a message. A file is downloaded from the menu of its row; a folder cannot be downloaded. Only `.git` is hidden. Project configuration files such as `opencode.json`, `opencode.jsonc`, and files under `.opencode/` are visible.
+
+The agent's permission rules do not restrict the user's file actions. Desk still checks project ownership, filesystem permissions, and [upload limits](../implementation/api.md#5-files). **Upload** writes to the project root, even when a subfolder is expanded. A file with the same name there is replaced without confirmation. A folder with that name blocks the upload. Desk has no trash or undo for replacements or deletions.
 
 ### 7.2 Status
 
@@ -344,7 +346,7 @@ Remote                origin  github.com/nemo/research
 
 **Git repository.** It shows one row per remote, the one the branch tracks first: the remote's name and address, the address being a link only when it is a web address. Then the branch and its upstream branch; how far the branch is ahead of and behind the upstream as of the last fetch, since Desk never fetches; the uncommitted changes by kind, also before the first commit; and the latest commit with its short hash and time. A project root without a repository says "No Git repository"; a repository that cannot be read says "Git information is unavailable". There are no Git operations.
 
-**Automations.** Each automation is one row that expands in place: its name, its status, when it runs and when it runs next. Only an active automation has a next run; a paused one says so, whatever due time OpenCode keeps stored. Expanded, it shows the last run and its outcome, the number of runs, what kind of action it is, its time zone, when it expires, the conversation that created it, and when it was created and last changed. Its times are shown in its own time zone, and the expanded row names that zone even when it is the browser's. What an automation sends or runs is never shown, and there are no controls: automations are managed in conversation.
+**Automations.** Each automation is one row that expands in place: its name, its status, when it runs and when it runs next. Only an active automation has a next run; a paused one says so, whatever due time OpenCode keeps stored. Expanded, it shows the last run and its outcome, the number of runs, what kind of action it is, its time zone, when it expires, and when it was created and last changed. It links to the conversation that created it only if that conversation appears in the project's list. Its times are shown in its own time zone, and the expanded row names that zone even when it is the browser's. What an automation sends or runs is never shown, and there are no controls: automations are managed in conversation.
 
 The sections are read when the view opens, when a turn ends, when a file of the project changes, and every 30 seconds while the view is visible.
 

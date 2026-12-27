@@ -136,6 +136,33 @@ function holdFirst(route: Route, held: Route[]): void {
 }
 
 test.describe("the project overview", () => {
+  test("archiving and restoring refresh both lists without closing an open chat", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await login(page, env);
+    const project = "Archive checks";
+    const id = await createProjectWithConversation(page, project);
+    const sidebar = page.getByRole("complementary", { name: "Projects" });
+    const link = sidebar.locator(`a[href$="/chats/${id}"]`);
+    await expect(link).toBeVisible();
+    await control(env.mocks.demo, "archiveSession", { id });
+    await expect(link).toHaveCount(0);
+    await expect(page.getByText("No conversations yet.")).toBeVisible();
+    await control(env.mocks.demo, "unarchiveSession", { id });
+    await expect(link).toBeVisible();
+    await expect(page.getByText("1 conversation")).toBeVisible();
+    await overviewLink(page).click();
+    const reply = page.getByText("Mock reply from the scripted turn.");
+    await expect(reply).toBeVisible();
+    await control(env.mocks.demo, "archiveSession", { id });
+    await expect(link).toHaveCount(0);
+    await expect(reply).toBeVisible();
+    await page.reload();
+    await expect(reply).toBeVisible();
+    await expect(link).toHaveCount(0);
+  });
+
   test("lists the conversations of the project", async ({ page }) => {
     const env = await deskEnv();
     await login(page, env);

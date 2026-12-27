@@ -50,29 +50,17 @@ export function forbidden(): DeskError {
   return new DeskError(403, "forbidden", "the path leaves the project");
 }
 
-// Judged containment for what an open below the project produced: inside the
-// project's real path, and free of hidden entries in the remainder unless the
-// caller allows them (a listing or a removal by alias). Exported for the
-// upload commit, which re-judges a parent descriptor it held from the stage.
+// Check each open descriptor, including the parent held across upload staging.
 export function judgeDescriptor(
   project: ProjectHandle,
   fd: number,
-  options: { hiddenAllowed?: boolean; onHidden?: () => DeskError } = {},
+  onHidden?: () => DeskError,
 ): void {
   const real = readlinkSync(fdPath(fd));
   if (!isInside(project.realPath, real)) throw forbidden();
-  if (options.hiddenAllowed !== true) {
-    const remainder = relative(project.realPath, real);
-    if (remainder !== "" && remainder.split(sep).some(isHiddenEntry)) {
-      throw options.onHidden?.() ?? forbidden();
-    }
+  if (relative(project.realPath, real).split(sep).some(isHiddenEntry)) {
+    throw onHidden?.() ?? new DeskError(403, "forbidden", "Git metadata is not available");
   }
-}
-
-// Judged containment only: what the intermediates of a chain get. The hidden
-// entries stay the last descriptor's question, where the remainder is known.
-function judgeContained(project: ProjectHandle, fd: number): void {
-  if (!isInside(project.realPath, readlinkSync(fdPath(fd)))) throw forbidden();
 }
 
 // Opens `parts` below the project as a chain, following links, and judges
@@ -82,14 +70,12 @@ function judgeContained(project: ProjectHandle, fd: number): void {
 // a path below a link that leaves the project answers the link's 403, whatever
 // the target is and whether the entry below it exists. Every component is
 // opened in file mode, so the judgment — not the open — decides what an
-// outside path is worth; the caller then decides the kind with `fstat`. The
-// last descriptor is judged for hidden entries in its remainder besides.
+// outside path is worth; the caller then decides the kind with `fstat`.
 // Every intermediate descriptor is closed; a failed judgment closes what was
 // opened.
 export async function openBelow(
   project: ProjectHandle,
   parts: readonly string[],
-  options: { hiddenAllowed?: boolean; onHidden?: () => DeskError } = {},
 ): Promise<FileHandle> {
   let current = project.fd;
   const opened: FileHandle[] = [];
@@ -99,17 +85,16 @@ export async function openBelow(
       // which is a directory by construction.
       const handle = await open(fdPath(project.fd), C.O_RDONLY | C.O_DIRECTORY);
       opened.push(handle);
-      current = handle.fd;
+      judgeDescriptor(project, handle.fd);
     }
     for (const part of parts) {
       const handle = await open(fdPath(current, part), C.O_RDONLY | C.O_NONBLOCK);
       // Pushed before the judgment, so a refusal closes it like every other
       // descriptor this chain opened.
       opened.push(handle);
-      judgeContained(project, handle.fd);
+      judgeDescriptor(project, handle.fd);
       current = handle.fd;
     }
-    judgeDescriptor(project, current, options);
     const last = opened.pop();
     if (last === undefined) throw new Error("an empty path was opened below a project");
     for (const handle of opened) await handle.close().catch(() => {});
@@ -127,8 +112,7 @@ export async function openBelow(
 // judged before the chain opens the next component below it, so no descriptor
 // outside the project is ever opened through; a FIFO or a socket that
 // replaced a component cannot block the request (a socket answers `ENXIO`
-// here). The last descriptor is judged for hidden entries in its remainder
-// besides; the caller checks the kind on the descriptor after the judgment.
+// here). The caller checks the kind on the descriptor after the judgment.
 export function openFileBelow(
   project: ProjectHandle,
   parts: readonly string[],
@@ -142,10 +126,9 @@ export function openFileBelow(
       // Pushed before the judgment, so a refusal closes it like every other
       // descriptor this chain opened.
       opened.push(fd);
-      judgeContained(project, fd);
+      judgeDescriptor(project, fd, onHidden);
       current = fd;
     }
-    judgeDescriptor(project, current, { onHidden });
     const last = opened.pop();
     if (last === undefined) throw new Error("an empty path was opened below a project");
     for (const fd of opened) closeSync(fd);

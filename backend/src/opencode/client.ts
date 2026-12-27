@@ -66,6 +66,10 @@ export class OpenCodeClient {
     return page.data.length;
   }
 
+  // Conversation lists never include archived sessions: OpenCode 2.6.7 filters
+  // them with `archived=false` (omitting it includes both states). Child
+  // lookups below keep the native default so a run under an archived parent is
+  // still readable through a direct link.
   async listSessions(query: {
     directory: string;
     search?: string;
@@ -73,7 +77,11 @@ export class OpenCodeClient {
     order?: "asc" | "desc";
     cursor?: string;
   }): Promise<SessionsPage> {
-    const params = new URLSearchParams({ directory: query.directory, parentID: "null" });
+    const params = new URLSearchParams({
+      directory: query.directory,
+      parentID: "null",
+      archived: "false",
+    });
     if (query.search !== undefined) params.set("search", query.search);
     if (query.limit !== undefined) params.set("limit", String(query.limit));
     if (query.order !== undefined) params.set("order", query.order);

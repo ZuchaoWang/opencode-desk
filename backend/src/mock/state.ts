@@ -75,7 +75,7 @@ export class MockSession {
   readonly id: string;
   readonly projectID: string;
   readonly seq: number;
-  readonly time: { created: number; updated: number };
+  readonly time: { created: number; updated: number; archived?: number };
   directory: string;
   title: string | null;
   parentID: string | null;
@@ -148,7 +148,7 @@ export class MockSession {
       projectID: this.projectID,
       cost: 0,
       tokens: zeroTokens(),
-      time: { created: this.time.created, updated: this.time.updated },
+      time: { ...this.time },
       location: { directory: this.directory },
       ...(this.parentID !== null ? { parentID: this.parentID } : {}),
       ...(this.title !== null ? { title: this.title } : {}),
@@ -246,6 +246,31 @@ export class MockState {
     session.title = title;
     session.time.updated = Date.now();
     this.emitFor(session, "session.renamed", { sessionID: id, title }, true);
+  }
+
+  archiveSession(id: string): void {
+    this.setArchived(id, true);
+  }
+
+  unarchiveSession(id: string): void {
+    this.setArchived(id, false);
+  }
+
+  // Repeating the current state is a no-op, as the native PATCH route says.
+  setArchived(id: string, archived: boolean): void {
+    const session = this.sessions.get(id);
+    if (session === undefined) throw new Error(`unknown session: ${id}`);
+    if ((session.time.archived !== undefined) === archived) return;
+    const now = Date.now();
+    if (archived) session.time.archived = now;
+    else delete session.time.archived;
+    session.time.updated = now;
+    this.emitFor(
+      session,
+      archived ? "session.archived" : "session.unarchived",
+      { sessionID: id },
+      true,
+    );
   }
 
   deleteSession(id: string): void {
@@ -381,6 +406,8 @@ export type MockControl = {
   }): MockSession;
   session(id: string): MockSession | undefined;
   renameSession(id: string, title: string): void;
+  archiveSession(id: string): void;
+  unarchiveSession(id: string): void;
   deleteSession(id: string): void;
   setReady(ready: boolean): void;
   modelCount(): number;
@@ -412,6 +439,8 @@ export function createControl(state: MockState): MockControl {
     seed: (input) => state.createSession(input),
     session: (id) => state.sessions.get(id),
     renameSession: (id, title) => state.renameSession(id, title),
+    archiveSession: (id) => state.archiveSession(id),
+    unarchiveSession: (id) => state.unarchiveSession(id),
     deleteSession: (id) => state.deleteSession(id),
     setReady: (ready) => {
       state.ready = ready;

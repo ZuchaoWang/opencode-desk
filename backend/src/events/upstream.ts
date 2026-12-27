@@ -12,6 +12,8 @@ export const UPSTREAM_TYPES: readonly string[] = [
   "session.created",
   "session.renamed",
   "session.deleted",
+  "session.archived",
+  "session.unarchived",
   "session.moved",
   "session.execution.started",
   "session.execution.succeeded",

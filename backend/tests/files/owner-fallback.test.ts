@@ -146,9 +146,9 @@ it("serves a mode-000 text and PDF file through the owning server", async () => 
 
 it("asks for the resolved target of an in-project link and refuses hidden or outside ones", async () => {
   reads.length = 0;
-  const target = join(projectPath, "target.txt");
+  const target = join(projectPath, "opencode.json");
   const alias = join(projectPath, "alias.txt");
-  const hiddenDir = join(projectPath, ".opencode");
+  const hiddenDir = join(projectPath, ".git");
   const hidden = join(hiddenDir, "secret.txt");
   const hiddenLink = join(projectPath, "hidden-link.txt");
   const outsideDir = join(homeRoot, "outside");
@@ -159,8 +159,8 @@ it("asks for the resolved target of an in-project link and refuses hidden or out
   await mkdir(outsideDir, { recursive: true });
   await writeFile(hidden, "hidden\n");
   await writeFile(outside, "outside\n");
-  await symlink("target.txt", alias);
-  await symlink(".opencode/secret.txt", hiddenLink);
+  await symlink("opencode.json", alias);
+  await symlink(".git/secret.txt", hiddenLink);
   await symlink(outside, outsideLink);
   for (const path of [target, hidden, outside]) await chmod(path, 0o000);
   const mtime = new Date(1_700_000_000_000);
@@ -172,13 +172,14 @@ it("asks for the resolved target of an in-project link and refuses hidden or out
     const linked = await route("raw?path=alias.txt");
     expect(linked.statusCode).toBe(200);
     expect(linked.body).toBe("through a link\n");
-    expect(reads).toEqual([{ directory: projectPath, relative: "target.txt" }]);
+    expect(reads).toEqual([{ directory: projectPath, relative: "opencode.json" }]);
 
-    for (const path of ["hidden-link.txt", "outside-link.txt", ".opencode/secret.txt"]) {
+    for (const path of ["hidden-link.txt", "outside-link.txt"]) {
       const response = await route(`raw?path=${encodeURIComponent(path)}`);
       expect(response.statusCode, path).toBe(404);
       expect(response.json()).toMatchObject({ error: "not_found" });
     }
+    expect((await route("raw?path=.git/secret.txt")).statusCode).toBe(403);
     expect(reads).toHaveLength(1);
   } finally {
     readFile = null;

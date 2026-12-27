@@ -2,24 +2,11 @@ import { sep } from "node:path";
 import { errorCodes } from "@desk/contract";
 import { DeskError } from "../common/errors.js";
 
-// Project entries Desk keeps out of the files view. `.git` is refused outright
-// everywhere. `.opencode` and the project-level configuration files are the
-// user's own OpenCode configuration: listings hide them, their content is never
-// served (`raw` and `preview` answer 404 as if they did not exist), and
-// `mkdir`, `upload`, and `rename` refuse them with 403. `remove` stays allowed
-// so a file the agent created can be deleted.
-export const HIDDEN_ENTRIES = [".git", ".opencode", "opencode.json", "opencode.jsonc"] as const;
-
 export const MAX_ENTRY_NAME_BYTES = 255;
 
+// Apply the same rule to directory listings, requested names and resolved links.
 export function isHiddenEntry(name: string): boolean {
-  return HIDDEN_ENTRIES.some((entry) => entry === name);
-}
-
-// True when any path segment is a hidden entry. Callers pass segments that
-// already passed `checkPath`, which refuses `.git` on its own.
-export function hasHiddenEntry(parts: readonly string[]): boolean {
-  return parts.some((part) => isHiddenEntry(part));
+  return name === ".git";
 }
 
 function invalid(message: string): DeskError {
@@ -45,7 +32,7 @@ export function checkPath(relative: string): string[] {
   for (const segment of relative.split("/")) {
     if (segment === "") throw invalid("the path may not contain empty segments");
     if (segment === "." || segment === "..") throw invalid("the path may not contain . or ..");
-    if (segment === ".git") throw forbidden("Git metadata is not available");
+    if (isHiddenEntry(segment)) throw forbidden("Git metadata is not available");
     parts.push(segment);
   }
   return parts;
@@ -70,7 +57,7 @@ export function isInside(base: string, candidate: string): boolean {
 export function validateEntryName(name: string): string | null {
   if (name.length === 0) return "empty";
   if (Buffer.byteLength(name, "utf8") > MAX_ENTRY_NAME_BYTES) return "too_long";
-  if (name === "." || name === ".." || name === ".git") return "reserved";
+  if (name === "." || name === ".." || isHiddenEntry(name)) return "reserved";
   if (name.includes("/") || name.includes("\\")) return "separator";
   if (hasControlCharacters(name)) return "control_char";
   return null;

@@ -221,6 +221,8 @@ const EVENT_SHAPES: Record<string, { data: string[]; durable: boolean; location:
   },
   "session.renamed": { data: ["sessionID", "title"], durable: true, location: true },
   "session.deleted": { data: ["sessionID"], durable: true, location: true },
+  "session.archived": { data: ["sessionID"], durable: true, location: true },
+  "session.unarchived": { data: ["sessionID"], durable: true, location: true },
   "session.execution.started": { data: ["sessionID"], durable: true, location: true },
   "session.execution.succeeded": { data: ["sessionID"], durable: true, location: true },
   "session.execution.failed": { data: ["error", "sessionID"], durable: true, location: true },
@@ -840,6 +842,11 @@ test("every emitted event type matches the recorded payload shape", async () => 
   ]);
   await api(mock, "POST", "/api/session/ses_think/prompt", { text: "think" });
   await events.waitFor("session.idle", (e) => asRecord(e.data).sessionID === "ses_think");
+  // session.archived, session.unarchived
+  mock.control.archiveSession("ses_think");
+  await events.waitFor("session.archived");
+  mock.control.unarchiveSession("ses_think");
+  await events.waitFor("session.unarchived");
   // session.deleted
   mock.control.deleteSession("ses_ok");
   await events.waitFor("session.deleted");
@@ -1050,6 +1057,70 @@ test("deleteSession removes the session and emits session.deleted", async () => 
   expect(gone.status).toBe(404);
   const list = asArray(asRecord((await api(mock, "GET", "/api/session")).body).data);
   expect(list.map((s) => asRecord(s).id)).not.toContain("ses_d");
+  await events.close();
+});
+
+test("archive state filters session lists and emits session.archived/unarchived", async () => {
+  const mock = await start();
+  const events = await EventStream.open(mock);
+  const dir = "/tmp/opencode-mock/archive";
+  await api(mock, "POST", "/api/session", {
+    id: "ses_actv0001",
+    location: { directory: dir },
+  });
+  await api(mock, "POST", "/api/session", {
+    id: "ses_arco0001",
+    location: { directory: dir },
+  });
+  mock.control.renameSession("ses_actv0001", "Active note");
+  mock.control.renameSession("ses_arco0001", "Archived note");
+
+  mock.control.archiveSession("ses_arco0001");
+  const archivedEvent = await events.waitFor("session.archived");
+  expect(asRecord(archivedEvent.data)).toEqual({ sessionID: "ses_arco0001" });
+  const archivedInfo = sessionInfoSchema.parse(
+    asRecord((await api(mock, "GET", "/api/session/ses_arco0001")).body).data,
+  );
+  expect(typeof archivedInfo.time.archived).toBe("number");
+
+  const listed = async (query: string): Promise<string[]> =>
+    asArray(
+      asRecord(
+        (await api(mock, "GET", `/api/session?directory=${encodeURIComponent(dir)}${query}`)).body,
+      ).data,
+    ).map((session) => String(asRecord(session).id));
+  expect(await listed("")).toEqual(["ses_arco0001", "ses_actv0001"]);
+  expect(await listed("&archived=false")).toEqual(["ses_actv0001"]);
+  expect(await listed("&archived=true")).toEqual(["ses_arco0001"]);
+  expect(await listed("&archived=false&search=Archived")).toEqual([]);
+  const invalid = await api(mock, "GET", "/api/session?archived=maybe");
+  expect(invalid.status).toBe(400);
+  expect(asRecord(invalid.body)).toMatchObject({ _tag: "InvalidRequestError" });
+
+  mock.control.unarchiveSession("ses_arco0001");
+  const unarchivedEvent = await events.waitFor("session.unarchived");
+  expect(asRecord(unarchivedEvent.data)).toEqual({ sessionID: "ses_arco0001" });
+  const unarchivedInfo = sessionInfoSchema.parse(
+    asRecord((await api(mock, "GET", "/api/session/ses_arco0001")).body).data,
+  );
+  expect(unarchivedInfo.time.archived).toBeUndefined();
+  expect(await listed("&archived=false")).toEqual(["ses_arco0001", "ses_actv0001"]);
+
+  // The same transitions are available over the control surface.
+  expect(await controlCall(mock, "archiveSession", { id: "ses_actv0001" })).toBeNull();
+  await events.waitFor(
+    "session.archived",
+    (event) => asRecord(event.data).sessionID === "ses_actv0001",
+  );
+  expect(await listed("&archived=false")).toEqual(["ses_arco0001"]);
+  expect(await controlCall(mock, "unarchiveSession", { id: "ses_actv0001" })).toBeNull();
+  await events.waitFor(
+    "session.unarchived",
+    (event) => asRecord(event.data).sessionID === "ses_actv0001",
+  );
+  expect(await listed("&archived=false")).toEqual(["ses_arco0001", "ses_actv0001"]);
+
+  checkFrames(events.frames);
   await events.close();
 });
 

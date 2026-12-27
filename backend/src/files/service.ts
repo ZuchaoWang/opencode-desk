@@ -43,7 +43,6 @@ import type { ProjectHandle } from "../projects/service.js";
 import { judgeDescriptor, openBelow, openFileBelow, refusedOpen } from "./descriptors.js";
 import {
   checkPath,
-  hasHiddenEntry,
   isHiddenEntry,
   isInside,
   MAX_ENTRY_NAME_BYTES,
@@ -134,14 +133,7 @@ function invalidName(problem: string): DeskError {
   return invalid(`this name cannot be used (${problem})`);
 }
 
-// Hidden configuration entries may not be created, renamed onto, or written
-// inside. `.git` is already refused earlier as a reserved name.
-function refuseHiddenSegments(parts: readonly string[]): void {
-  if (hasHiddenEntry(parts)) throw forbiddenError("this path is not part of the files view");
-}
-
-const hiddenWriteAnswer = (): DeskError =>
-  forbiddenError("this path is not part of the files view");
+// A file link into `.git` looks absent to a reader.
 const hiddenReadAnswer = (): DeskError => notFound("this file does not exist");
 
 function joinRelative(directory: string, name: string): string {
@@ -178,7 +170,7 @@ async function openListedDirectory(
   const parts = checkPath(dirRelative);
   let directory: FileHandle;
   try {
-    directory = await openBelow(handle, parts, { hiddenAllowed: true });
+    directory = await openBelow(handle, parts);
   } catch (error) {
     if (error instanceof DeskError) throw error;
     if (!refusedOpen(error)) throw error;
@@ -200,21 +192,16 @@ async function openListedDirectory(
 // before the kind is decided: a parent whose target is outside the project
 // answers the judge's 403 whatever the target is; a parent that is gone,
 // not a folder, a socket, or inaccessible answers `missing`, the 404 the
-// checks have always given for that shape. `hiddenAllowed` keeps removal by
-// alias working: removing is allowed where serving and writing are not.
+// checks have always given for that shape.
 async function openParentDirectory(
   handle: ProjectHandle,
   dirRelative: string,
   missing: DeskError,
-  options: { hiddenAllowed?: boolean } = {},
 ): Promise<FileHandle> {
   const parts = checkPath(dirRelative);
   let parent: FileHandle;
   try {
-    parent = await openBelow(handle, parts, {
-      onHidden: hiddenWriteAnswer,
-      ...options,
-    });
+    parent = await openBelow(handle, parts);
   } catch (error) {
     if (error instanceof DeskError) throw error;
     if (!refusedOpen(error)) throw error;
@@ -357,7 +344,6 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
   async function openForRead(handle: ProjectHandle, relative: string): Promise<ReadAttempt> {
     if (relative === "") throw invalid("the project root is not a file");
     const parts = checkPath(relative);
-    if (hasHiddenEntry(parts)) throw notFound("this file does not exist");
     try {
       return { kind: "fd", fd: openFileBelow(handle, parts, hiddenReadAnswer) };
     } catch (error) {
@@ -510,8 +496,6 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
   ): Promise<StagedUpload> {
     const problem = validateEntryName(filename);
     if (problem !== null) throw invalidName(problem);
-    const parts = checkPath(dirRelative);
-    refuseHiddenSegments([...parts, filename]);
     const parent = await openParentDirectory(
       handle,
       dirRelative,
@@ -649,7 +633,7 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
       // user's folder keeps no `.part` file from a refused commit.
       try {
         for (const parent of held) {
-          judgeDescriptor(handle, parent.fd, { onHidden: hiddenWriteAnswer });
+          judgeDescriptor(handle, parent.fd);
         }
       } catch (error) {
         for (const upload of staged) {
@@ -759,8 +743,6 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
     async mkdir(handle, dirRelative, name) {
       const problem = validateEntryName(name);
       if (problem !== null) throw invalidName(problem);
-      const parts = checkPath(dirRelative);
-      refuseHiddenSegments([...parts, name]);
       const parent = await openParentDirectory(
         handle,
         dirRelative,
@@ -796,7 +778,6 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
       const problem = validateEntryName(newName);
       if (problem !== null) throw invalidName(problem);
       const sourceParts = checkPath(relative);
-      refuseHiddenSegments(sourceParts);
       const missing = notFound("this entry does not exist");
       const sourceParent = await openParentDirectory(handle, parentOf(relative), missing);
       try {
@@ -806,7 +787,6 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
         const sourceInfo = await lstatOrNull(fdPath(sourceParent.fd, sourceName));
         if (sourceInfo === null) throw missing;
         const targetRelative = joinRelative(parentOf(relative), newName);
-        refuseHiddenSegments(checkPath(targetRelative));
         const targetParent = await openParentDirectory(handle, parentOf(targetRelative), missing);
         try {
           const samePlace =
@@ -840,9 +820,7 @@ export function createFileService(dependencies: FileServiceDependencies = {}): F
       if (relative === "") throw invalid("the project root cannot be removed");
       const parts = checkPath(relative);
       const missing = notFound("this entry does not exist");
-      const parent = await openParentDirectory(handle, parentOf(relative), missing, {
-        hiddenAllowed: true,
-      });
+      const parent = await openParentDirectory(handle, parentOf(relative), missing);
       try {
         const name = parts[parts.length - 1] as string;
         const info = await lstatOrNull(fdPath(parent.fd, name));

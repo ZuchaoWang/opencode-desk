@@ -233,6 +233,7 @@ async function awaitUpstream(mock: MockOpenCode): Promise<void> {
 }
 
 type ConversationUpdated = Extract<DeskEvent, { type: "conversation.updated" }>;
+type ConversationsChanged = Extract<DeskEvent, { type: "conversations.changed" }>;
 type TextDelta = Extract<DeskEvent, { type: "text.delta" }>;
 type MessageUpdated = Extract<DeskEvent, { type: "message.updated" }>;
 type FormsUpdated = Extract<DeskEvent, { type: "forms.updated" }>;
@@ -242,6 +243,8 @@ type FilesChanged = Extract<DeskEvent, { type: "files.changed" }>;
 
 const conversationUpdates = (events: DeskEvent[]): ConversationUpdated[] =>
   events.filter((event): event is ConversationUpdated => event.type === "conversation.updated");
+const conversationsChanges = (events: DeskEvent[]): ConversationsChanged[] =>
+  events.filter((event): event is ConversationsChanged => event.type === "conversations.changed");
 const textDeltas = (events: DeskEvent[]): TextDelta[] =>
   events.filter((event): event is TextDelta => event.type === "text.delta");
 const messageUpdates = (events: DeskEvent[]): MessageUpdated[] =>
@@ -323,6 +326,53 @@ describe("events hub", () => {
       { type: "files.changed", project: "Lab", path: "notes.md" },
       { type: "files.changed", project: "Lab", path: "more.md" },
     ]);
+    collector.close();
+  });
+
+  it("emits conversations.changed and drops the list on session.archived and session.unarchived", async () => {
+    const f = await setup();
+    const mock = must(f.mockFor.get("01"), "alice mock");
+    const lab = f.alice.projectDir("Lab");
+    const collector = new Collector(f.hub, f.alice);
+    await awaitUpstream(mock);
+    const session = mock.control.seed({ id: "ses_archv001", directory: lab, title: "Moved out" });
+    await collector.waitFor(
+      (events) =>
+        conversationUpdates(events).some(
+          (event) => event.conversation.id === sessionId(session.id),
+        ),
+      "the new conversation's summary",
+    );
+    f.listDrops.splice(0);
+
+    mock.control.archiveSession(session.id);
+    await collector.waitFor(
+      (events) => conversationsChanges(events).length === 1,
+      "conversations.changed after archiving",
+    );
+    expect(conversationsChanges(collector.events)[0]).toEqual({
+      type: "conversations.changed",
+      project: "Lab",
+    });
+    // The cache was dropped before the frame reached the subscriber, and an
+    // open conversation was not removed: archiving is not deletion.
+    expect(f.listDrops).toEqual([{ user: f.alice, projectId: "Lab" }]);
+    expect(collector.events.some((event) => event.type === "conversation.deleted")).toBe(false);
+
+    mock.control.unarchiveSession(session.id);
+    await collector.waitFor(
+      (events) => conversationsChanges(events).length === 2,
+      "conversations.changed after unarchiving",
+    );
+    expect(conversationsChanges(collector.events)[1]).toEqual({
+      type: "conversations.changed",
+      project: "Lab",
+    });
+    expect(f.listDrops).toEqual([
+      { user: f.alice, projectId: "Lab" },
+      { user: f.alice, projectId: "Lab" },
+    ]);
+    expect(f.warnings).toEqual([]);
     collector.close();
   });
 
@@ -1480,15 +1530,17 @@ describe("events hub", () => {
       expect(last?.type).toBe("assistant");
       expect(session.messages.some((message) => message.id === "msg_latelive1")).toBe(true);
     });
-    // The hub's own frame for the delivered prompt: waited for, so the mark
-    // below sits behind every frame the prompt itself produced and the turn
-    // is quiet in its wait step.
+    // Delivery sends pending.updated after the user message. Wait for both
+    // so the delivery frame cannot be mistaken for the end of the sync.
     await collector.waitFor(
       (collected) =>
         collected.some(
-          (event) => event.type === "message.updated" && event.message.role === "user",
+          (event, i) =>
+            event.type === "message.updated" &&
+            event.message.id === "msg_latelive1" &&
+            collected.slice(i + 1).some((next) => next.type === "pending.updated"),
         ),
-      "the prompt's own frame",
+      "the prompt and its pending update",
     );
 
     const before = collector.events.length;

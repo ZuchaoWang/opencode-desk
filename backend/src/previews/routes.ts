@@ -6,7 +6,7 @@ import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { z } from "zod";
 import { DeskError } from "../common/errors.js";
 import { fdPath } from "../common/fds.js";
-import { checkPath, hasHiddenEntry } from "../files/paths.js";
+import { checkPath } from "../files/paths.js";
 import { contentDisposition, requireProject } from "../files/routes.js";
 import type { FileService } from "../files/service.js";
 import { closeProject } from "../projects/service.js";
@@ -51,13 +51,9 @@ export const previewRoutes: FastifyPluginAsync<PreviewRoutesOptions> = async (ap
       const { projectId } = projectParams.parse(request.params);
       const { path: relative } = previewQuerySchema.parse(request.query);
 
-      // Hidden entries answer 404 before the type check reveals anything
-      // about them: `opencode.json` is JSON, but it must look absent, not
-      // unsupported. The structural rules run first, as on every file route.
+      // The structural rules run first, as on every file route: a malformed
+      // path answers 400 and Git metadata 403 before the type check.
       checkPath(relative);
-      if (hasHiddenEntry(relative.split("/"))) {
-        throw new DeskError(404, errorCodes.notFound, "this file does not exist");
-      }
 
       const kind = previewKind(relative);
       if (kind === "pdf") {

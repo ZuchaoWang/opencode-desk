@@ -33,7 +33,13 @@ export const sessionInfoSchema = z.looseObject({
   parentID: sessionIdSchema.nullable().optional(),
   title: z.string().nullable().optional(),
   outcome: z.enum(["succeeded", "failed", "interrupted"]).nullable().optional(),
-  time: z.looseObject({ created: ms, updated: ms, busy: ms.optional(), idle: ms.optional() }),
+  time: z.looseObject({
+    created: ms,
+    updated: ms,
+    busy: ms.optional(),
+    idle: ms.optional(),
+    archived: ms.optional(),
+  }),
   location: z.looseObject({ directory: z.string() }),
 });
 export type SessionInfo = z.infer<typeof sessionInfoSchema>;

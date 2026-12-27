@@ -37,7 +37,7 @@ The HTTP API between the browser and the OpenCode Desk backend. Every payload is
 
 ## 3. Projects
 
-A project is a directory directly under the user's workspace; its id and name are the directory name. `conversationCount` counts root conversations. The workspace and project entries must be directories: with a link or file at the workspace entry, the listing answers `200 { projects: [] }` and the creation answers `409`.
+A project is a directory directly under the user's workspace; its id and name are the directory name. `conversationCount` counts the unarchived root sessions in the project's conversation list. The workspace and project entries must be directories: with a link or file at the workspace entry, the listing answers `200 { projects: [] }` and the creation answers `409`.
 
 | Method and path | Request | Response |
 |---|---|---|
@@ -92,7 +92,9 @@ A `notice` with `source: "desk"` means Desk inferred `interrupted` after the Ope
 
 The conversation record carries every stored message of the session, not one page of them: the backend follows the native server's message pages to the end (at most 200 messages per request, the next page named by the server's own cursor). A conversation longer than 500 full pages — 100,000 stored messages — fails the read with 500 `internal` instead of opening incomplete, because a partial history is the fault this rule removes.
 
-The list route answers from a cache that lives five seconds. A send, and every `conversation.updated` the backend emits for a conversation of that project (section 7), drop the entry first, so a list read after a turn starts or ends, or after a rename, is fresh. A search with `?q=` is never cached.
+Lists and title searches request `parentID=null&archived=false` from OpenCode. The filter applies before pagination and the 500-conversation limit. Archiving does not delete the conversation or disable direct links to it.
+
+The backend caches lists for five seconds and never caches searches with `?q=`. A send, a summary change, or an archive or restore event invalidates the project's cached list before the browser refreshes it.
 
 A message's `error` is one reason from a closed vocabulary, or `null`:
 
@@ -124,7 +126,9 @@ A message accepted while a turn runs is in `pending` until OpenCode delivers it.
 
 ## 5. Files
 
-All paths are project-relative with `/` separators; the empty string is the project root. `.git` is a reserved name and refused everywhere. `.opencode`, `opencode.json`, and `opencode.jsonc` are never listed; their content cannot be read (`raw` and `preview` answer 404 as if the file did not exist) and they cannot be created, written, or renamed (403), but they can be deleted, so a file an agent created there can still be removed.
+All paths are project-relative with `/` separators; the empty string is the project root. Only `.git` is hidden and reserved, at any depth. Desk treats `.opencode/`, `opencode.json`, and `opencode.jsonc` like other project entries. Upload, folder creation, rename, and delete run as `desk` under filesystem permissions, independently of the agent's OpenCode permission rules.
+
+Uploading a file replaces an existing file at the same path without confirmation. A directory at that path gives `409 conflict` and remains intact. Desk keeps no trash or backup copy of a replaced file. A Git commit or backup can recover only the version it recorded.
 
 | Method and path | Request | Response |
 |---|---|---|
@@ -200,7 +204,7 @@ type Automation = {
 
 - The list is read from OpenCode's experimental automation endpoint on each request. A server without that endpoint answers `404`, `405` or `501`, which becomes `200 { automations: [], supported: false }`. A native failure that makes the server unusable answers `503 opencode_unavailable`, and a record of an unexpected shape fails the request with `500` rather than being skipped. A directory the server does not know answers an empty list.
 - A record carries only what the view shows. An automation's prompt, code, command, last output and internal state never leave the backend, and no route changes an automation.
-- `conversation` is the project's root conversation that created the automation, or `null` when its session is a child session, belongs to another project, or is absent.
+- `conversation` links to the creating session if it appears in the project's conversation list. Otherwise it is `null`, including when the session is archived.
 - The list is sorted for reading: active first by next run (those without one last), then paused, then done; ties by name, then id.
 - A native record that does not have the expected shape fails the request with `500 internal` instead of being skipped.
 
@@ -225,6 +229,7 @@ Every `data:` line is one JSON object with a `type`:
 | `opencode.status` | `state` | The server becomes ready, starts, or is unavailable; always the first event |
 | `conversation.updated` | `conversation: ConversationSummary` | Title, running state, or outcome changed; also for a new conversation |
 | `conversation.deleted` | `id` | The conversation no longer exists |
+| `conversations.changed` | `project` | OpenCode archived or restored a session; refresh the project's lists and counts |
 | `message.updated` | `conversationId, message` | Replace the message by id (streaming snapshots, tool states) |
 | `pending.updated` | `conversationId, pending: PendingMessage[]` | The user messages OpenCode has accepted but not yet delivered |
 | `text.delta` | `conversationId, messageId, delta` | Append to the streaming text part |
@@ -247,4 +252,4 @@ Three page rules stand beside that contract. Between a stored running answer and
 - **Client-generated ids for the first Send.** Rejected: server-generated ids, which cannot make a retry idempotent across a lost response.
 - **Notices as messages.** A turn outcome is part of the transcript the user reads, so it is a message with `role: "notice"` rather than a field on the conversation that the transcript would have to reconstruct.
 - **Fetch-based event stream.** `EventSource` cannot carry the bearer header; a cookie would widen the CSRF surface. Rejected: tokens in the query string, which leak into logs.
-- **A list cache with a five-second life, dropped by what makes it stale.** A send and every `conversation.updated` for a conversation of the project drop the entry, so the browser's refresh at a turn's start or end reads a fresh answer. Rejected: dropping it only at a send — a list read during a turn then outlived the turn, and the overview showed a finished conversation as `running`, or kept `New conversation` for a title the server had given, until a reload.
+- **A five-second list cache.** Desk drops the project's entry on send and before it emits `conversation.updated` or `conversations.changed`. Invalidating only on send left the overview showing stale titles and finished turns as `running`.

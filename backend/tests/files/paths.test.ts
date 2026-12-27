@@ -45,9 +45,9 @@ function expectDeskError(run: () => unknown, status: number, code: string): void
 describe("isHiddenEntry", () => {
   it.each([
     [".git", true],
-    [".opencode", true],
-    ["opencode.json", true],
-    ["opencode.jsonc", true],
+    [".opencode", false],
+    ["opencode.json", false],
+    ["opencode.jsonc", false],
     ["opencode.json5", false],
     [".gitignore", false],
     ["README.md", false],

@@ -169,6 +169,48 @@ describe("ConversationService", () => {
     });
   });
 
+  it("excludes archived sessions from lists and search while direct reads still answer", async () => {
+    const s = await setup({ cacheMs: 0 });
+    const dir = s.aliceCtx.projectDir("Lab");
+    s.mock.control.seed({ id: "ses_actv0001", directory: dir, title: "Live run" });
+    s.mock.control.seed({ id: "ses_arco0001", directory: dir, title: "Archived run" });
+    s.mock.control.archiveSession("ses_arco0001");
+
+    expect((await s.conversations.list(s.aliceCtx, "Lab")).map((summary) => summary.id)).toEqual([
+      "ses_actv0001",
+    ]);
+    expect(
+      (await s.conversations.list(s.aliceCtx, "Lab", "run")).map((summary) => summary.id),
+    ).toEqual(["ses_actv0001"]);
+    expect(await s.conversations.list(s.aliceCtx, "Lab", "archived")).toEqual([]);
+
+    // Every list read queried native OpenCode with archived=false.
+    const listRequests = s.mock.control
+      .requests()
+      .filter(
+        (request) =>
+          request.method === "GET" &&
+          request.path.includes("/api/session?") &&
+          request.path.includes("directory="),
+      );
+    expect(listRequests.length).toBeGreaterThanOrEqual(3);
+    for (const request of listRequests) expect(request.path).toContain("archived=false");
+
+    // A root direct link still reads the archived conversation, and the sync
+    // ownership check accepts it too.
+    const direct = await s.conversations.get(s.aliceCtx, "Lab", "ses_arco0001");
+    expect(direct).toMatchObject({ id: "ses_arco0001", title: "Archived run" });
+    await expect(
+      s.conversations.ensureConversation(s.aliceCtx, "Lab", "ses_arco0001"),
+    ).resolves.toBeUndefined();
+
+    // Unarchiving brings it back into the list.
+    s.mock.control.unarchiveSession("ses_arco0001");
+    expect(
+      (await s.conversations.list(s.aliceCtx, "Lab")).map((summary) => summary.id).sort(),
+    ).toEqual(["ses_actv0001", "ses_arco0001"]);
+  });
+
   it("get assembles the conversation and appends the desk notice after a crash", async () => {
     const s = await setup();
     const dir = s.aliceCtx.projectDir("Lab");
