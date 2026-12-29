@@ -1,5 +1,14 @@
 import { type ConversationSeed, deskEnv, seedLongConversation } from "./fixtures";
-import { control, expect, login, openConversation, sendDraft, sentPrompt, test } from "./helpers";
+import {
+  composer,
+  control,
+  expect,
+  login,
+  openConversation,
+  sendDraft,
+  sentPrompt,
+  test,
+} from "./helpers";
 
 // A conversation whose stored history is longer than one page of the pinned
 // OpenCode server (50 messages): Desk reads every page, so the conversation
@@ -74,5 +83,51 @@ test.describe("a long conversation", () => {
     await expect(page.locator('[data-status="completed"]').filter({ hasText: tool })).toBeVisible({
       timeout: 15_000,
     });
+  });
+
+  test("typing a multiline draft keeps the newest message in view unless the reader scrolled up", async ({
+    page,
+  }) => {
+    test.setTimeout(60_000);
+    const env = await deskEnv();
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+
+    const last = page.getByText("answer 120 of one hundred twenty", { exact: true });
+    const scroll = page.locator('[class*="scroll"]').first();
+    const newestFits = async (): Promise<boolean> => {
+      const [scrollBox, messageBox] = await Promise.all([scroll.boundingBox(), last.boundingBox()]);
+      if (scrollBox === null || messageBox === null) return false;
+      return (
+        messageBox.y >= scrollBox.y - 0.5 &&
+        messageBox.y + messageBox.height <= scrollBox.y + scrollBox.height + 0.5
+      );
+    };
+    await expect(last).toBeVisible();
+    await expect.poll(newestFits).toBe(true);
+
+    const before = await scroll.boundingBox();
+    expect(before).not.toBeNull();
+    const draft = Array.from({ length: 12 }, (_, index) => `line ${index + 1}`).join("\n");
+    await composer(page).fill(draft);
+    await expect(composer(page)).toHaveValue(draft);
+    // The composer is at its eight-line maximum, so the scroll box got shorter.
+    const after = await scroll.boundingBox();
+    expect(after).not.toBeNull();
+    expect(after?.height ?? 0).toBeLessThan(before?.height ?? 0);
+    await expect.poll(newestFits).toBe(true);
+
+    // With the reader scrolled up, a shrinking or growing composer must not
+    // pull the view back to the bottom.
+    await scroll.evaluate((element) => element.scrollTo({ top: 0 }));
+    await expect.poll(() => scroll.evaluate((element) => element.scrollTop)).toBe(0);
+    await page.waitForTimeout(100);
+    await composer(page).fill("short");
+    await expect(composer(page)).toHaveValue("short");
+    await composer(page).fill(`${draft}\nline 13`);
+    await expect(composer(page)).toHaveValue(`${draft}\nline 13`);
+    await page.waitForTimeout(200);
+    expect(await scroll.evaluate((element) => element.scrollTop)).toBe(0);
+    expect(await newestFits()).toBe(false);
   });
 });
