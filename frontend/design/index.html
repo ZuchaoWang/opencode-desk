@@ -134,24 +134,21 @@
        a finished block of reasoning before the tool calls it led to, and a
        running tool call, which shows its own time. -->
   <template id="tpl-thread-sample">
-    <div class="date" data-i18n="Today, 10:24 AM">Today, 10:24 AM</div>
+    <time datetime="2026-12-03T14:02" data-i18n="3 Dec 2026, 14:02">3 Dec 2026, 14:02</time>
     <div class="user">Create a presentation summarizing recent advances in diabetes treatment, based on the papers in the references folder.</div>
     <div class="agent">
       <div class="avatar">✳</div>
       <div class="response">
-        <div class="who">OpenCode</div>
+        <div class="who">OpenCode <time datetime="2026-12-03T14:02" data-i18n="3 Dec 2026, 14:02">3 Dec 2026, 14:02</time></div>
         <p>I'll review the papers, identify the most important clinical findings, and prepare a concise presentation for a research audience.</p>
-        <div class="reasoning" data-reasoning>
-          <div class="reasoninghead"><span data-i18n="Thinking">Thinking</span> · 33.5s</div>
-          <div class="reasoningtext" data-reasoning-text>The user wants a presentation for a research audience, not a review article, so each slide should carry one finding and the evidence behind it. The references folder holds the papers, so I read them first and pull out the results that changed practice in the last two years. I should separate what the trials showed from what the reviews argue, because the two are easy to mix on a slide. The deck then needs a short method note, so a reader can tell how the studies were chosen. I will also check the journal and the year of each result before it goes on a slide, since an older result stated as new would mislead the room.</div>
-          <button type="button" class="reasoningtoggle" data-action="toggle-reasoning" data-i18n="Show all">Show all</button>
-        </div>
         <div class="activity">
+          <div class="tool" data-reasoning><span class="ok">✓</span> <span data-i18n="Thinking">Thinking</span> <span>33.5s</span></div>
           <div class="tool"><span class="ok">✓</span> Read files <span>1.4s</span></div>
           <div class="tool"><span class="ok">✓</span> Web search <span>4.2s</span></div>
           <div class="tool"><span class="ok">✓</span> Literature review · <span data-i18n="Subagent">Subagent</span> <span>38s</span></div>
         </div>
         <p>The review is complete. I've organized the findings around treatment advances, clinical evidence, and remaining research questions. The initial slide deck is ready, and I'm checking the references and layout.</p>
+        <div data-markdown-figures></div>
         <div class="result">
           <div class="fileicon">PPTX</div>
           <div><strong>diabetes_review.pptx</strong><div class="muted">output/ · <span data-i18n="12 slides">12 slides</span></div></div>
@@ -162,6 +159,30 @@
         </div>
       </div>
     </div>
+  </template>
+
+  <!-- Offline stand-ins for output/figure-1.png and a rendered Mermaid flowchart. -->
+  <template id="tpl-figure">
+    <svg class="project-image" viewBox="0 0 300 84" role="img" aria-label="Study trends" data-i18n-aria="Study trends">
+      <path d="M20 10V70H285 M20 25H285 M20 48H285" fill="none" stroke="var(--line)"/>
+      <path d="M20 58L64 52 108 55 152 34 196 38 240 21 284 14" fill="none" stroke="var(--accent-ink)" stroke-width="3"/>
+      <path d="M20 60L64 58 108 49 152 51 196 42 240 45 284 36" fill="none" stroke="var(--muted)" stroke-width="2" stroke-dasharray="5 3"/>
+    </svg>
+  </template>
+  <template id="tpl-diagram">
+    <svg class="mermaid" viewBox="0 0 300 44" role="img" aria-label="Review process" data-i18n-aria="Review process">
+      <g fill="var(--bg-soft)" stroke="var(--line)">
+        <rect x="1" y="4" width="82" height="36" rx="4"/>
+        <rect x="109" y="4" width="82" height="36" rx="4"/>
+        <rect x="217" y="4" width="82" height="36" rx="4"/>
+      </g>
+      <path d="M83 22h24m-6-5 6 5-6 5 M191 22h24m-6-5 6 5-6 5" stroke="var(--muted)" fill="none"/>
+      <g fill="currentColor" font-size="13" text-anchor="middle">
+        <text x="42" y="27" data-i18n="Papers">Papers</text>
+        <text x="150" y="27" data-i18n="Findings">Findings</text>
+        <text x="258" y="27" data-i18n="Slides">Slides</text>
+      </g>
+    </svg>
   </template>
 
   <!-- The line at the end of the transcript while a turn runs and shows
@@ -178,29 +199,14 @@
         <button type="button" class="upload" data-action="upload">↑ <span data-i18n="Upload">Upload</span></button>
         <input type="file" id="upload" multiple hidden>
       </div>
-      <!-- No file is open until one is chosen, and after Back none is. From
-           768 px wide and 560 px high (a fraction of a pixel under either
-           bound counts as under it) the body is cut in half, which does not
-           scroll as a whole: the browser — the project's name with its
-           actions and the tree — is the upper half and the opened file the
-           lower half, whatever the length of the tree, a line runs between
-           them from one edge of the panel to the other, and both halves
-           scroll inside themselves. Each file row has the app's menu; the
-           preview has no Copy path or Download button of its own (a CSV
-           preview adds its View as text toggle). Narrower or shorter, the
-           preview alone replaces the browser, shrinking to fit so its page
-           controls stay in view; without a file in a narrow window the
-           panel scrolls the whole browser there, the project's name
-           included, so a short list keeps the height of its rows and the
-           note follows the list; in a short wide window the browser fills
-           the body again, and a long list scrolls in the panel. From 560
-           to 699 px high the note under the preview is hidden. -->
-      <!-- The line of a download, where the application shows one: under the
-           project's name, above the tree, gone again after about a second
-           (app.js). -->
+      <!-- On desktop the transfer lines stay above the file when the tree closes. -->
+      <p class="downloadline" role="status" data-upload-line data-i18n="Uploading…" hidden>Uploading…</p>
       <p class="downloadline" role="status" data-download-line data-i18n="Downloading…" hidden>Downloading…</p>
       <div class="tree">
-        <button type="button" class="filerow" data-action="toggle-folder" data-folder="references" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
+        <div class="filerow" data-path="references">
+          <button type="button" class="filerowmain" data-action="toggle-folder" data-folder="references" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; references</button>
+          <button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button>
+        </div>
         <div class="filerow indent" data-parent="references" data-path="references/clinical-studies.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">clinical-studies.pdf</span> <span class="size">2.4 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="references" data-path="references/evidence.csv"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">evidence.csv</span> <span class="size">48 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="references" data-path="references/glp1-outcomes.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">glp1-outcomes.pdf</span> <span class="size">1.9 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
@@ -211,7 +217,10 @@
         <div class="filerow indent" data-parent="references" data-path="references/study-register.csv"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">study-register.csv</span> <span class="size">22 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="references" data-path="references/search-log.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">search-log.md</span> <span class="size">9 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="references" data-path="references/multi-centre-randomised-trial-of-continuous-glucose-monitoring-in-adults-with-type-2-diabetes.pdf"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">multi-centre-randomised-trial-of-continuous-glucose-monitoring-in-adults-with-type-2-diabetes.pdf</span> <span class="size">4.6 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
-        <button type="button" class="filerow" data-action="toggle-folder" data-folder="output" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; output</button>
+        <div class="filerow" data-path="output">
+          <button type="button" class="filerowmain" data-action="toggle-folder" data-folder="output" aria-expanded="true">⌄ &nbsp; ▱ &nbsp; output</button>
+          <button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button>
+        </div>
         <div class="filerow indent" data-parent="output" data-path="output/diabetes_review.pptx"><button type="button" class="filerowmain" data-action="open-file">▧ &nbsp; <span class="filename">diabetes_review.pptx</span> <span class="size">1.8 MB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="output" data-path="output/references.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">references.md</span> <span class="size">12 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
         <div class="filerow indent" data-parent="output" data-path="output/slides-outline.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">slides-outline.md</span> <span class="size">7 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
@@ -224,12 +233,10 @@
         <div class="filerow" data-path="research-notes.md"><button type="button" class="filerowmain" data-action="open-file">▤ &nbsp; <span class="filename">research-notes.md</span> <span class="size">8 KB</span></button><button type="button" class="rowmenubtn" data-action="row-menu" data-i18n-aria="Actions" aria-label="Actions" aria-haspopup="menu" aria-expanded="false">⋯</button></div>
       </div>
     </div>
-    <div class="splitline" aria-hidden="true"></div>
     <div class="previewarea">
-    <div class="small tight" data-i18n="File preview">File preview</div>
     <div class="preview">
       <div class="previewhead">
-      <button type="button" class="preview-back" data-action="close-preview" aria-label="Back to files" data-i18n-aria="Back to files">←</button>
+      <button type="button" class="preview-back" data-action="close-preview" aria-label="Back to files" data-i18n-aria="Back to files">← <span data-i18n="Back to files">Back to files</span></button>
       <span data-preview-name>diabetes_review.pptx</span> <span class="muted">↗</span>
     </div>
       <div data-preview-slide>

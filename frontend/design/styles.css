@@ -385,12 +385,20 @@ a {
   margin: auto;
 }
 
-.date {
-  text-align: center;
-  color: var(--faint);
+.thread time {
+  color: var(--muted);
   font-size: 12px;
-  margin-bottom: 20px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
+
+.thread > time {
+  display: block;
+  text-align: right;
+  margin-bottom: 5px;
+}
+
+.who time { margin-left: 6px; }
 
 .user {
   background: var(--bg-soft);
@@ -493,33 +501,17 @@ a {
   color: #356c56;
 }
 
-/* A finished block of the model's reasoning, where it ran: plain text, cut
-   to its first hundred words, with a link to the whole text. */
-.reasoning {
-  border-left: 2px solid #e3e9e3;
-  margin: 0 0 16px;
-  padding: 0 0 0 14px;
-  color: #66756b;
-  font-size: 13px;
-  line-height: 1.6;
+.project-image,
+.mermaid {
+  display: block;
+  width: 300px;
+  max-width: 100%;
+  margin: 12px 0;
 }
 
-.reasoninghead {
-  color: #819087;
-  font-size: 12px;
-  margin-bottom: 2px;
-}
-
-.reasoningtext {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.reasoningtoggle {
-  margin-top: 4px;
-  padding: 0;
-  color: #356c56;
-  font-size: 12px;
+.project-image {
+  border: 1px solid var(--line);
+  border-radius: 6px;
 }
 
 /* The line at the end of the transcript while a turn runs and shows nothing
@@ -682,8 +674,6 @@ a {
 }
 
 .panel {
-  /* The padding is a custom property too: the line between the browser and
-     the preview is carried through it to both edges of the panel. */
   --pad: 18px;
   flex: 1;
   min-height: 0;
@@ -717,30 +707,12 @@ a {
   font-size: 12px;
 }
 
-/* No file is open until one is chosen, and after Back none is. From 768 px
-   wide and 560 px high (a fraction of a pixel under either bound counts as
-   under it) the body is cut in half, which does not scroll as a whole: the
-   browser — the project's name with its actions and the tree — is the upper
-   half and the opened file the lower half, whatever the length of the tree,
-   a line runs between them from one edge of the panel to the other, and
-   both halves scroll inside themselves. Narrower or shorter, the preview
-   alone replaces the browser, shrinking to fit so its page controls stay in
-   view; without a file in a narrow window the panel scrolls the whole
-   browser there, the project's name included, so a short list keeps the
-   height of its rows and the note follows the list; in a short wide
-   window the browser fills the body again, and a long list scrolls in the
-   panel. From 560 to 699 px high the note under the preview is hidden. */
 #files {
   display: flex;
   flex-direction: column;
   overflow: auto;
 }
 
-/* The browser: the project's name with its actions and the tree. Without a
-   file it is the whole body, from 768 px wide and 560 px high; with one, in
-   the split layout, the upper half; narrower it keeps its content's height
-   and scrolls in the panel with the whole view; in a short wide window it
-   fills the body with a short list and runs past it with a long one. */
 .browser {
   display: flex;
   flex: 1 1 auto;
@@ -759,17 +731,12 @@ a {
   margin: 12px 0 16px;
 }
 
-.preview-mode .tree {
-  margin-bottom: 8px;
-}
-
-/* With a file open the body is cut in half: the browser and the preview
-   each take exactly half, whatever the length of the tree, and each
-   scrolls inside itself. */
-.preview-mode .browser {
-  flex: 1 1 0;
-  min-height: 0;
-}
+/* Only the transfer lines remain above the open file on desktop. */
+.preview-mode .browser { flex: none; }
+.preview-mode .browser .foldertitle,
+.preview-mode .tree,
+.right:not(.preview-mode) .previewarea { display: none; }
+.preview-mode .downloadline { margin: 0 0 12px; }
 
 .previewarea {
   flex: 1 1 0;
@@ -777,33 +744,6 @@ a {
   display: flex;
   flex-direction: column;
 }
-
-/* The line between the two regions: an element of its own, one pixel high,
-   carried through the panel's padding to both edges of the panel. The
-   regions carry no border and no padding of their own: the browser adds
-   those to a region's share, and the halves would differ by them. The
-   space around the line is the tree's margin above it and the label's
-   below. */
-.preview-mode .splitline {
-  display: block;
-  flex: none;
-  height: 1px;
-  margin: 0 calc(-1 * var(--pad));
-  background: var(--line);
-}
-
-.preview-mode .previewarea > .small.tight {
-  margin-top: 8px;
-}
-
-/* Without an opened file the preview region steps aside; from 768 px wide
-   and 560 px high the tree alone fills the body; in a window under that
-   the panel scrolls the whole view — in a short wide one the region fills
-   the body first, and a long list scrolls. */
-.right:not(.preview-mode) .previewarea { display: none; }
-
-/* The line shows only in the split layout with a file open. */
-.splitline { display: none; }
 
 .filerow {
   display: flex;
@@ -862,11 +802,6 @@ a {
   padding-left: 25px;
 }
 
-.filerow.selected {
-  background: #e8f0e8;
-  color: #255842;
-}
-
 .filerow .size {
   margin-left: auto;
   color: var(--faint);
@@ -899,11 +834,14 @@ a {
 }
 
 .preview-back {
-  display: none;
+  flex: none;
   padding: 0 6px 0 0;
   font-size: 16px;
   color: var(--ink-soft);
 }
+
+.preview-back span { font-size: 12px; }
+[data-preview-name] { overflow-wrap: anywhere; }
 
 .previewhead {
   flex: none;
@@ -1445,11 +1383,6 @@ a {
   .righthead { padding-left: 13px; padding-right: 13px; }
 }
 
-/* Beside a browser, a window under 560 px high would leave the preview
-   too little, so it takes the replace layout as a phone does. The two bounds
-   sit a fraction of a pixel under the split layout's, as the application's
-   do: a window under browser zoom can be a fraction of a pixel wide or
-   high. */
 @media (max-width: 767.98px), (max-height: 559.98px) {
   /* Without a file, in a window under 768 px wide, the panel scrolls the
      whole view, as the application's does: the browser takes only the
@@ -1492,16 +1425,7 @@ a {
   }
 
   .preview-mode .browser,
-  .preview-mode .previewarea > .small.tight {
-    display: none;
-  }
-
-  /* No line where the preview stands alone. */
-  .preview-mode .splitline {
-    display: none;
-  }
-
-  .preview-mode .preview-back { display: inline-block; }
+  .preview-back span { display: none; }
   .preview-mode .panel { padding-top: 6px; }
 
   /* The preview takes the height it needs and never more than the body has:
