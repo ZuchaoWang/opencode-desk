@@ -1,15 +1,22 @@
 // The Files browser: the project name with the Upload and New folder actions,
-// the tree, and the open preview below it on desktop. On mobile a preview
-// replaces the browser between the header and the bottom navigation (the shell
-// handles the swap; the CSS here hides the browser around the preview).
-//
-// The view is two regions: the browser (the project's name with its actions,
-// the state lines and the tree) and, with a file open, the preview. In the
-// split layout each takes half of the view; see the style module.
+// the tree, and the open preview. On a PC with a file open the preview takes
+// the whole panel and the tree steps aside until Back to files; on mobile
+// the preview replaces the browser between the header and the bottom
+// navigation (the shell handles the swap; the CSS here hides the browser
+// around the preview). The lines that report an upload or a download stay
+// above the preview on a PC while a file is open.
 
 import type { FileEntry } from "@desk/contract";
 import { Button, Loader, Modal, TextInput } from "@mantine/core";
-import { Component, type FormEvent, type ReactNode, type RefObject, useRef, useState } from "react";
+import {
+  Component,
+  type FormEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { ApiError } from "../../api/client";
 import {
   deskApi,
@@ -48,6 +55,9 @@ export function FilesView({ projectId, openPath, onOpen, onPathChanged }: FilesV
     projects.data?.projects.find((project) => project.id === projectId)?.name ?? projectId;
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  // The folder the file picker uploads into: "" for the root, set right
+  // before the picker opens and cleared when it answers or is cancelled.
+  const uploadTargetRef = useRef("");
   const titleRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -60,6 +70,18 @@ export function FilesView({ projectId, openPath, onOpen, onPathChanged }: FilesV
   // keeps at the current path.
   const openPathRef = useRef(openPath);
   openPathRef.current = openPath;
+
+  // A cancelled picker leaves no files, so the target folder is cleared
+  // without an upload; the input's `cancel` event is native only.
+  useEffect(() => {
+    const input = inputRef.current;
+    if (input === null) return;
+    const clearTarget = () => {
+      uploadTargetRef.current = "";
+    };
+    input.addEventListener("cancel", clearTarget);
+    return () => input.removeEventListener("cancel", clearTarget);
+  }, []);
 
   // What the lines under the project's name say, as one value: it changes
   // whenever their text does, and with it the height they take. The tree
@@ -79,12 +101,17 @@ export function FilesView({ projectId, openPath, onOpen, onPathChanged }: FilesV
     onPathChanged(next);
   };
 
-  const uploadPicked = async (picked: FileList | null) => {
+  const openUploadPicker = (path: string) => {
+    uploadTargetRef.current = path;
+    inputRef.current?.click();
+  };
+
+  const uploadPicked = async (picked: FileList | null, targetPath: string) => {
     if (picked === null || picked.length === 0) return;
     setUploading(true);
     setUploadError(null);
     try {
-      const { entries } = await uploadFiles(projectId, "", Array.from(picked), token);
+      const { entries } = await uploadFiles(projectId, targetPath, Array.from(picked), token);
       // No `files.changed` event comes back for the browser's own writes: the
       // listing refetches through the tag here.
       dispatch(deskApi.util.invalidateTags([{ type: "File", id: projectId }]));
@@ -118,7 +145,7 @@ export function FilesView({ projectId, openPath, onOpen, onPathChanged }: FilesV
                 type="button"
                 className={files.treeButton}
                 disabled={uploading}
-                onClick={() => inputRef.current?.click()}
+                onClick={() => openUploadPicker("")}
               >
                 {uploading ? t("Uploading…") : t("Upload")}
               </button>
@@ -131,7 +158,9 @@ export function FilesView({ projectId, openPath, onOpen, onPathChanged }: FilesV
             multiple
             hidden
             onChange={(event) => {
-              void uploadPicked(event.target.files);
+              const target = uploadTargetRef.current;
+              uploadTargetRef.current = "";
+              void uploadPicked(event.target.files, target);
               event.target.value = "";
             }}
           />
@@ -158,26 +187,25 @@ export function FilesView({ projectId, openPath, onOpen, onPathChanged }: FilesV
             downloading={downloading}
             onPreviewPathChanged={changePreviewPath}
             listRef={listRef}
+            uploading={uploading}
+            onUploadHere={openUploadPicker}
           />
         </SteadyTree>
       </div>
       {openPath !== null ? (
-        <>
-          <div className={files.splitLine} aria-hidden="true" />
-          <PreviewView
-            projectId={projectId}
-            path={openPath}
-            uploadVersion={uploadVersion}
-            onBack={() => onPathChanged(null)}
-          />
-        </>
+        <PreviewView
+          projectId={projectId}
+          path={openPath}
+          uploadVersion={uploadVersion}
+          onBack={() => onPathChanged(null)}
+        />
       ) : null}
     </div>
   );
 }
 
-// The box that scrolls the element: the tree's own box in the split layout,
-// the panel's body in the two layouts where the whole view scrolls.
+// The box that scrolls the element: the tree's own box in the desktop layout,
+// the panel's body in the layouts where the whole view scrolls.
 function scrollingBoxOf(element: HTMLElement): HTMLElement | null {
   for (let node: HTMLElement | null = element; node !== null; node = node.parentElement) {
     const { overflowY } = getComputedStyle(node);

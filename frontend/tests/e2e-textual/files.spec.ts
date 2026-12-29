@@ -227,7 +227,7 @@ test.describe("the file browser", () => {
       await expect(page.getByRole("menuitem", { name: "Rename" })).toBeHidden();
 
       await fileRow(page, "menu-check").getByRole("button", { name: "Actions" }).click();
-      await expect(page.getByRole("menuitem")).toHaveText(["Rename", "Delete"]);
+      await expect(page.getByRole("menuitem")).toHaveText(["Upload here", "Rename", "Delete"]);
     });
 
     test("Download returns the original file under its name, without opening a preview", async ({
