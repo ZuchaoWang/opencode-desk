@@ -253,7 +253,19 @@ test.describe("the file preview", () => {
       await page.setViewportSize({ width, height });
       const label = `${width}×${height} takes the ${layout} layout`;
       await expect(back, label).toBeVisible();
+      await expect(page.getByRole("button", { name: "Back to files" }), label).toHaveCount(1);
       await expect(tree, label).toBeHidden();
+      const backLabel = back.locator('[class*="previewBackLabel"]');
+      if (layout === "desktop") {
+        await expect(backLabel, label).toBeVisible();
+        await expect(backLabel, label).toHaveText("Back to files");
+      } else {
+        await expect(backLabel, label).toBeHidden();
+        const backBox = await back.boundingBox();
+        if (backBox === null) throw new Error(`${label}: the back button had no box`);
+        expect(Math.round(backBox.width), label).toBe(28);
+        expect(Math.round(backBox.height), label).toBe(28);
+      }
       if (width < 768) {
         await expect(nav, label).toBeVisible();
       } else {
@@ -296,9 +308,6 @@ test.describe("the file preview", () => {
     await expect(back).toBeVisible();
     await expect(tree).toBeHidden();
     await expect(folderTitle).toBeHidden();
-    // The line between the two regions and the preview's small label are gone.
-    await expect(page.locator('[class*="splitLine"]')).toHaveCount(0);
-    await expect(page.locator('[class*="previewLabel"]')).toHaveCount(0);
 
     const [r, b, p] = await Promise.all([
       region.boundingBox(),
@@ -1008,12 +1017,16 @@ test.describe("an open file takes the Files panel on a PC", () => {
       { length: 40 },
       (_, index) => `tree-file-${String(index + 1).padStart(2, "0")}.txt`,
     );
-    names.push("open-me.txt");
+    names.push("open-me.txt", "a-very-long-report-name-that-keeps-going-and-going.txt");
     await Promise.all(
       names.map((name, index) =>
         writeFile(
           join(dir, name),
-          index === names.length - 1 ? "The file whose preview stays in view.\n" : "Tree filler.\n",
+          index === names.length - 1
+            ? "The long-named file whose header must keep its name truncated.\n"
+            : index === names.length - 2
+              ? "The file whose preview stays in view.\n"
+              : "Tree filler.\n",
           "utf8",
         ),
       ),
@@ -1116,6 +1129,57 @@ test.describe("an open file takes the Files panel on a PC", () => {
       await expect(page.locator('[class*="treeScroll"]')).toBeHidden();
     });
   }
+
+  test("at the smallest desktop window the Back label shows and a long file name still truncates", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await page.setViewportSize({ width: 768, height: 560 });
+    await openSharedPreview(page, env);
+
+    const back = page.getByRole("button", { name: "Back to files" });
+    await expect(back).toHaveCount(1);
+    await expect(back.locator('[class*="previewBackLabel"]')).toBeVisible();
+    await expect(back).toHaveText("Back to files");
+
+    // Back to the list, then open the long-named file: the Back label stays
+    // visible and the name shrinks with its ellipsis instead of pushing the
+    // label out of the header.
+    await back.click();
+    const longName = "a-very-long-report-name-that-keeps-going-and-going.txt";
+    await openFile(page, longName);
+    const name = page.locator('[class*="previewName"]');
+    await expect(name).toHaveText(longName);
+    await expect(page.locator('[class*="previewBackLabel"]')).toBeVisible();
+    const measured = await name.evaluate((element) => {
+      const style = getComputedStyle(element);
+      const header = element.closest('[class*="previewHead"]');
+      const backButton = header?.querySelector<HTMLButtonElement>('[class*="previewBack"]');
+      const nameBox = element.getBoundingClientRect();
+      const headerBox = header?.getBoundingClientRect();
+      const backBox = backButton?.getBoundingClientRect();
+      return {
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+        textOverflow: style.textOverflow,
+        overflow: style.overflow,
+        whiteSpace: style.whiteSpace,
+        nameRight: nameBox.right,
+        headerRight: headerBox?.right ?? -1,
+        backRight: backBox?.right ?? -1,
+        backVisible: backButton != null && backButton.offsetParent !== null,
+      };
+    });
+    expect(measured.backVisible).toBe(true);
+    expect(measured.textOverflow).toBe("ellipsis");
+    expect(measured.overflow).toBe("hidden");
+    expect(measured.whiteSpace).toBe("nowrap");
+    expect(measured.scrollWidth).toBeGreaterThan(measured.clientWidth);
+    expect(measured.clientWidth).toBeGreaterThan(0);
+    expect(measured.backRight).toBeLessThanOrEqual(measured.headerRight + 1);
+    expect(measured.nameRight).toBeLessThanOrEqual(measured.headerRight + 1);
+    await expect(back).toBeVisible();
+  });
 
   test("on a short viewport the preview takes its natural height and Back returns to the browser", async ({
     page,

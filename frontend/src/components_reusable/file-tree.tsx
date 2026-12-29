@@ -22,7 +22,7 @@ type Dialog = { mode: "rename"; entry: FileEntry } | { mode: "delete"; entry: Fi
 
 interface TreeProps {
   projectId: string;
-  // The path whose preview is open, for the row highlight.
+  // The path whose preview is open, for the rename and delete dialogs.
   selectedPath: string | null;
   onOpen: (entry: FileEntry) => void;
   // Downloads a file through its row's menu, without opening its preview.
@@ -76,7 +76,6 @@ function DirNode({
   projectId,
   path,
   depth,
-  selectedPath,
   onOpen,
   onDownload,
   downloading,
@@ -86,7 +85,7 @@ function DirNode({
   triggers,
   copy,
   isRoot,
-}: Omit<TreeProps, "onPreviewPathChanged" | "listRef"> & {
+}: Omit<TreeProps, "onPreviewPathChanged" | "listRef" | "selectedPath"> & {
   path: string;
   depth: number;
   onDialog: (dialog: Dialog) => void;
@@ -122,11 +121,10 @@ function DirNode({
     <div>
       {entries.map((entry) => {
         const open = expanded[entry.path] === true;
-        const selected = entry.kind === "file" && entry.path === selectedPath;
         const busy = entry.kind === "file" && downloading.has(entry.path);
         return (
           <div key={entry.path}>
-            <div className={styles.row} data-selected={selected || undefined}>
+            <div className={styles.row}>
               <button
                 type="button"
                 className={styles.rowMain}
@@ -205,7 +203,6 @@ function DirNode({
                 projectId={projectId}
                 path={entry.path}
                 depth={depth + 1}
-                selectedPath={selectedPath}
                 onOpen={onOpen}
                 onDownload={onDownload}
                 downloading={downloading}
@@ -257,7 +254,6 @@ export function FileTree({
         projectId={projectId}
         path=""
         depth={0}
-        selectedPath={selectedPath}
         onOpen={onOpen}
         onDownload={onDownload}
         downloading={downloading}

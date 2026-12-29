@@ -89,10 +89,6 @@
   background: var(--desk-bg-soft);
 }
 
-.row[data-selected] {
-  background: var(--desk-accent-soft);
-}
-
 .rowMain {
   display: flex;
   flex: 1;
@@ -109,17 +105,9 @@
   cursor: pointer;
 }
 
-.row[data-selected] .rowMain {
-  color: var(--desk-accent-deep);
-}
-
 .rowMain .rowIcon {
   flex: none;
   color: var(--desk-muted);
-}
-
-.row[data-selected] .rowMain .rowIcon {
-  color: var(--desk-accent-deep);
 }
 
 .rowName {
@@ -243,8 +231,19 @@
 .previewBack {
   display: inline-flex;
   flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
   width: 28px;
   height: 28px;
+  font-size: inherit;
+  white-space: nowrap;
+}
+
+/* Narrower or shorter than the desktop layout, the button is the icon alone
+   with its accessible name. */
+.previewBackLabel {
+  display: none;
 }
 
 .previewName {
@@ -459,6 +458,15 @@
   .files[data-preview-open] .previewSection {
     flex: 1 1 auto;
     min-height: 0;
+  }
+
+  .previewHead .previewBack {
+    width: auto;
+    padding: 0 8px;
+  }
+
+  .previewBackLabel {
+    display: inline;
   }
 
   .previewSection .previewBox {
