@@ -1,0 +1,37 @@
+// What the right panel may take in the desktop layout, where the sidebar,
+// the conversation and the panel share the window. The sidebar counts zero
+// when collapsed; the 360 px keeps the conversation usable, and the 7 px
+// cover the 5 px handle and the two 1 px borders. The minimum wins when the
+// window is too narrow for both.
+import { PANEL_MAX_WIDTH, PANEL_MIN_WIDTH } from "../store/ui-slice";
+
+export const CONVERSATION_MIN_WIDTH = 360;
+export const PANEL_CHROME_WIDTH = 7;
+
+export interface PanelWidthInput {
+  windowWidth: number;
+  sidebarWidth: number;
+  sidebarCollapsed: boolean;
+  // The width the user stores as a preference, already clamped to the panel's
+  // own bounds by the store.
+  storedWidth: number;
+}
+
+export interface PanelWidth {
+  // The width to render now.
+  width: number;
+  // The most the window allows now; the drag handle stops here.
+  max: number;
+}
+
+export function effectivePanelWidth({
+  windowWidth,
+  sidebarWidth,
+  sidebarCollapsed,
+  storedWidth,
+}: PanelWidthInput): PanelWidth {
+  const sidebar = sidebarCollapsed ? 0 : sidebarWidth;
+  const room = windowWidth - sidebar - CONVERSATION_MIN_WIDTH - PANEL_CHROME_WIDTH;
+  const max = Math.max(PANEL_MIN_WIDTH, Math.min(PANEL_MAX_WIDTH, room));
+  return { width: Math.min(storedWidth, max), max };
+}

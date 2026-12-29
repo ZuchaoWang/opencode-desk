@@ -1,5 +1,5 @@
 import { deskEnv } from "./fixtures";
-import { expect, login, test } from "./helpers";
+import { expect, login, openConversation, test } from "./helpers";
 
 test.describe("the sidebar", () => {
   test("lists the projects with their conversation counts", async ({ page }) => {
@@ -57,5 +57,56 @@ test.describe("the sidebar", () => {
     // The content heading (not the header's copy of the same name).
     await expect(page.locator('h1[class*="name"]')).toHaveText("Diabetes research");
     await expect(page.getByText("21 conversations")).toBeVisible();
+  });
+
+  test("the right panel grows to 1200 px and is capped so the conversation keeps its 360 px", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await page.setViewportSize({ width: 1920, height: 800 });
+    await login(page, env);
+    await openConversation(page, env, env.projects.statistics, env.conversations.survey.id);
+
+    const handle = page.locator('hr[aria-label="Resize panel"]');
+    const panel = page.locator('[class*="panelSlot"]');
+    const content = page.locator('[class*="content"]');
+    const before = await handle.boundingBox();
+    if (before === null) throw new Error("the resize handle has no box");
+    const y = before.y + before.height / 2;
+    await page.mouse.move(before.x + before.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(0, y, { steps: 5 });
+    await page.mouse.up();
+
+    // A drag far past the panel's maximum stops at 1200 px.
+    await expect(handle).toHaveAttribute("aria-valuenow", "1200");
+    await expect(handle).toHaveAttribute("aria-valuemax", "1200");
+    const wide = await panel.boundingBox();
+    if (wide === null) throw new Error("the panel had no box");
+    expect(Math.round(wide.width)).toBe(1200);
+    expect(
+      JSON.parse(await page.evaluate(() => localStorage.getItem("desk.panel") ?? "{}")),
+    ).toEqual({ width: 1200 });
+
+    // At 1000 px the window allows 1000 - 260 (sidebar) - 360 (conversation)
+    // - 7 (handle and borders) = 373 px, while the stored preference stays.
+    await page.setViewportSize({ width: 1000, height: 800 });
+    await expect(handle).toHaveAttribute("aria-valuenow", "373");
+    await expect(handle).toHaveAttribute("aria-valuemax", "373");
+    const capped = await panel.boundingBox();
+    const conversation = await content.boundingBox();
+    if (capped === null || conversation === null) throw new Error("a region had no box");
+    expect(Math.round(capped.width)).toBe(373);
+    // The formula leaves 360 px for the conversation and 7 px for the panel's
+    // handle and borders; the sidebar's own 5 px resize handle takes 5 of the
+    // 362 px left, so the conversation keeps 357 px.
+    expect(conversation.width).toBeGreaterThanOrEqual(355);
+    expect(
+      JSON.parse(await page.evaluate(() => localStorage.getItem("desk.panel") ?? "{}")),
+    ).toEqual({ width: 1200 });
+
+    // Back in a wide window the panel takes the stored width again.
+    await page.setViewportSize({ width: 1920, height: 800 });
+    await expect(handle).toHaveAttribute("aria-valuenow", "1200");
   });
 });
