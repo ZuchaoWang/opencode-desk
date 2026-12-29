@@ -1,14 +1,13 @@
 // The progress of a turn as the page shows it: a thinking line while nothing
-// else can be shown, the model's reasoning as a block in the transcript, and
+// else can be shown, the model's reasoning as one row in the transcript, and
 // the conversation's first and last activity in the Status panel.
 import type { Page } from "@playwright/test";
 import { type ConversationSeed, type DeskEnv, deskEnv } from "./fixtures";
 import { apiGet, control, expect, login, openConversation, sendDraft, test } from "./helpers";
 
-// Distinct words, so that what the page shows can be told apart from the
-// whole text and from a preview.
+// More than the old hundred-word preview, so that the row can be told apart
+// from its text.
 const WORDS = Array.from({ length: 130 }, (_, index) => `idea${index + 1}`);
-const FIRST_HUNDRED = WORDS.slice(0, 100).join(" ");
 
 // The spec's own idle conversation, one per test: every assertion is about
 // this test's turn alone. Ids follow the contract: `ses_` and at least eight
@@ -64,12 +63,6 @@ const reasoningBlocks = (page: Page) => page.locator("[data-reasoning]");
 const thinkingLine = (page: Page) => page.locator("[data-thinking]");
 const RUNNING_TIME = /^Thinking… \d+\.\ds$/;
 
-// An exact match on a whole text: anchored, with any run of whitespace for
-// one space.
-const escapePattern = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const exactly = (text: string): RegExp =>
-  new RegExp(`^${escapePattern(text).replace(/\s+/g, "\\s+")}$`);
-
 // Waits until `turns` turns have ended: each leaves an idle record last.
 async function awaitTurnsEnded(env: DeskEnv, id: string, turns: number): Promise<void> {
   await expect
@@ -90,7 +83,7 @@ async function awaitTurnsEnded(env: DeskEnv, id: string, turns: number): Promise
 }
 
 test.describe("reasoning in the transcript", () => {
-  test("a finished block of reasoning shows its first hundred words and expands", async ({
+  test("a finished block of reasoning is one row with the name and its duration, not its text", async ({
     page,
   }) => {
     const env = await deskEnv();
@@ -110,42 +103,67 @@ test.describe("reasoning in the transcript", () => {
 
     const block = reasoningBlocks(page);
     await expect(block).toHaveCount(1);
-    const text = block.locator("[data-reasoning-text]");
-    await expect(text).toHaveText(exactly(`${FIRST_HUNDRED} …`));
+    // The row is the tool row's shape: a completed mark, the name, and the
+    // duration. It owns no status, which the tool rows take.
+    expect(await block.getAttribute("data-status")).toBeNull();
+    await expect(block.locator("svg")).toHaveCount(1);
+    await expect(block).toContainText("Thinking");
+    await expect(block).toContainText(/\d+\.\ds/);
+    // No text, no link, no toggle.
+    expect(await block.textContent()).not.toContain("idea");
+    await expect(page.locator("[data-reasoning-text]")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^Show (all|less)$/ })).toHaveCount(0);
 
-    // The block sits where the reasoning ran: before the tool call it led to.
+    // The row sits where the reasoning ran: before the tool call it led to.
     const toolRow = page.locator("[data-status]").first();
     const [blockBox, toolBox] = await Promise.all([block.boundingBox(), toolRow.boundingBox()]);
     expect(blockBox).not.toBeNull();
     expect(toolBox).not.toBeNull();
     expect(blockBox?.y ?? 0).toBeLessThan(toolBox?.y ?? 0);
-
-    await page.getByRole("button", { name: "Show all" }).click();
-    await expect(text).toHaveText(exactly(WORDS.join(" ")));
-    await page.getByRole("button", { name: "Show less" }).click();
-    await expect(text).toHaveText(exactly(`${FIRST_HUNDRED} …`));
   });
 
-  test("a block of reasoning with at most a hundred words has no link", async ({ page }) => {
+  test("a block of reasoning that never completed shows the name alone", async ({ page }) => {
     const env = await deskEnv();
-    const seed = await ownConversation(env, "ses_reason02");
-    await login(page, env);
-    await openConversation(page, env, seed.project, seed.id);
-    await control(env.mocks.demo, "script", {
+    const seed = await ownConversation(env, "ses_reason03");
+    const created = Date.now();
+    await control(env.mocks.demo, "seedMessages", {
       sessionId: seed.id,
-      steps: [
-        { type: "reasoning", text: WORDS.slice(0, 60).join(" "), chunkSize: 30, delayMs: 5 },
-        { type: "text", text: "Short plan." },
+      messages: [
+        {
+          id: "msg_reason001",
+          type: "user",
+          time: { created },
+          text: "Think without ending",
+        },
+        {
+          id: "msg_reason002",
+          type: "assistant",
+          time: { created: created + 1, completed: created + 100 },
+          content: [
+            {
+              type: "reasoning",
+              text: "This thought never got a completion time.",
+              time: { created: created + 2 },
+            },
+            { type: "text", text: "Reply after the unfinished reasoning." },
+          ],
+          finish: "stop",
+        },
+        {
+          id: "msg_reason003",
+          type: "idle",
+          time: { created: created + 200 },
+          outcome: "succeeded",
+        },
       ],
     });
-    await sendDraft(page, "Think briefly");
-    await expect(page.getByText("Short plan.")).toBeVisible({ timeout: 20_000 });
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
 
-    await expect(reasoningBlocks(page)).toHaveCount(1);
-    await expect(page.locator("[data-reasoning-text]")).toHaveText(
-      exactly(WORDS.slice(0, 60).join(" ")),
-    );
-    await expect(page.getByRole("button", { name: /^Show (all|less)$/ })).toHaveCount(0);
+    await expect(page.getByText("Reply after the unfinished reasoning.")).toBeVisible();
+    const block = reasoningBlocks(page);
+    await expect(block).toHaveCount(1);
+    await expect(block).toHaveText("Thinking");
   });
 });
 
