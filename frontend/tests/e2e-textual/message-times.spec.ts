@@ -37,15 +37,20 @@ async function recordOf(env: DeskEnv, seed: TranscriptSeed): Promise<Conversatio
 }
 
 // The page formats in its own time zone, which is the test runner's.
+const dateTimeOptions: Intl.DateTimeFormatOptions = {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hour12: false,
+};
+
 const format = (milliseconds: number): string =>
-  new Intl.DateTimeFormat("en-GB", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(milliseconds);
+  new Intl.DateTimeFormat("en-GB", dateTimeOptions).format(milliseconds);
+
+const formatZh = (milliseconds: number): string =>
+  new Intl.DateTimeFormat("zh-CN", dateTimeOptions).format(milliseconds);
 
 // The element just before `locator`: the time line must be a sibling before a
 // bubble, never inside it.
@@ -196,5 +201,70 @@ test.describe("message times", () => {
     const bubble = sentPrompt(page, "Question with a time");
     await expect(bubble).toHaveText("Question with a time");
     expect(await timeBefore(bubble)).toEqual({ tag: "TIME", text: format(created) });
+  });
+
+  test("the time renders in the Chinese format after switching the interface to Chinese", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    const seed = await seedTranscriptSession(env, "ses_times004", "Chinese time");
+    own = seed.id;
+    const created = Date.now() - 120_000;
+    await seedTranscriptMessages(env, seed.id, [
+      { id: "msg_tzh00001", type: "user", time: { created }, text: "Question in Chinese time" },
+      {
+        id: "msg_tzh00002",
+        type: "assistant",
+        time: { created: created + 1_000, completed: created + 2_000 },
+        content: [{ type: "text", text: "Reply in Chinese time." }],
+        finish: "stop",
+      },
+      {
+        id: "msg_tzh00003",
+        type: "idle",
+        time: { created: created + 3_000 },
+        outcome: "succeeded",
+      },
+    ]);
+    await login(page, env);
+    await page.goto(`${env.baseUrl}#/settings`);
+    await page.getByRole("combobox", { name: "Language" }).click();
+    await page.getByRole("option", { name: "简体中文" }).click();
+    await expect(page.locator('h1[class*="title"]')).toHaveText("设置");
+    await page.goto(
+      `${env.baseUrl}#/projects/${encodeURIComponent(seed.project)}/chats/${seed.id}`,
+    );
+    await expect(page.getByText("已连接").first()).toBeVisible();
+
+    const bubble = sentPrompt(page, "Question in Chinese time");
+    await expect(bubble).toHaveText("Question in Chinese time");
+    const zhUser = formatZh(created);
+    expect(zhUser).toMatch(/^\d{4}年\d{1,2}月\d{1,2}日 \d{2}:\d{2}$/);
+    expect(await timeBefore(bubble)).toEqual({ tag: "TIME", text: zhUser });
+
+    const reply = page
+      .locator('[class*="agentMessage"]')
+      .filter({ hasText: "Reply in Chinese time." });
+    await expect(reply.locator('[class*="who"] time')).toHaveText(formatZh(created + 1_000));
+  });
+
+  test("a turn notice carries no time", async ({ page }) => {
+    const env = await deskEnv();
+    const seed = await seedTranscriptSession(env, "ses_times005", "Failed turn notice");
+    own = seed.id;
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+    await control(env.mocks.demo, "script", {
+      sessionId: seed.id,
+      steps: [{ type: "end", outcome: "failed", error: "rate limit reached" }],
+    });
+    await sendDraft(page, "Fail this turn");
+
+    const notice = page.locator('[class*="turnNotice"]');
+    await expect(notice).toHaveCount(1, { timeout: 15_000 });
+    await expect(notice).toContainText("Turn failed");
+    await expect(notice.locator("time")).toHaveCount(0);
+    const before = await timeBefore(notice);
+    expect(before?.tag).not.toBe("TIME");
   });
 });
