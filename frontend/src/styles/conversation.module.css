@@ -51,16 +51,29 @@
   line-height: 1.65;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* Typing in the composer repaints the page; an out-of-view message need
+     not be repainted, and its layout stays exact (paint containment only). */
+  contain: paint;
 }
 
 .pendingMessage {
   opacity: 0.6;
 }
 
+.messageTime {
+  display: block;
+  width: fit-content;
+  margin: 0 4px 4px auto;
+  color: var(--desk-faint);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
 .agentMessage {
   display: flex;
   gap: 12px;
   margin-bottom: 26px;
+  contain: paint;
 }
 
 .avatar {
@@ -82,9 +95,19 @@
 }
 
 .who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
   margin: 3px 0 6px;
   font-size: 13px;
   font-weight: 650;
+}
+
+.replyTime {
+  color: var(--desk-faint);
+  font-size: 12px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
 }
 
 .markdown {
@@ -236,40 +259,12 @@
   }
 }
 
-/* --- reasoning blocks and the thinking line --- */
+/* --- the thinking line --- */
 
 /* The agent's replies start after its avatar; the thinking line lines up
    with them. */
 .thread {
   --response-indent: 41px;
-}
-
-.reasoning {
-  margin: 4px 0;
-  padding: 4px 0 4px 14px;
-  border-left: 2px solid var(--desk-line-soft);
-  color: var(--desk-muted);
-  font-size: 13px;
-  line-height: 1.6;
-}
-
-.reasoningHeading {
-  margin-bottom: 2px;
-  color: var(--desk-faint);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.reasoningText {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.reasoningToggle {
-  height: auto;
-  margin-top: 4px;
-  padding: 0;
-  font-size: 12px;
 }
 
 .thinking {

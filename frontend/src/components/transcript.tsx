@@ -1,7 +1,7 @@
 import type { DeskForm, DeskMessage, PendingMessage } from "@desk/contract";
 import { Text, Title } from "@mantine/core";
 import { IconLoader2 } from "@tabler/icons-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormAnswer } from "../hooks/use-conversation";
 import { useTranslation } from "../hooks/use-language";
 import { useNow } from "../hooks/use-now";
@@ -10,12 +10,14 @@ import { THINKING_DELAY_MS, thinkingSince } from "../store/thinking";
 import styles from "../styles/conversation.module.css";
 import { formatDuration } from "../utils/duration";
 import { MessageItem } from "./message-item";
+import { MessageTime } from "./message-time";
 import { QuestionForm } from "./question-form";
 
 // Distance from the bottom that still counts as "the user is reading the end".
 const STICK_THRESHOLD_PX = 48;
 
 export interface TranscriptProps {
+  projectId: string;
   // The conversation on screen; `null` for New Chat until the first send.
   chatId: string | null;
   messages: readonly DeskMessage[];
@@ -55,7 +57,17 @@ function ThinkingLine({ since }: { since: number }) {
 
 // The scrollable transcript. New content scrolls into view only when the user
 // was already at the bottom, so reading an earlier reply is never interrupted.
-export function Transcript({ chatId, messages, pending, forms, onReply }: TranscriptProps) {
+// Memoized so that typing in the composer does not re-render the messages; the
+// conversation's arrays, the reply callback and the project id stay the same
+// across a draft change.
+export const Transcript = memo(function Transcript({
+  projectId,
+  chatId,
+  messages,
+  pending,
+  forms,
+  onReply,
+}: TranscriptProps) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -98,16 +110,15 @@ export function Transcript({ chatId, messages, pending, forms, onReply }: Transc
           </div>
         ) : null}
         {messages.map((message) => (
-          <MessageItem key={message.id} message={message} />
+          <MessageItem key={message.id} message={message} projectId={projectId} />
         ))}
         {pending.map((item) => (
-          <div
-            key={item.id}
-            className={`${styles.userMessage} ${styles.pendingMessage}`}
-            data-pending
-          >
-            {item.text}
-          </div>
+          <Fragment key={item.id}>
+            <MessageTime at={item.createdAt} className={styles.messageTime} />
+            <div className={`${styles.userMessage} ${styles.pendingMessage}`} data-pending>
+              {item.text}
+            </div>
+          </Fragment>
         ))}
         {thinking && since !== null ? <ThinkingLine since={since} /> : null}
         {forms.map((form) => (
@@ -116,4 +127,4 @@ export function Transcript({ chatId, messages, pending, forms, onReply }: Transc
       </div>
     </div>
   );
-}
+});
