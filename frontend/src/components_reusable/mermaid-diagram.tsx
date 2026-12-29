@@ -100,7 +100,8 @@ export function MermaidDiagram({ code, fallback }: { code: string; fallback: Rea
     state.bind?.(element);
   }, [state]);
 
-  if (state.status === "failed") return <pre>{fallback}</pre>;
-  if (state.status === "pending") return null;
+  // While a diagram renders, and when it fails, its code stays visible so the
+  // block never vanishes; a successful render replaces it with the diagram.
+  if (state.status !== "ready") return <pre>{fallback}</pre>;
   return <div ref={containerRef} className={styles.diagram} data-mermaid-diagram="" />;
 }

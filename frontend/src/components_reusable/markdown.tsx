@@ -74,6 +74,8 @@ function MarkdownImage({ src, alt, title, className, project, folder }: Markdown
       project={project}
       path={resolved}
       alt={alt ?? ""}
+      title={title}
+      className={classes}
       fallback={imageFallbackText(alt, resolved)}
     />
   );
