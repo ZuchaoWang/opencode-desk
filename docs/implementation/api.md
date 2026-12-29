@@ -112,7 +112,7 @@ type Reason =
 
 The server classifies the provider's failure text into this set and drops the text. No failure text from a provider or from the native server reaches the browser: not in a transcript, a conversation read, a list summary, an event frame, a send receipt, or an error response. (Reply text, the model's reasoning, titles and form labels are the product's content and do cross.) The interface shows its own sentence for the reason, in the user's language; OpenCode's log keeps the full text. API error `message` values are Desk's own sentences for the same reason. Tool parts carry the name, status, and times only; arguments and output never leave the backend.
 
-A reasoning part is one block of the model's reasoning as OpenCode stored it: its text whole, `completedAt` set once the block has ended. The browser shows it as plain text, cut to its first hundred words.
+A reasoning part is one block of the model's reasoning as OpenCode stored it: its text whole, `completedAt` set once the block has ended. The browser shows it as one row that says the model thought and for how long; the text is not shown.
 
 ### 4.1 Sending
 
