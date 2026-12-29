@@ -12,6 +12,7 @@ import {
 } from "./fixtures";
 import {
   CONSOLE_RESOURCE,
+  composer,
   control,
   expect,
   fileRow,
@@ -137,6 +138,12 @@ test.describe("the file preview", () => {
 
   test("the PDF page buttons stay in view while a tall page scrolls", async ({ page }) => {
     const env = await deskEnv();
+    // A wide panel makes the page taller than the preview's body, so the page
+    // has to scroll inside it; this test also uses the panel's wider maximum.
+    await page.evaluate(() => localStorage.setItem("desk.panel", JSON.stringify({ width: 800 })));
+    await page.reload();
+    await expect(page.getByText("Connected").first()).toBeVisible();
+    await expect(fileRow(page, env.files.pdf)).toBeVisible();
     await openFile(page, env.files.pdf);
     const body = page.locator('[class*="previewBody"]');
     const next = page.getByRole("button", { name: "Next page" });
@@ -194,7 +201,7 @@ test.describe("the file preview", () => {
       [1280, 600],
       [1366, 650],
       [1280, 800],
-      // And back: a window that shrinks from the split layout takes the other.
+      // And back: a window that shrinks from the desktop layout takes the other.
       [1024, 540],
     ];
     for (const [width, height] of sizes) {
@@ -225,81 +232,176 @@ test.describe("the file preview", () => {
   });
 
   // The two layouts meet at whole pixels: one pixel under a bound the preview
-  // has the panel to itself, at the bound the tree is back beside it.
+  // keeps its natural height in the panel, at the bound on a PC it fills the
+  // panel; on a phone the bottom navigation shows under 768 px wide.
   test("the two layouts meet at 768 px wide and at 560 px high", async ({ page }) => {
     const env = await deskEnv();
-    await openFile(page, env.files.pdf);
-    await expect(page.getByText("Page 1 of 3")).toBeVisible({ timeout: 20_000 });
+    await openFile(page, env.files.text);
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    const box = page.locator('[class*="previewBox"]');
+    const body = page.locator("#side-panel-body");
     const tree = page.locator('[class*="treeScroll"]');
     const back = page.getByRole("button", { name: "Back to files" });
-    const sizes: Array<[number, number, "split" | "replace"]> = [
+    const nav = page.getByRole("navigation", { name: "Conversation views" });
+    const sizes: Array<[number, number, "desktop" | "replace"]> = [
       [1280, 559, "replace"],
-      [1280, 560, "split"],
+      [1280, 560, "desktop"],
       [767, 800, "replace"],
-      [768, 800, "split"],
+      [768, 800, "desktop"],
     ];
     for (const [width, height, layout] of sizes) {
       await page.setViewportSize({ width, height });
       const label = `${width}×${height} takes the ${layout} layout`;
-      if (layout === "split") {
-        await expect(tree, label).toBeVisible();
-        await expect(back, label).toBeHidden();
+      await expect(back, label).toBeVisible();
+      await expect(tree, label).toBeHidden();
+      if (width < 768) {
+        await expect(nav, label).toBeVisible();
       } else {
-        await expect(tree, label).toBeHidden();
-        await expect(back, label).toBeVisible();
+        await expect(nav, label).toBeHidden();
       }
-      expect(pagerReachable(await pagerPosition(page)), label).toBe(true);
+      const [b, p] = await Promise.all([box.boundingBox(), body.boundingBox()]);
+      if (b === null || p === null) throw new Error("a region had no box");
+      const measured = JSON.stringify({
+        box: b.height,
+        body: p.height,
+        gap: p.y + p.height - (b.y + b.height),
+      });
+      if (layout === "desktop") {
+        // The preview fills the panel's body, less its 16 px padding at each end.
+        expect(b.height, label).toBeGreaterThanOrEqual(p.height - 34);
+        expect(
+          Math.abs(p.y + p.height - (b.y + b.height) - 16),
+          `${label} ${measured}`,
+        ).toBeLessThanOrEqual(1);
+      } else {
+        // The replace layout keeps the short text's natural height.
+        expect(b.height, `${label} ${measured}`).toBeLessThan(p.height * 0.7);
+      }
     }
   });
 
-  test("a line runs between the two regions from one edge of the panel to the other", async ({
+  test("a file open on a PC takes the whole Files panel and Back returns to the list", async ({
     page,
   }) => {
     const env = await deskEnv();
-    // The statistics project has six files: a short list leaves the rest of
-    // the browser's half empty, and the halves stay equal.
     await openFile(page, env.files.text);
     await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
 
-    const browser = page.locator('[class*="treeSection"]');
+    const tree = page.locator('[class*="treeScroll"]');
+    const folderTitle = page.locator('[class*="treeSection"] [class*="folderTitle"]');
     const region = page.locator('[class*="previewSection"]');
-    const line = page.locator('[class*="splitLine"]');
-    const [b, r, l, measured] = await Promise.all([
-      browser.boundingBox(),
-      region.boundingBox(),
-      line.boundingBox(),
-      line.evaluate((element) => {
-        const panel = document.getElementById("side-panel-body");
-        const tabs = document.getElementById("side-tab-files")?.parentElement ?? null;
-        const box = element.getBoundingClientRect();
-        const panelBox = panel?.getBoundingClientRect();
-        return {
-          height: box.height,
-          colour: getComputedStyle(element).backgroundColor,
-          left: box.left,
-          right: box.right,
-          panelLeft: panelBox?.left ?? -1,
-          panelRight: panelBox?.right ?? -1,
-          tabsColour: tabs === null ? "" : getComputedStyle(tabs).borderBottomColor,
-        };
-      }),
-    ]);
-    if (b === null || r === null || l === null) throw new Error("a region had no box");
-    const sizes = JSON.stringify({ browser: b.height, preview: r.height });
-    expect(Math.abs(b.height - r.height), sizes).toBeLessThanOrEqual(1);
-    // The line: one pixel, in the colour of the line under the Files and
-    // Status tabs, at the end of the browser, across the panel's whole width.
-    expect(measured.height).toBe(1);
-    expect(measured.colour).toBe(measured.tabsColour);
-    expect(Math.abs(measured.left - measured.panelLeft)).toBeLessThanOrEqual(1);
-    expect(Math.abs(measured.right - measured.panelRight)).toBeLessThanOrEqual(1);
-    expect(Math.abs(l.y - (b.y + b.height)), sizes).toBeLessThanOrEqual(1);
-    expect(Math.abs(r.y - (l.y + l.height)), sizes).toBeLessThanOrEqual(1);
+    const box = page.locator('[class*="previewBox"]');
+    const panel = page.locator("#side-panel-body");
+    const back = page.getByRole("button", { name: "Back to files" });
+    await expect(back).toBeVisible();
+    await expect(tree).toBeHidden();
+    await expect(folderTitle).toBeHidden();
+    // The line between the two regions and the preview's small label are gone.
+    await expect(page.locator('[class*="splitLine"]')).toHaveCount(0);
+    await expect(page.locator('[class*="previewLabel"]')).toHaveCount(0);
 
-    // In the replace layout there is no line: the preview stands alone.
-    await page.setViewportSize({ width: 812, height: 375 });
-    await expect(page.getByRole("button", { name: "Back to files" })).toBeVisible();
-    await expect(line).toBeHidden();
+    const [r, b, p] = await Promise.all([
+      region.boundingBox(),
+      box.boundingBox(),
+      panel.boundingBox(),
+    ]);
+    if (r === null || b === null || p === null) throw new Error("a region had no box");
+    const sizes = JSON.stringify({ region: r.height, box: b.height, panel: p.height });
+    // The preview fills the panel's body, less its 16 px padding at each end.
+    expect(b.height, sizes).toBeGreaterThanOrEqual(p.height - 34);
+    expect(Math.abs(r.y - (p.y + 16)), sizes).toBeLessThanOrEqual(1);
+    expect(Math.abs(r.y + r.height - (p.y + p.height - 16)), sizes).toBeLessThanOrEqual(1);
+    // The panel's body does not scroll; the preview body owns its own scroll.
+    expect(await panel.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+
+    // Back returns to the browser, which takes the whole panel again.
+    await back.click();
+    await expect(page).toHaveURL(new RegExp(`chats/${env.conversations.survey.id}/files$`));
+    await expect(page.locator('[class*="previewBox"]')).toHaveCount(0);
+    await expect(fileRow(page, env.files.text)).toBeVisible();
+    const treeBox = await tree.boundingBox();
+    if (treeBox === null) throw new Error("the tree had no box");
+    expect(treeBox.y).toBeGreaterThanOrEqual(p.y + 15);
+    expect(treeBox.y + treeBox.height).toBeLessThanOrEqual(p.y + p.height - 15);
+  });
+
+  test("opening a preview moves the keyboard to Back to files unless the composer has it", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await openFile(page, env.files.text);
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    const back = page.getByRole("button", { name: "Back to files" });
+    await expect(back).toBeFocused();
+    await back.click();
+    await expect(fileRow(page, env.files.text)).toBeVisible();
+
+    // Opening the same preview from the address while the composer has the
+    // keyboard leaves the focus in the composer.
+    await composer(page).focus();
+    await expect(composer(page)).toBeFocused();
+    await page.evaluate(
+      (hash) => {
+        window.location.hash = hash;
+      },
+      `#/projects/${encodeURIComponent(env.projects.statistics)}/chats/${env.conversations.survey.id}/files/${encodeURIComponent(env.files.text)}`,
+    );
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    await expect(composer(page)).toBeFocused();
+  });
+
+  test.describe("the state line above a full-panel preview", () => {
+    test.use({ allowedConsole: [CONSOLE_RESOURCE] });
+
+    test("a download failure that arrives while a file is open stays visible above the preview", async ({
+      page,
+    }) => {
+      const env = await deskEnv();
+      const rawDownload = (url: URL) =>
+        url.pathname.endsWith("/files/raw") && url.searchParams.get("download") === "1";
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await page.route(rawDownload, async (route) => {
+        await held;
+        await route.fulfill({
+          status: 500,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "internal", message: "the disk is offline" }),
+        });
+      });
+
+      // Start a download from the list, then open a file while it runs.
+      await fileRow(page, env.files.pdf).getByRole("button", { name: "Actions" }).click();
+      await page.getByRole("menuitem", { name: "Download" }).click();
+      await expect(page.getByText("Downloading…", { exact: true })).toBeVisible();
+      await openFile(page, env.files.text);
+      await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+
+      const running = page.locator('[class*="treeSection"] [role="status"]');
+      await expect(running).toBeVisible();
+      const [runningBox, previewBox] = await Promise.all([
+        running.boundingBox(),
+        page.locator('[class*="previewBox"]').boundingBox(),
+      ]);
+      if (runningBox === null || previewBox === null)
+        throw new Error("a line or preview had no box");
+      expect(runningBox.y + runningBox.height).toBeLessThanOrEqual(previewBox.y + 1);
+
+      release();
+      const failed = page.locator('[class*="treeSection"] [role="alert"]');
+      await expect(failed).toHaveText("Could not download. Try again.");
+      await expect(failed).toBeVisible();
+      const [failedBox, previewAfter] = await Promise.all([
+        failed.boundingBox(),
+        page.locator('[class*="previewBox"]').boundingBox(),
+      ]);
+      if (failedBox === null || previewAfter === null)
+        throw new Error("a line or preview had no box");
+      expect(failedBox.y + failedBox.height).toBeLessThanOrEqual(previewAfter.y + 1);
+      await page.unroute(rawDownload);
+    });
   });
 
   // The replace layout is one rule for every kind of preview. In a short window
@@ -357,6 +459,8 @@ test.describe("the file preview", () => {
     const env = await deskEnv();
     await openFile(page, env.files.svg);
     await expect(page.locator('[class*="previewImage"]')).toBeVisible();
+    await page.getByRole("button", { name: "Back to files" }).click();
+    await expect(fileRow(page, env.files.image)).toBeVisible();
     await openFile(page, env.files.image);
     const image = page.locator('[class*="previewImage"]');
     await expect(image).toHaveCount(1);
@@ -387,13 +491,15 @@ test.describe("the file preview", () => {
     await expect(page.getByRole("button", { name: "Download", exact: true })).toHaveCount(0);
   });
 
-  test("renaming the file whose preview is open follows the rename", async ({ page }) => {
+  test("renaming a file from the list and opening it shows the new name", async ({ page }) => {
     const env = await deskEnv();
     await openFile(page, env.files.pdf);
     await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toBeVisible({
       timeout: 20_000,
     });
     await expect(page).toHaveURL(/files\/report\.pdf$/);
+    await page.getByRole("button", { name: "Back to files" }).click();
+    await expect(fileRow(page, env.files.pdf)).toBeVisible();
 
     const row = fileRow(page, env.files.pdf);
     await row.getByRole("button", { name: "Actions" }).click();
@@ -404,10 +510,12 @@ test.describe("the file preview", () => {
       renameViaApi(env, page, env.projects.statistics, "final-report.pdf", env.files.pdf);
     await dialog.getByLabel("New name").fill("final-report.pdf");
     await dialog.getByRole("button", { name: "Rename" }).click();
+    await expect(page).toHaveURL(/files$/);
+    await expect(fileRow(page, "final-report.pdf")).toBeVisible();
+    await expect(fileRow(page, env.files.pdf)).toHaveCount(0);
 
-    // The preview follows the rename in the URL; the old content clears at
-    // once (the loading state shows on a path change), the new render gets a
-    // generous deadline, and the old name must then be gone.
+    // The preview opened from the list names the file under its new path.
+    await openFile(page, "final-report.pdf");
     await expect(page).toHaveURL(
       new RegExp(`chats/${env.conversations.survey.id}/files/final-report\\.pdf$`),
     );
@@ -415,20 +523,22 @@ test.describe("the file preview", () => {
       timeout: 20_000,
     });
     await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toHaveCount(0);
-    // Other specs read this fixture file by name, so the rename is undone;
-    // the preview follows it back.
+    await page.getByRole("button", { name: "Back to files" }).click();
+
+    // Other specs read this fixture file by name, so the rename is undone.
     const renamed = fileRow(page, "final-report.pdf");
     await renamed.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Rename" }).click();
     const restore = page.getByRole("dialog");
     await restore.getByLabel("New name").fill(env.files.pdf);
     await restore.getByRole("button", { name: "Rename" }).click();
-    await expect(page).toHaveURL(/files\/report\.pdf$/);
-    await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toBeVisible();
+    await expect(fileRow(page, env.files.pdf)).toBeVisible();
     undo = null;
   });
 
-  test("deleting the file whose preview is open closes the preview", async ({ page }) => {
+  test("deleting a file from the list removes its row and leaves the browser open", async ({
+    page,
+  }) => {
     const env = await deskEnv();
     // Saved before the deletion so the afterEach can restore the shared
     // fixture even when this test fails midway.
@@ -439,35 +549,42 @@ test.describe("the file preview", () => {
       timeout: 20_000,
     });
     await expect(page).toHaveURL(/files\/report\.pdf$/);
+    await page.getByRole("button", { name: "Back to files" }).click();
+    await expect(fileRow(page, env.files.pdf)).toBeVisible();
 
     const row = fileRow(page, env.files.pdf);
     await row.getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Delete" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
 
-    // Back on the plain files route, the preview is gone, and no stale bytes.
+    // Back on the plain files route, the row is gone, and no stale bytes.
     await expect(page).toHaveURL(new RegExp(`chats/${env.conversations.survey.id}/files$`));
     await expect(fileRow(page, env.files.pdf)).toHaveCount(0);
     await expect(page.getByRole("img", { name: env.files.pdf, exact: true })).toHaveCount(0);
   });
 
-  test("uploading a replacement of the file whose preview is open shows the new bytes", async ({
+  test("an upload in flight that replaces the open file refreshes its preview", async ({
     page,
   }) => {
     const env = await deskEnv();
-    await openFile(page, env.files.text);
-    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
-    await expect(page).toHaveURL(/files\/readme\.txt$/);
-
     // The replacement overwrites a shared fixture: the afterEach restores the
     // seeded bytes even when this test fails midway.
     const bytes = await fixtureBytes(env, env.projects.statistics, env.files.text);
     undo = (page) => uploadViaApi(env, page, env.projects.statistics, env.files.text, bytes);
 
-    // The user replaces the file through the Upload button while its preview
-    // is open, under the same name.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const uploadMatcher = (url: URL) => url.pathname.endsWith("/files/upload");
+    await page.route(uploadMatcher, async (route) => {
+      await held;
+      await route.continue();
+    });
+
+    // The user picks a replacement through the Upload button, then opens the
+    // file under the same name while the upload is still running.
     const chooserPromise = page.waitForEvent("filechooser");
-    // `exact`: a row named `uploaded.txt …` would otherwise substring-match.
     await page.getByRole("button", { name: "Upload", exact: true }).click();
     const chooser = await chooserPromise;
     await chooser.setFiles([
@@ -477,7 +594,12 @@ test.describe("the file preview", () => {
         buffer: Buffer.from("Replacement contents written through the upload form.\n"),
       },
     ]);
+    await expect(page.getByText("Uploading…", { exact: true })).toBeVisible();
+    await openFile(page, env.files.text);
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    await expect(page).toHaveURL(/files\/readme\.txt$/);
 
+    release();
     // The preview shows the replacement without being reopened: the new text
     // is there, the old text is gone, and the URL never left the preview
     // route — Back was not used.
@@ -486,9 +608,12 @@ test.describe("the file preview", () => {
     ).toBeVisible();
     await expect(page.getByText("Week 1: collected 42 records.")).toHaveCount(0);
     await expect(page).toHaveURL(/files\/readme\.txt$/);
+    await page.unroute(uploadMatcher);
   });
 
-  test("uploading another file leaves the preview of the open file alone", async ({ page }) => {
+  test("an upload of another file in flight leaves the preview of the open file alone", async ({
+    page,
+  }) => {
     const env = await deskEnv();
     // Every request for the open file's raw bytes is counted, the initial
     // load included.
@@ -500,26 +625,38 @@ test.describe("the file preview", () => {
       if (request.url() === rawBytesUrl) rawRequests += 1;
     });
 
-    await openFile(page, env.files.text);
-    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
-    const before = rawRequests;
-    expect(before).toBeGreaterThanOrEqual(1);
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const uploadMatcher = (url: URL) => url.pathname.endsWith("/files/upload");
+    await page.route(uploadMatcher, async (route) => {
+      await held;
+      await route.continue();
+    });
 
-    // An upload that writes a different file must not touch the open preview.
+    // An upload of a different file is in flight when the preview opens.
     const chooserPromise = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Upload", exact: true }).click();
     const chooser = await chooserPromise;
     await chooser.setFiles([
       { name: "unrelated.txt", mimeType: "text/plain", buffer: Buffer.from("A different file.\n") },
     ]);
+    await expect(page.getByText("Uploading…", { exact: true })).toBeVisible();
+    await openFile(page, env.files.text);
+    await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
+    const before = rawRequests;
+    expect(before).toBeGreaterThanOrEqual(1);
 
+    release();
     // The listing refetches and gains the row; then any straggler raw request
     // has a second to show up before the count is compared.
-    await expect(fileRow(page, "unrelated.txt")).toBeVisible();
+    await expect(fileRow(page, "unrelated.txt")).toHaveCount(1);
     await page.waitForTimeout(1_000);
     expect(rawRequests).toBe(before);
     await expect(page.getByText("Week 1: collected 42 records.")).toBeVisible();
     await expect(page).toHaveURL(/files\/readme\.txt$/);
+    await page.unroute(uploadMatcher);
   });
 });
 
@@ -553,7 +690,7 @@ test.describe("media previews", () => {
   });
 
   for (const [title, name, videoWidth, videoHeight] of [
-    ["WebM loads in the split preview and fits on a phone", "clip.webm", 160, 90],
+    ["WebM loads in the preview and fits on a phone", "clip.webm", 160, 90],
     ["a tall WebM fits inside the preview without scrolling", "portrait.webm", 90, 160],
   ] as const) {
     test(title, async ({ page }) => {
@@ -562,7 +699,8 @@ test.describe("media previews", () => {
       const video = body.locator("video[controls]");
       await expect(video).toHaveAttribute("src", /^blob:/);
       await expect(body.locator('[class*="loader"]')).toHaveCount(0);
-      await expect(page.locator('[class*="splitLine"]')).toBeVisible();
+      await expect(page.getByRole("button", { name: "Back to files" })).toBeVisible();
+      await expect(fileRow(page, name)).toBeHidden();
       await expect
         .poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState))
         .toBeGreaterThanOrEqual(2);
@@ -578,6 +716,7 @@ test.describe("media previews", () => {
       ] as const) {
         await page.setViewportSize({ width, height });
         if (backToList) await openFile(page, name);
+        await expect(fileRow(page, name)).toBeHidden();
         await expect(video).toBeVisible();
         await expect(video).toHaveJSProperty("videoWidth", videoWidth);
         await expect(video).toHaveJSProperty("videoHeight", videoHeight);
@@ -715,7 +854,9 @@ test.describe("media previews", () => {
     const other = "notes.txt";
     await writeFile(join(directory, other), "New notes");
     await control(env.mocks.demo, "touchFile", { directory, file: other, event: "add" });
-    await expect(fileRow(page, other)).toBeVisible();
+    // The tree is out of sight behind the preview on a PC, but its row arrives
+    // with the listing refetch the event caused.
+    await expect(fileRow(page, other)).toHaveCount(1);
     expect(await video.evaluate((v, previous) => v === previous, original)).toBe(true);
     await expect(video).toHaveJSProperty("currentTime", 0.5);
     expect(requests).toBe(before);
@@ -729,9 +870,13 @@ test.describe("media previews", () => {
       await expect(video).toHaveJSProperty("videoWidth", 160);
       await expect(video).toHaveJSProperty("currentTime", 0);
     }
+    // Uploading a broken replacement through the list, then opening it again.
+    await page.getByRole("button", { name: "Back to files" }).click();
+    await expect(fileRow(page, name)).toBeVisible();
     const picking = page.waitForEvent("filechooser");
     await page.getByRole("button", { name: "Upload", exact: true }).click();
     await (await picking).setFiles({ name, mimeType: "video/webm", buffer: Buffer.from("broken") });
+    await openFile(page, name);
     await expect(page.getByText("This browser cannot play this file")).toBeVisible();
   });
 });
@@ -773,28 +918,39 @@ test.describe("text and binary files without a known preview extension", () => {
     const name = box.locator('[class*="previewName"]');
     const body = box.locator('[class*="previewBody"]');
     const bodyLoader = box.locator('[class*="previewBody"] [class*="loader"]');
+    const back = page.getByRole("button", { name: "Back to files" });
+    const closePreview = async () => {
+      await back.click();
+      await expect(fileRow(page, "Dockerfile")).toBeVisible();
+    };
 
     // An extensionless text file previews as text.
     await openFile(page, "Dockerfile");
     await expect(name).toHaveText("Dockerfile");
     await expect(body.locator("pre")).toHaveText("FROM scratch");
     await expect(bodyLoader).toHaveCount(0);
+    await closePreview();
 
     // A dotfile and an unknown text extension do the same.
     await openFile(page, ".gitignore");
     await expect(name).toHaveText(".gitignore");
     await expect(body.locator("pre")).toHaveText("node_modules/");
+    await closePreview();
     await openFile(page, "settings.cfg");
     await expect(name).toHaveText("settings.cfg");
     await expect(body.locator("pre")).toHaveText("mode=fast");
+    await closePreview();
 
     await openFile(page, "opencode.json");
     await expect(body.locator("pre")).toHaveText('{"model":"demo"}');
+    await closePreview();
     await openFile(page, "opencode.jsonc");
     await expect(body.locator("pre")).toContainText("// project settings");
+    await closePreview();
     await fileRow(page, ".opencode").locator('[class*="rowMain"]').click();
     await openFile(page, "agent.txt");
     await expect(body.locator("pre")).toHaveText("Project instructions");
+    await closePreview();
     await expect(fileRow(page, ".git")).toHaveCount(0);
 
     // A known binary extension shows the sentence without a request or loader.
@@ -802,18 +958,21 @@ test.describe("text and binary files without a known preview extension", () => {
     await expect(name).toHaveText("archive.zip");
     await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
     await expect(bodyLoader).toHaveCount(0);
+    await closePreview();
 
     // A switch to such a file from a previewable one clears the previous
     // body in the same render that names the new path and shows the sentence.
+    // On a PC the list is a Back away, so each preview is opened from it.
     await openFile(page, "first.md");
     await expect(body).toContainText("The body of the first file.");
+    await closePreview();
     await openFile(page, "archive.zip");
     await expect(name).toHaveText("archive.zip");
     await expect(page.getByText("No preview available", { exact: true })).toBeVisible();
     await expect(bodyLoader).toHaveCount(0);
+    await closePreview();
 
-    // A file without a preview kind downloads like any other, from its row:
-    // the tree is shown above the preview here.
+    // A file without a preview kind downloads like any other, from its row.
     const saved = page.waitForEvent("download");
     await fileRow(page, "archive.zip").getByRole("button", { name: "Actions" }).click();
     await page.getByRole("menuitem", { name: "Download" }).click();
@@ -823,8 +982,8 @@ test.describe("text and binary files without a known preview extension", () => {
 
 // A project and a session of this spec's own, so no fixture project's file
 // set or conversation list is touched: the tree needs more rows than the
-// capped region can show.
-test.describe("a preview and the browser share the panel", () => {
+// panel can show, and one file is taller than the preview's body.
+test.describe("an open file takes the Files panel on a PC", () => {
   // Seeds the shared-panel project and session, then opens the preview of
   // `open-me.txt` at the current viewport. Idempotent: the session check and
   // the identical rewrite make a second call a no-op.
@@ -859,6 +1018,11 @@ test.describe("a preview and the browser share the panel", () => {
         ),
       ),
     );
+    await writeFile(
+      join(dir, "long-me.txt"),
+      Array.from({ length: 200 }, (_, index) => `Long preview line ${index + 1}.`).join("\n"),
+      "utf8",
+    );
 
     await login(page, env);
     await openConversation(page, env, project, chatId);
@@ -868,83 +1032,92 @@ test.describe("a preview and the browser share the panel", () => {
     await expect(page.getByText("The file whose preview stays in view.")).toBeVisible();
   }
 
-  test("with a preview open the browser and the preview each take half the panel and scroll on their own", async ({
+  test("with a preview open the file fills the panel and scrolls inside itself, and Back returns to the browser", async ({
     page,
   }) => {
     const env = await deskEnv();
     await openSharedPreview(page, env);
 
-    const browser = page.locator('[class*="treeSection"]');
-    const region = page.locator('[class*="previewSection"]');
-    const line = page.locator('[class*="splitLine"]');
+    const folderTitle = page.locator('[class*="treeSection"] [class*="folderTitle"]');
     const tree = page.locator('[class*="treeScroll"]');
-    const preview = page.locator('[class*="previewBody"]');
+    const preview = page.locator('[class*="previewBox"]');
+    const previewBody = page.locator('[class*="previewBody"]');
     // The panel's body carries a stable id: `[class*="body"]` would also
     // match the transcript's own body beside the panel on desktop.
     const panel = page.locator("#side-panel-body");
-    const [b, r, l, p, body] = await Promise.all([
-      browser.boundingBox(),
-      region.boundingBox(),
-      line.boundingBox(),
-      preview.boundingBox(),
-      panel.boundingBox(),
-    ]);
-    if (b === null || r === null || l === null || p === null || body === null) {
-      throw new Error("a region had no box");
-    }
-    const sizes = JSON.stringify({ browser: b.height, preview: r.height, body: body.height });
-    // Two regions of equal height, whatever the length of the tree: this
-    // project has 41 rows.
-    expect(Math.abs(b.height - r.height), sizes).toBeLessThanOrEqual(1);
-    // The browser ends where the line begins, the line ends where the
-    // preview begins, and the whole fills the body.
-    expect(Math.abs(b.y + b.height - l.y), sizes).toBeLessThanOrEqual(1);
-    expect(Math.abs(l.y + l.height - r.y), sizes).toBeLessThanOrEqual(1);
-    expect(p.y).toBeGreaterThanOrEqual(r.y);
-    expect(r.y + r.height).toBeLessThanOrEqual(body.y + body.height + 1);
-    // 41 rows cannot fit half the body: the tree scrolls inside itself.
-    expect(await tree.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
-    // Scrolling the tree to its end does not move the preview.
-    await tree.evaluate((el) => {
-      el.scrollTop = el.scrollHeight;
-    });
-    expect((await preview.boundingBox())?.y).toBe(p.y);
+    const back = page.getByRole("button", { name: "Back to files" });
+    await expect(back).toBeVisible();
+    await expect(folderTitle).toBeHidden();
+    await expect(tree).toBeHidden();
+    const [b, p] = await Promise.all([preview.boundingBox(), panel.boundingBox()]);
+    if (b === null || p === null) throw new Error("a region had no box");
+    const sizes = JSON.stringify({ preview: b.height, body: p.height });
+    // The preview box fills the panel's body, less its 16 px padding at each end.
+    expect(b.height, sizes).toBeGreaterThanOrEqual(p.height - 34);
+    expect(Math.abs(b.y - (p.y + 16)), sizes).toBeLessThanOrEqual(1);
+    expect(Math.abs(b.y + b.height - (p.y + p.height - 16)), sizes).toBeLessThanOrEqual(1);
 
-    // Back to the plain files view: the browser takes the whole view again.
-    await page.getByRole("tab", { name: "Files" }).click();
+    // Back to the browser, then open the long file: the preview body owns the
+    // scroll while the panel's body stays still.
+    await back.click();
+    await expect(tree).toBeVisible();
+    await expect(fileRow(page, "tree-file-01.txt")).toBeVisible();
+    await openFile(page, "long-me.txt");
+    await expect(page.locator('[class*="previewName"]')).toHaveText("long-me.txt");
+    const scroll = await previewBody.evaluate((element) => ({
+      overflowY: getComputedStyle(element).overflowY,
+      scrolls: element.scrollHeight > element.clientHeight,
+    }));
+    expect(scroll.overflowY).toBe("auto");
+    expect(scroll.scrolls).toBe(true);
+    await previewBody.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect
+      .poll(() => previewBody.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(0);
+    expect(
+      await panel.evaluate((element) => element.scrollHeight - element.clientHeight),
+    ).toBeLessThanOrEqual(1);
+
+    // Back to the plain files view: the browser takes the whole view again and
+    // its long list scrolls inside itself.
+    await back.click();
     await expect(page.locator('[class*="previewBox"]')).toHaveCount(0);
-    const alone = await browser.boundingBox();
-    if (alone === null) throw new Error("the browser had no box");
-    expect(alone.height).toBeGreaterThan(body.height * 0.9);
+    await expect(fileRow(page, "tree-file-01.txt")).toBeVisible();
+    expect(await tree.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(
+      true,
+    );
+    const treeBox = await tree.boundingBox();
+    if (treeBox === null) throw new Error("the tree had no box");
+    expect(treeBox.y).toBeGreaterThanOrEqual(p.y + 15);
+    expect(treeBox.y + treeBox.height).toBeLessThanOrEqual(p.y + p.height - 15);
   });
 
-  // 560 px is the shortest window that still shows the browser beside the
-  // preview; 40 px lower the preview replaces the browser (the test below).
+  // 560 px is the shortest window that takes the desktop layout; 40 px lower
+  // the preview takes its natural height (the test below).
   for (const height of [600, 560]) {
-    test(`at a desktop viewport ${height} px high the two regions stay equal halves`, async ({
+    test(`at a desktop viewport ${height} px high the open file fills the panel`, async ({
       page,
     }) => {
       const env = await deskEnv();
       await page.setViewportSize({ width: 1280, height });
       await openSharedPreview(page, env);
 
-      const browser = page.locator('[class*="treeSection"]');
-      const region = page.locator('[class*="previewSection"]');
-      const [b, r, box] = await Promise.all([
-        browser.boundingBox(),
-        region.boundingBox(),
-        page.locator('[class*="previewBox"]').boundingBox(),
-      ]);
-      if (b === null || r === null || box === null) throw new Error("a region had no box");
-      const sizes = JSON.stringify({ browser: b.height, preview: r.height, box: box.height });
-      expect(Math.abs(b.height - r.height), sizes).toBeLessThanOrEqual(1);
-      // A region is 208 px at 560 px high; under the heading that leaves the
-      // file's frame about 175 px (195 px at 600 px high).
-      expect(box.height, sizes).toBeGreaterThanOrEqual(170);
+      const box = page.locator('[class*="previewBox"]');
+      const panel = page.locator("#side-panel-body");
+      const [b, p] = await Promise.all([box.boundingBox(), panel.boundingBox()]);
+      if (b === null || p === null) throw new Error("a region had no box");
+      const sizes = JSON.stringify({ box: b.height, body: p.height });
+      expect(b.height, sizes).toBeGreaterThanOrEqual(p.height - 34);
+      expect(Math.abs(b.y - (p.y + 16)), sizes).toBeLessThanOrEqual(1);
+      expect(Math.abs(b.y + b.height - (p.y + p.height - 16)), sizes).toBeLessThanOrEqual(1);
+      await expect(page.getByRole("button", { name: "Back to files" })).toBeVisible();
+      await expect(page.locator('[class*="treeScroll"]')).toBeHidden();
     });
   }
 
-  test("on a viewport too short for both, the preview replaces the browser and Back returns to it", async ({
+  test("on a short viewport the preview takes its natural height and Back returns to the browser", async ({
     page,
   }) => {
     const env = await deskEnv();
@@ -955,9 +1128,8 @@ test.describe("a preview and the browser share the panel", () => {
     const panel = page.locator("#side-panel-body");
     await expect(tree).toBeHidden();
     await expect(page.getByRole("button", { name: "Back to files" })).toBeVisible();
-    // The preview has the panel to itself: the body does not scroll, and the
-    // preview box lies whole inside it. How tall it grows is the file's
-    // affair; this one is a single line.
+    // The body does not scroll, and the preview box lies whole inside it at
+    // the single-line file's natural height, not filling it.
     const [p, b, scroll] = await Promise.all([
       page.locator('[class*="previewBox"]').boundingBox(),
       panel.boundingBox(),
@@ -966,6 +1138,7 @@ test.describe("a preview and the browser share the panel", () => {
     if (p === null || b === null) throw new Error("a region had no box");
     expect(scroll).toBeLessThanOrEqual(1);
     expect(p.height).toBeGreaterThan(0);
+    expect(p.height).toBeLessThan(b.height * 0.7);
     expect(p.y).toBeGreaterThanOrEqual(b.y - 1);
     expect(p.y + p.height).toBeLessThanOrEqual(b.y + b.height + 1);
 

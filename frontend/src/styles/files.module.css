@@ -1,9 +1,9 @@
-/* The Files browser and the read-only preview. In the split layout the view
-   is two regions of equal height once a file is open — the browser above,
-   with a line under it, and the preview below — and each scrolls inside
-   itself. Narrower or shorter, the preview alone is shown, with the back
-   button — the conversation body is already replaced by the panel through
-   the app shell. */
+/* The Files browser and the read-only preview. On a PC with a file open the
+   preview takes the whole panel and the browser steps aside until Back to
+   files; the lines that report an upload or a download stay above it.
+   Narrower or shorter, the preview alone is shown, taking its natural height
+   and scrolling inside itself — the conversation body is already replaced
+   by the panel through the app shell. */
 
 .files {
   display: flex;
@@ -14,19 +14,14 @@
 
 /* The browser region: the project's name with its actions, the lines that
    report an upload or a download, and the tree. Without a file open it is
-   the whole view; with one open in the split layout it is the upper half. */
+   the whole view; on a PC with one open only its state lines remain, above
+   the preview. */
 .treeSection {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   gap: 4px;
   min-height: 0;
-}
-
-/* The line between the two regions: shown only in the split layout with a
-   file open. */
-.splitLine {
-  display: none;
 }
 
 .folderTitle {
@@ -202,6 +197,10 @@
 
 /* A line under the project's name carries the wait of a download with a
    spinner, so it reads as a status and not as a file row. */
+.stateLine {
+  flex: none;
+}
+
 .stateLine p {
   display: flex;
   align-items: center;
@@ -214,17 +213,11 @@
   font-size: 12.5px;
 }
 
-.previewLabel {
-  margin: 0 0 6px;
-  color: var(--desk-muted);
-  font-size: 12px;
-  font-weight: 600;
-}
-
 .previewSection {
   display: flex;
   flex: none;
   flex-direction: column;
+  min-width: 0;
 }
 
 .previewBox {
@@ -248,7 +241,7 @@
 }
 
 .previewBack {
-  display: none;
+  display: inline-flex;
   flex: none;
   width: 28px;
   height: 28px;
@@ -382,26 +375,21 @@
    view takes the height it needs and never more than the panel's body
    has: the preview shrinks first and scrolls inside itself, so nothing of
    it reaches past the bottom navigation and a PDF's page buttons stay in
-   view. A window under 560 px high takes this layout too: beside a
-   browser, a preview would keep too little of it. (On the mobile layout
-   the panel's body becomes a column for this; its rule is in the side
-   panel's style module.) The two bounds sit 0.02 px under the split
-   layout's: a window under browser zoom can be a fraction of a pixel wide
-   or high, and whole-pixel bounds would leave that window to neither
-   rule. */
+   view. A window under 560 px high takes this layout too, even on a PC:
+   beside the rest of the shell a taller preview would be squeezed. (On the
+   mobile layout the panel's body becomes a column for this; its rule is in
+   the side panel's style module.) The two bounds sit 0.02 px under the
+   desktop layout's: a window under browser zoom can be a fraction of a
+   pixel wide or high, and whole-pixel bounds would leave that window to
+   neither rule. */
 @media (max-width: 767.98px), (max-height: 559.98px) {
-  .files[data-preview-open] .treeSection,
-  .files[data-preview-open] .previewLabel {
+  .files[data-preview-open] .treeSection {
     display: none;
   }
 
   .files[data-preview-open] {
     flex: 0 1 auto;
     padding-top: 2px;
-  }
-
-  .files[data-preview-open] .previewBack {
-    display: inline-flex;
   }
 
   .files[data-preview-open] .previewSection,
@@ -454,36 +442,23 @@
     overflow: auto;
   }
 
-  /* With a file open the view is cut in half: the browser region and the
-     preview region each take exactly half, whatever the length of the
-     tree, and each scrolls inside itself. The line between them is an
-     element between the regions, not the preview region's top edge. */
-  .files[data-preview-open] .treeSection,
-  .files[data-preview-open] .previewSection {
-    flex: 1 1 0;
-    min-height: 0;
+  /* With a file open the preview takes the whole panel, fills it and
+     scrolls inside itself. The browser region's project name and tree step
+     aside while its state lines stay above the preview, so a failure that
+     arrives while a file is open is not hidden. `display: contents` leaves
+     the state lines as children of the view without a box of their own. */
+  .files[data-preview-open] .treeSection {
+    display: contents;
   }
 
+  .files[data-preview-open] .folderTitle,
   .files[data-preview-open] .treeScroll {
-    margin-bottom: 8px;
+    display: none;
   }
 
-  /* The line between the two regions: an element of its own, one pixel
-     high, carried through the panel's padding from one edge of the panel
-     to the other. The regions carry no border and no padding of their
-     own: Chromium adds those to a region's share, and the halves would
-     differ by them. The space around the line is the tree's margin above
-     it and the label's below. */
-  .files[data-preview-open] .splitLine {
-    display: block;
-    flex: none;
-    height: 1px;
-    margin: 0 calc(-1 * var(--panel-pad));
-    background: var(--desk-line);
-  }
-
-  .files[data-preview-open] .previewLabel {
-    margin-top: 8px;
+  .files[data-preview-open] .previewSection {
+    flex: 1 1 auto;
+    min-height: 0;
   }
 
   .previewSection .previewBox {
