@@ -57,7 +57,10 @@ test("a replaced project image shows the new bytes after reopening the Markdown 
     (response) =>
       response.request().method() === "POST" && response.url().includes("/files/upload"),
   );
-  await page.locator('input[type="file"]').setInputFiles([
+  const chooserPromise = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  const chooser = await chooserPromise;
+  await chooser.setFiles([
     {
       name: "picture.png",
       mimeType: "image/png",
