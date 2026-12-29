@@ -95,6 +95,81 @@ test.describe("markdown rendering in the transcript", () => {
     const code = page.locator('[class*="markdown"] pre code');
     await expect(code).toContainText("flowchart LR");
     await expect(page.locator('[class*="markdown"] svg')).toHaveCount(0);
+    const leftovers = await page.evaluate(() =>
+      [...document.querySelectorAll('[id^="dmermaid-diagram-"], [id^="mermaid-diagram-"]')]
+        .filter((element) => element.closest("[data-mermaid-diagram]") === null)
+        .map((element) => element.id),
+    );
+    expect(leftovers).toEqual([]);
+  });
+
+  test("a rendered diagram carries no script, event handler or javascript link", async ({
+    page,
+  }) => {
+    const env = await deskEnv();
+    await seedMarkdownMediaProject(env);
+    const hostile = ["flowchart LR", '  A[Start] --> B["<img src=x onerror=alert(1)>"]'].join("\n");
+    const seed = await seedMarkdownConversation(
+      env,
+      "ses_mdhost01",
+      "Hostile mermaid reply",
+      `A diagram:\n\n\`\`\`mermaid\n${hostile}\n\`\`\`\n`,
+    );
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+
+    await expect(page.getByText("A diagram:")).toBeVisible();
+    const diagram = page.locator('[class*="markdown"] svg').first();
+    await expect(diagram).toBeVisible();
+    const scanned = await diagram.evaluate((svg) => {
+      const handlers: string[] = [];
+      const javascriptLinks: string[] = [];
+      for (const element of [svg, ...svg.querySelectorAll("*")]) {
+        for (const attribute of [...element.attributes]) {
+          const name = attribute.name.toLowerCase();
+          if (name.startsWith("on")) handlers.push(`${element.tagName}.${attribute.name}`);
+          if (
+            (name === "href" || name.endsWith(":href")) &&
+            attribute.value.trim().toLowerCase().startsWith("javascript:")
+          ) {
+            javascriptLinks.push(attribute.value);
+          }
+        }
+      }
+      return { scripts: svg.querySelectorAll("script").length, handlers, javascriptLinks };
+    });
+    expect(scanned).toEqual({ scripts: 0, handlers: [], javascriptLinks: [] });
+  });
+
+  test("a reply with two Mermaid blocks renders two distinct SVGs", async ({ page }) => {
+    const env = await deskEnv();
+    await seedMarkdownMediaProject(env);
+    const reply = [
+      "Two diagrams:",
+      "",
+      "```mermaid",
+      "flowchart LR",
+      "  A[One] --> B[Two]",
+      "```",
+      "",
+      "```mermaid",
+      "sequenceDiagram",
+      "  Alice->>Bob: Hello",
+      "```",
+      "",
+    ].join("\n");
+    const seed = await seedMarkdownConversation(env, "ses_mdtwo001", "Two mermaid replies", reply);
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+
+    await expect(page.getByText("Two diagrams:")).toBeVisible();
+    const diagrams = page.locator('[class*="markdown"] svg');
+    await expect(diagrams).toHaveCount(2);
+    await expect(diagrams.nth(0)).toBeVisible();
+    await expect(diagrams.nth(1)).toBeVisible();
+    const ids = await diagrams.evaluateAll((elements) => elements.map((element) => element.id));
+    expect(ids.every((id) => id.length > 0)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
   });
 
   test.describe("a remote image", () => {
