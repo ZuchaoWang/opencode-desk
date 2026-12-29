@@ -102,8 +102,8 @@ async function waitForTurnsEnded(env: DeskEnv, id: string, turns: number): Promi
   }
 }
 
-// Long enough that the transcript shows the first hundred words, the
-// ellipsis, and the link to the whole text.
+// A reasoning block long enough to take a moment, so the row in the capture
+// shows the name and a duration. Its text is not shown.
 const REASONING_SHOWN =
   "The user wants to know what the survey data can support. Before writing a word I should look at the table itself: how many visits it holds, which columns are complete, and whether the units are stated anywhere. It lists site, visit, subject, arm, glucose, weight, blood pressure, steps and sleep for a few visits at two sites, with two subjects in the drug arm and one in the placebo arm. Counts that small cannot carry an inferential claim, however tidy the numbers look, so the honest answer describes the columns and names the two comparisons that a reader could check by eye. I will read the file first to confirm its shape, then write the description and say plainly which questions the data cannot answer: anything about adherence over time, and anything about differences between arms.";
 

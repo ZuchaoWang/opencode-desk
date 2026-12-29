@@ -1,3 +1,4 @@
+import type { DeskForm, DeskMessage, PendingMessage } from "@desk/contract";
 import { Button, Center, Loader, Stack, Text } from "@mantine/core";
 import { Composer } from "../../components/composer";
 import { Transcript } from "../../components/transcript";
@@ -11,6 +12,12 @@ export interface ChatViewProps {
   // `null` for New Chat: no session exists until the first Send.
   chatId: string | null;
 }
+
+// Module-level empty arrays: New Chat hands the transcript the same objects on
+// every render, so its memo holds while the user types.
+const NO_MESSAGES: readonly DeskMessage[] = [];
+const NO_PENDING: readonly PendingMessage[] = [];
+const NO_FORMS: readonly DeskForm[] = [];
 
 // The conversation body: transcript, question forms, and composer. The Files
 // and Status panels live beside it (or replace it on mobile).
@@ -51,10 +58,11 @@ export function ChatView({ projectId, chatId }: ChatViewProps) {
     <div className={styles.body}>
       <Transcript
         key={current?.id ?? "new-chat"}
+        projectId={projectId}
         chatId={current?.id ?? null}
-        messages={current?.messages ?? []}
-        pending={current?.pending ?? []}
-        forms={current?.forms ?? []}
+        messages={current?.messages ?? NO_MESSAGES}
+        pending={current?.pending ?? NO_PENDING}
+        forms={current?.forms ?? NO_FORMS}
         onReply={conversation.replyForm}
       />
       <Composer
