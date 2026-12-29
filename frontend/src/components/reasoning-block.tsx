@@ -22,7 +22,11 @@ export function ReasoningBlock({ part, streaming }: { part: ReasoningPart; strea
 
   return (
     <div className={styles.tool} data-reasoning>
-      <IconCircleCheck size={15} className={styles.toolOk} aria-hidden="true" />
+      {part.completedAt === null ? (
+        <span className={styles.reasoningSpacer} aria-hidden="true" />
+      ) : (
+        <IconCircleCheck size={15} className={styles.toolOk} aria-hidden="true" />
+      )}
       <span className={styles.toolName}>{t("Thinking")}</span>
       {duration === null ? null : <span className={styles.toolTime}>{duration}</span>}
     </div>

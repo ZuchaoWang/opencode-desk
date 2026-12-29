@@ -164,6 +164,7 @@ test.describe("reasoning in the transcript", () => {
     const block = reasoningBlocks(page);
     await expect(block).toHaveCount(1);
     await expect(block).toHaveText("Thinking");
+    await expect(block.locator("svg")).toHaveCount(0);
   });
 });
 

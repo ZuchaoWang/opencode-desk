@@ -147,7 +147,6 @@
   color: var(--desk-accent);
   text-decoration: underline;
 }
-
 .markdown img {
   max-width: 100%;
   height: auto;
@@ -226,6 +225,13 @@
 .toolOk {
   flex: none;
   color: var(--desk-ok);
+}
+
+/* Holds the name level with a tool row's name when a reasoning block has no
+   completed mark. */
+.reasoningSpacer {
+  flex: none;
+  width: 15px;
 }
 
 .toolFail {
@@ -619,4 +625,10 @@
   border-left: 2px solid var(--desk-line);
   padding-left: 10px;
   margin-bottom: 12px;
+}
+
+/* The message's paint containment would clip the focus ring's 2px offset at
+   the box edge; draw the ring inside the link's box instead. */
+.markdown a:focus-visible {
+  outline-offset: -2px;
 }
