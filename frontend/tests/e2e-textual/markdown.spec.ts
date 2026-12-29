@@ -1,4 +1,6 @@
+import { createServer } from "node:http";
 import { deskEnv } from "./fixtures";
+import { seedMarkdownConversation, seedMarkdownMediaProject } from "./fixtures-markdown";
 import { expect, login, openConversation, test } from "./helpers";
 
 test.describe("markdown rendering in the transcript", () => {
@@ -38,6 +40,97 @@ test.describe("markdown rendering in the transcript", () => {
     expect(rowBox).not.toBeNull();
     expect(textBox).not.toBeNull();
     expect(textBox?.y ?? 0).toBeGreaterThanOrEqual((rowBox?.y ?? 0) + (rowBox?.height ?? 0) - 2);
+  });
+
+  test("a reply that references a project image shows the image", async ({ page }) => {
+    const env = await deskEnv();
+    await seedMarkdownMediaProject(env);
+    const seed = await seedMarkdownConversation(
+      env,
+      "ses_mdimage01",
+      "Project image reply",
+      "Here is the chart.\n\n![Survey chart](picture.png)\n",
+    );
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+
+    await expect(page.getByText("Here is the chart.")).toBeVisible();
+    const image = page.locator('[class*="markdown"] img[alt="Survey chart"]');
+    await expect(image).toBeVisible();
+    await expect
+      .poll(async () => image.evaluate((element) => (element as HTMLImageElement).naturalWidth))
+      .toBeGreaterThan(0);
+  });
+
+  test("a mermaid code block renders as a diagram", async ({ page }) => {
+    const env = await deskEnv();
+    await seedMarkdownMediaProject(env);
+    const seed = await seedMarkdownConversation(
+      env,
+      "ses_mdmer001",
+      "Mermaid diagram reply",
+      "A diagram:\n\n```mermaid\nflowchart LR\n  A[Start] --> B[End]\n```\n",
+    );
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+
+    await expect(page.getByText("A diagram:")).toBeVisible();
+    const diagram = page.locator('[class*="markdown"] svg');
+    await expect(diagram.first()).toBeVisible();
+  });
+
+  test("a mermaid block that cannot render shows its code", async ({ page }) => {
+    const env = await deskEnv();
+    await seedMarkdownMediaProject(env);
+    const seed = await seedMarkdownConversation(
+      env,
+      "ses_mdbad001",
+      "Broken mermaid reply",
+      "Not a diagram:\n\n```mermaid\nflowchart LR\n  A[Start --> \n```\n",
+    );
+    await login(page, env);
+    await openConversation(page, env, seed.project, seed.id);
+
+    await expect(page.getByText("Not a diagram:")).toBeVisible();
+    const code = page.locator('[class*="markdown"] pre code');
+    await expect(code).toContainText("flowchart LR");
+    await expect(page.locator('[class*="markdown"] svg')).toHaveCount(0);
+  });
+
+  test.describe("a remote image", () => {
+    // Chromium logs the blocked load as a console error.
+    test.use({ allowedConsole: ["Loading the image"] });
+
+    test("makes no request to its host", async ({ page }) => {
+      const env = await deskEnv();
+      const hits: string[] = [];
+      const server = createServer((request, response) => {
+        hits.push(request.url ?? "");
+        response.writeHead(200, { "content-type": "image/png" });
+        response.end();
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      try {
+        await seedMarkdownMediaProject(env);
+        const seed = await seedMarkdownConversation(
+          env,
+          "ses_mdremote1",
+          "Remote image reply",
+          `Remote:\n\n![remote](http://127.0.0.1:${port}/pixel.png)\n`,
+        );
+        await login(page, env);
+        await openConversation(page, env, seed.project, seed.id);
+
+        await expect(page.getByText("Remote:")).toBeVisible();
+        await expect(page.locator('[class*="markdown"] img[src*="127.0.0.1"]')).toHaveCount(1);
+        await page.waitForTimeout(500);
+        expect(hits).toEqual([]);
+      } finally {
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    });
   });
 
   test("a 200-character title is cut with an ellipsis", async ({ page }) => {
