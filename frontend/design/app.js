@@ -224,7 +224,7 @@
     'Copied.': '已复制。',
     'Download': '下载',
     'Downloading…': '正在下载…',
-    'Upload here': '上传到此处',
+    'Upload here': '上传到这里',
     'Uploading…': '正在上传…',
     'Primary agent': '主代理',
     'Subagents · 2': '子代理 · 2',
