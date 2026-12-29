@@ -232,6 +232,7 @@ export const en = {
   Completed: "Completed",
   Preview: "Preview",
   Upload: "Upload",
+  "Upload here": "Upload here",
   Download: "Download",
   "Back to files": "Back to files",
   "Previous slide": "Previous slide",

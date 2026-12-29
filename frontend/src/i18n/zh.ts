@@ -227,6 +227,7 @@ export const zh: Record<MessageKey, string> = {
   Completed: "已完成",
   Preview: "预览",
   Upload: "上传",
+  "Upload here": "上传到这里",
   Download: "下载",
   "Back to files": "返回文件",
   "Previous slide": "上一页",

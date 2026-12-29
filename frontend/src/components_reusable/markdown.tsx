@@ -9,7 +9,17 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 import { sanitizeSchema } from "./sanitize-schema";
 
-export function Markdown({ children }: { children: string }) {
+export interface MarkdownProps {
+  children: string;
+  // The project and the folder inside it, project-relative, that relative
+  // image paths are resolved against: a file preview passes the Markdown
+  // file's folder, the transcript passes the project root. Without a project
+  // a relative image shows its alternative text.
+  project?: string;
+  folder?: string;
+}
+
+export function Markdown({ children }: MarkdownProps) {
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, remarkMath]}

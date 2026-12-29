@@ -1184,17 +1184,21 @@ export async function seedLongConversation(env: DeskEnv): Promise<ConversationSe
     title: seed.title,
   });
   const messages: unknown[] = [];
+  // One minute apart and ending at the seeding moment, so that each message
+  // shows a time of its own in the transcript.
+  const seededAt = Date.now();
   for (let n = 1; n <= 120; n += 1) {
     const id = `msg_hist${String(n).padStart(4, "0")}`;
     const text =
       n % 2 === 1 ? `question ${n} of one hundred twenty` : `answer ${n} of one hundred twenty`;
+    const created = seededAt - (120 - n) * 60_000;
     messages.push(
       n % 2 === 1
-        ? { id, type: "user", time: { created: 1_000_000 + n }, text }
+        ? { id, type: "user", time: { created }, text }
         : {
             id,
             type: "assistant",
-            time: { created: 1_000_000 + n, completed: 1_000_100 + n },
+            time: { created, completed: created + 1_000 },
             content: [{ type: "text", text }],
             finish: "stop",
           },
