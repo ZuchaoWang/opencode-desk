@@ -75,8 +75,8 @@ export function MermaidDiagram({ code, fallback }: { code: string; fallback: Rea
           bind: result.bindFunctions as BindFunctions | undefined,
         });
       } catch {
-        if (cancelled) return;
         removeMermaidArtifacts(id);
+        if (cancelled) return;
         setState({ status: "failed" });
       }
     };
