@@ -1,0 +1,28 @@
+/* Media rendered inside Markdown: project images and Mermaid diagrams stay
+   inside their container in both the transcript and the file preview. The
+   class names deliberately avoid the substring "markdown": existing specs
+   locate Markdown containers with [class*="markdown"]. */
+
+.image {
+  max-width: 100%;
+  height: auto;
+}
+
+.imageFallback {
+  color: var(--desk-muted);
+  font-size: 0.92em;
+  overflow-wrap: anywhere;
+}
+
+.diagram {
+  max-width: 100%;
+  margin: 0 0 13px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.diagram svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
