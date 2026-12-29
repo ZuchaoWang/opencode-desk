@@ -133,6 +133,19 @@
   font-weight: 650;
 }
 
+.markdown h5,
+.markdown h6 {
+  margin: 18px 0 8px;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.markdown h6 {
+  color: var(--desk-ink-soft);
+  font-size: 13px;
+}
+
 .markdown ul,
 .markdown ol {
   margin: 0 0 13px;
@@ -141,6 +154,16 @@
 
 .markdown li {
   margin: 3px 0;
+}
+
+.markdown :global(.task-list-item) {
+  list-style: none;
+}
+
+.markdown input[type="checkbox"] {
+  width: 13px;
+  margin: 0 5px 0 -22px;
+  vertical-align: middle;
 }
 
 .markdown a {
