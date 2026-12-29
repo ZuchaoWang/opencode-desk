@@ -10,7 +10,7 @@ export const SIDEBAR_MIN_WIDTH = 200;
 export const SIDEBAR_MAX_WIDTH = 420;
 export const PANEL_DEFAULT_WIDTH = 320;
 export const PANEL_MIN_WIDTH = 240;
-export const PANEL_MAX_WIDTH = 560;
+export const PANEL_MAX_WIDTH = 1200;
 
 export type SidePanel = "files" | "status" | "preview";
 export type MobilePanel = "chat" | "files" | "status";

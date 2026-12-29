@@ -1,7 +1,7 @@
-// The preview region of the Files view: the small heading and the preview
-// box. On mobile the box replaces the browser (the shell swaps the panel
-// for the conversation body); on desktop the region is the lower half of
-// the view once a file is open.
+// The preview region of the Files view: the preview box with its header and
+// Back to files button. On mobile the box replaces the browser (the shell
+// swaps the panel for the conversation body); on a PC the region fills the
+// panel once a file is open.
 import { FilePreview } from "../../components_reusable/file-preview";
 import { useTranslation } from "../../hooks/use-language";
 import files from "../../styles/files.module.css";
@@ -19,7 +19,6 @@ export function PreviewView({ projectId, path, uploadVersion, onBack }: PreviewV
   const name = path.split("/").pop() ?? path;
   return (
     <section className={files.previewSection} aria-label={t("File preview")}>
-      <p className={files.previewLabel}>{t("File preview")}</p>
       <FilePreview
         projectId={projectId}
         path={path}

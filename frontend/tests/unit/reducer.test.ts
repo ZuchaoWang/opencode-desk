@@ -135,12 +135,17 @@ describe("ui reducer", () => {
     const storage = memoryStorage();
     vi.stubGlobal("localStorage", storage);
 
-    const wide = uiReducer(defaultUiState, panelWidthChanged(900));
-    expect(wide.panelWidth).toBe(560);
-    expect(JSON.parse(storage.getItem("desk.panel") ?? "{}")).toEqual({ width: 560 });
+    const widest = uiReducer(defaultUiState, panelWidthChanged(2000));
+    expect(widest.panelWidth).toBe(1200);
+    expect(JSON.parse(storage.getItem("desk.panel") ?? "{}")).toEqual({ width: 1200 });
+
+    const wide = uiReducer(widest, panelWidthChanged(900));
+    expect(wide.panelWidth).toBe(900);
 
     const narrow = uiReducer(wide, panelWidthChanged(10));
     expect(narrow.panelWidth).toBe(240);
+    const atFloor = uiReducer(narrow, panelWidthChanged(239.6));
+    expect(atFloor.panelWidth).toBe(240);
   });
 
   it("clamps and persists the sidebar layout", () => {

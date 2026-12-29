@@ -5,6 +5,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   useEffect,
   useRef,
+  useState,
 } from "react";
 import { Provider } from "react-redux";
 import { HashRouter, Outlet, useLocation } from "react-router-dom";
@@ -16,7 +17,6 @@ import { useLanguage, useTranslation } from "../hooks/use-language";
 import { store, useAppDispatch, useAppSelector } from "../store";
 import {
   newChatPreviewChanged,
-  PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   panelWidthChanged,
   SIDEBAR_MAX_WIDTH,
@@ -24,6 +24,7 @@ import {
   sidebarLayoutChanged,
 } from "../store/ui-slice";
 import styles from "../styles/app.module.css";
+import { effectivePanelWidth } from "../utils/panel-width";
 import { type AppRoute, parseAppRoute } from "../utils/path";
 import { AppRoutes } from "./routes";
 import { theme } from "./theme";
@@ -31,20 +32,38 @@ import { installTouchGuard } from "./touch-guard";
 
 const RESIZE_STEP = 16;
 
-function ResizeHandle({ target }: { target: "sidebar" | "panel" }) {
+// The width the window gives the shell: the panel's effective maximum and
+// width follow it while the user resizes the window.
+function useWindowWidth(): number {
+  const [width, setWidth] = useState(() => window.innerWidth);
+  useEffect(() => {
+    const onResize = () => setWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return width;
+}
+
+function ResizeHandle({
+  target,
+  width,
+  max,
+}: {
+  target: "sidebar" | "panel";
+  // The width the handle starts from and reports as its current value.
+  width: number;
+  // The width the handle stops at.
+  max: number;
+}) {
   const { t } = useTranslation();
   const dispatch = useAppDispatch();
-  const sidebarWidth = useAppSelector((state) => state.ui.sidebarWidth);
-  const panelWidth = useAppSelector((state) => state.ui.panelWidth);
-  const width = target === "sidebar" ? sidebarWidth : panelWidth;
   const min = target === "sidebar" ? SIDEBAR_MIN_WIDTH : PANEL_MIN_WIDTH;
-  const max = target === "sidebar" ? SIDEBAR_MAX_WIDTH : PANEL_MAX_WIDTH;
 
   const apply = (next: number) => {
     if (target === "sidebar") {
       dispatch(sidebarLayoutChanged({ width: next, collapsed: false }));
     } else {
-      dispatch(panelWidthChanged(next));
+      dispatch(panelWidthChanged(Math.min(max, next)));
     }
   };
 
@@ -95,9 +114,16 @@ function Layout() {
   const dispatch = useAppDispatch();
   const sidebarWidth = useAppSelector((state) => state.ui.sidebarWidth);
   const sidebarCollapsed = useAppSelector((state) => state.ui.sidebarCollapsed);
-  const panelWidth = useAppSelector((state) => state.ui.panelWidth);
+  const storedPanelWidth = useAppSelector((state) => state.ui.panelWidth);
   const sidePanelOpen = useAppSelector((state) => state.ui.sidePanelOpen);
   const mobilePanel = useAppSelector((state) => state.ui.mobilePanel);
+  const windowWidth = useWindowWidth();
+  const panel = effectivePanelWidth({
+    windowWidth,
+    sidebarWidth,
+    sidebarCollapsed,
+    storedWidth: storedPanelWidth,
+  });
 
   // The New chat page's stored preview belongs to that one page: the moment
   // the route stops naming it — another page, or another project's New chat —
@@ -132,7 +158,7 @@ function Layout() {
   const panelVisible = hasPanel && (sidePanelOpen || routePanelOpen);
   const style = {
     "--sidebar-width": `${sidebarWidth}px`,
-    "--panel-width": `${panelWidth}px`,
+    "--panel-width": `${panel.width}px`,
   } as CSSProperties;
 
   // The signed-in shell is the page that must not move under a drag; the
@@ -152,7 +178,9 @@ function Layout() {
       <div className={styles.sidebarSlot}>
         <Sidebar route={route} />
       </div>
-      {sidebarCollapsed ? null : <ResizeHandle target="sidebar" />}
+      {sidebarCollapsed ? null : (
+        <ResizeHandle target="sidebar" width={sidebarWidth} max={SIDEBAR_MAX_WIDTH} />
+      )}
 
       <div className={styles.main}>
         <AppHeader route={route} />
@@ -162,7 +190,7 @@ function Layout() {
           </div>
           {panelVisible ? (
             <>
-              <ResizeHandle target="panel" />
+              <ResizeHandle target="panel" width={panel.width} max={panel.max} />
               <div className={styles.panelSlot}>
                 <SidePanel route={route} />
               </div>

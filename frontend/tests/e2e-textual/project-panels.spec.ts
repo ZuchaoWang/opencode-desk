@@ -31,9 +31,9 @@ test("the project page shows its Files panel and opens a file there", async ({ p
   );
   await expect(panel.getByText("Project preview body")).toBeVisible();
 
-  // The split layout keeps the tree beside the preview and offers no Back
-  // button; a short window uses the replace layout, where Back returns here.
-  await page.setViewportSize({ width: 1280, height: 540 });
+  // In the desktop layout the preview takes the panel and Back returns to the
+  // file list.
+  await expect(page.getByRole("button", { name: "Back to files" })).toBeVisible();
   await page.getByRole("button", { name: "Back to files" }).click();
   await expect(page).toHaveURL(`${env.baseUrl}#/projects/${encodeURIComponent(project)}/files`);
   await expect(fileRow(page, fileName)).toBeVisible();

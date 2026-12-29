@@ -7,12 +7,12 @@
 // URLs; they are revoked when the path changes or the component unmounts. A
 // name known to be binary shows "No preview available" without a fetch. A 404
 // means the open path is gone and shows the not-found sentence. The preview
-// has no buttons of its own except a CSV's View as text / View as table
-// toggle: the menu of its row (file-tree.tsx) copies the file's path and
-// downloads the file itself.
+// has a Back to files button in its header and no other buttons except a
+// CSV's View as text / View as table toggle: the menu of its row
+// (file-tree.tsx) copies the file's path and downloads the file itself.
 import { ActionIcon, Loader } from "@mantine/core";
 import { IconArrowLeft } from "@tabler/icons-react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { ApiError, apiFetchBlob, apiFetchText } from "../api/client";
 import { previewUrl, rawUrl } from "../api/deskApi";
 import { useTranslation } from "../hooks/use-language";
@@ -78,6 +78,21 @@ export function FilePreview({
   // new path starts back on the table.
   const [csvAsTextFor, setCsvAsTextFor] = useState<string | null>(null);
   const csvAsText = csvAsTextFor === path;
+  const backRef = useRef<HTMLButtonElement | null>(null);
+  // The Markdown file's folder, project-relative, that relative images resolve
+  // against; a file at the project root has none.
+  const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
+
+  // An opened preview brings the keyboard to Back to files, so the row that
+  // was clicked and is now hidden does not take the focus with it. Typing in
+  // the composer keeps the focus there.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new path is a newly opened preview, which takes the focus again
+  useEffect(() => {
+    const active = document.activeElement;
+    const form = active instanceof Element ? active.closest("form") : null;
+    const inComposer = form !== null && (form.getAttribute("class") ?? "").includes("composer");
+    if (!inComposer) backRef.current?.focus();
+  }, [path]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: filesVersion and uploadVersion are refetch triggers (a files.changed event, an upload that wrote the open path), not values the effect reads
   useEffect(() => {
@@ -199,7 +214,9 @@ export function FilePreview({
   } else if (current.kind === "markdown") {
     body = (
       <div className={styles.previewMarkdown}>
-        <Markdown>{current.text}</Markdown>
+        <Markdown project={projectId} folder={folder}>
+          {current.text}
+        </Markdown>
       </div>
     );
   } else if (current.kind === "csv") {
@@ -216,6 +233,7 @@ export function FilePreview({
     <div className={styles.previewBox}>
       <div className={styles.previewHead}>
         <ActionIcon
+          ref={backRef}
           className={styles.previewBack}
           aria-label={t("Back to files")}
           variant="subtle"

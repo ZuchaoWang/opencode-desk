@@ -1,8 +1,9 @@
 // The project file tree: directory rows expand and collapse, file rows open
-// the preview, and every row has a menu with rename and delete (files add copy
-// relative path and download). Listings come from the backend, which already
-// omits hidden entries; every path in this component comes from a listed
-// entry, so there is no way to type an arbitrary path.
+// the preview, and every row has a menu with rename and delete (folders add
+// Upload here, files add copy relative path and download). Listings come from
+// the backend, which already omits hidden entries; every path in this
+// component comes from a listed entry, so there is no way to type an
+// arbitrary path.
 import type { FileEntry } from "@desk/contract";
 import { Button, Loader, Menu, Modal, Stack, TextInput } from "@mantine/core";
 import { IconChevronRight, IconDots, IconFile, IconFolder } from "@tabler/icons-react";
@@ -31,6 +32,10 @@ interface TreeProps {
   // After a delete or a rename through the tree: the open preview path closes
   // when its entry is gone, or follows the rename to the new path.
   onPreviewPathChanged: (path: string | null) => void;
+  // Opens the file picker to upload into the folder whose row asked.
+  onUploadHere: (path: string) => void;
+  // True while an upload from this view runs; Upload here waits for it.
+  uploading: boolean;
   // The box that holds the list; the Files view keeps the tree's place in it
   // when the lines above change height.
   listRef?: RefObject<HTMLDivElement | null>;
@@ -75,6 +80,8 @@ function DirNode({
   onOpen,
   onDownload,
   downloading,
+  onUploadHere,
+  uploading,
   onDialog,
   triggers,
   copy,
@@ -171,6 +178,11 @@ function DirNode({
                   </button>
                 </Menu.Target>
                 <Menu.Dropdown>
+                  {entry.kind === "dir" ? (
+                    <Menu.Item disabled={uploading} onClick={() => onUploadHere(entry.path)}>
+                      {t("Upload here")}
+                    </Menu.Item>
+                  ) : null}
                   <Menu.Item onClick={() => onDialog({ mode: "rename", entry })}>
                     {t("Rename")}
                   </Menu.Item>
@@ -197,6 +209,8 @@ function DirNode({
                 onOpen={onOpen}
                 onDownload={onDownload}
                 downloading={downloading}
+                onUploadHere={onUploadHere}
+                uploading={uploading}
                 onDialog={onDialog}
                 triggers={triggers}
                 copy={copy}
@@ -217,6 +231,8 @@ export function FileTree({
   onDownload,
   downloading,
   onPreviewPathChanged,
+  onUploadHere,
+  uploading,
   listRef,
 }: TreeProps) {
   const { t } = useTranslation();
@@ -245,6 +261,8 @@ export function FileTree({
         onOpen={onOpen}
         onDownload={onDownload}
         downloading={downloading}
+        onUploadHere={onUploadHere}
+        uploading={uploading}
         onDialog={setDialog}
         triggers={triggers.current}
         copy={copy}
