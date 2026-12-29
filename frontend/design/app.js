@@ -97,8 +97,11 @@
     'conversations': '个对话',
     'Preview': '预览',
     'Thinking': '思考',
-    'Show all': '全部显示',
-    'Show less': '收起',
+    'Study trends': '研究趋势',
+    'Review process': '综述流程',
+    'Papers': '论文',
+    'Findings': '研究结果',
+    'Slides': '幻灯片',
     'Activity': '活动',
     'First activity': '首次活动',
     'Last activity': '最近活动',
@@ -151,7 +154,6 @@
     'Expires: ': '到期时间：', 'Created in': '创建此任务的对话',
     'Created: ': '创建时间：', 'Updated: ': '更新时间：',
     'This browser cannot play this file': '此浏览器无法播放此文件',
-    'Today, 10:24 AM': '今天 10:24',
     '12 slides': '12 张幻灯片',
     'Message': '消息',
     'Send message': '发送消息',
@@ -222,7 +224,8 @@
     'Copied.': '已复制。',
     'Download': '下载',
     'Downloading…': '正在下载…',
-    'File preview': '文件预览',
+    'Upload here': '上传到这里',
+    'Uploading…': '正在上传…',
     'Primary agent': '主代理',
     'Subagents · 2': '子代理 · 2',
     'Subagent': '子代理',
@@ -361,22 +364,68 @@
     before.box.scrollTop += after.top - before.top;
   }
 
-  // The line of a download, where the application reports one: under the
-  // project's name, above the tree, while the download runs. The prototype
-  // downloads nothing; the line stands for about a second.
-  let downloadTimer;
-  function showDownloadLine() {
-    const line = $('#files [data-download-line]');
-    if (!line) return;
-    holdTree(() => {
-      line.hidden = false;
-    });
-    clearTimeout(downloadTimer);
-    downloadTimer = setTimeout(() => {
-      holdTree(() => {
-        line.hidden = true;
-      });
+  // The sample project keeps file names only. Transfers last one second,
+  // even when opening a preview redraws the panel.
+  const uploadedPaths = new Set();
+  const transfers = { upload: null, download: null };
+
+  function drawTransfers() {
+    for (const kind of Object.keys(transfers)) {
+      const line = $(`#files [data-${kind}-line]`);
+      if (line) line.hidden = !transfers[kind];
+    }
+    for (const button of $$('[data-action="upload"], [data-action="upload-here"]')) {
+      button.disabled = Boolean(transfers.upload);
+    }
+  }
+
+  function startTransfer(kind) {
+    clearTimeout(transfers[kind]);
+    transfers[kind] = setTimeout(() => {
+      transfers[kind] = null;
+      holdTree(drawTransfers);
     }, 1000);
+    holdTree(drawTransfers);
+  }
+
+  function chooseFiles(folder = '') {
+    const picker = $('#upload');
+    if (!picker || transfers.upload) return;
+    picker.value = '';
+    picker.oncancel = () => { picker.onchange = null; };
+    picker.onchange = () => {
+      for (const file of picker.files) {
+        const path = folder ? `${folder}/${file.name}` : file.name;
+        uploadedPaths.add(path);
+        addFileRow(path);
+      }
+      picker.value = '';
+      picker.onchange = null;
+      startTransfer('upload');
+    };
+    picker.click();
+  }
+
+  function addFileRow(path) {
+    const tree = $('#files .tree');
+    if ([...tree.children].some((row) => row.dataset.path === path)) return;
+    const row = tree.querySelector('[data-action="open-file"]').closest('.filerow').cloneNode(true);
+    const folder = path.includes('/') ? path.split('/')[0] : '';
+    row.dataset.path = path;
+    row.querySelector('.filename').textContent = path.split('/').pop();
+    row.querySelector('.size')?.remove();
+    row.querySelector('.rowmenubtn').setAttribute('aria-expanded', 'false');
+    row.classList.remove('hidden');
+    if (folder) {
+      row.dataset.parent = folder;
+      const toggle = tree.querySelector(`[data-folder="${folder}"]`);
+      if (toggle.getAttribute('aria-expanded') === 'false') toggleFolder(folder, toggle);
+      toggle.closest('.filerow').after(row);
+    } else {
+      delete row.dataset.parent;
+      row.classList.remove('indent');
+      tree.append(row);
+    }
   }
 
   // --- routing ---
@@ -504,54 +553,27 @@
     }
   }
 
-  function userBubble(text) {
-    return el('div', 'user', text);
+  function appendMessage(thread, message, pending = false) {
+    // Older saved chats contain only strings, without a send time.
+    if (message.createdAt) {
+      const sent = new Date(message.createdAt);
+      const time = el('time');
+      time.dateTime = sent.toISOString();
+      time.textContent = sent.toLocaleString(lang === 'zh' ? 'zh-CN' : 'en-GB', {
+        day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+      });
+      thread.append(time);
+    }
+    const bubble = el('div', 'user', message.text ?? message);
+    if (pending) {
+      bubble.classList.add('pending');
+      bubble.dataset.pending = '';
+    }
+    thread.append(bubble);
   }
 
-  // --- reasoning blocks ---
-
-  const REASONING_WORDS = 100;
-  const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
-
-  // The first hundred words of a block, with what closes the last one; the
-  // second element says whether words were left out.
-  function previewWords(text) {
-    const segments = [...segmenter.segment(text)];
-    let seen = 0;
-    let stop = -1;
-    for (const [index, entry] of segments.entries()) {
-      if (entry.isWordLike !== true) continue;
-      seen += 1;
-      if (seen === REASONING_WORDS) {
-        stop = index + 1;
-        break;
-      }
-    }
-    if (stop === -1) return [text.trimEnd(), false];
-    let end = segments[stop - 1].index + segments[stop - 1].segment.length;
-    for (const entry of segments.slice(stop)) {
-      if (entry.isWordLike === true || entry.segment.trim() === '') break;
-      end = entry.index + entry.segment.length;
-    }
-    return [text.slice(0, end), /\S/.test(text.slice(end))];
-  }
-
-  // Shows each block of reasoning cut to its first hundred words, or whole
-  // once its link expanded it. The whole text is kept with the element.
-  function applyReasoning(root) {
-    root.querySelectorAll('[data-reasoning-text]').forEach((node) => {
-      if (!node.dataset.full) node.dataset.full = node.textContent;
-      const block = node.closest('[data-reasoning]');
-      const expanded = block.getAttribute('data-expanded') === 'true';
-      const [preview, cut] = previewWords(node.dataset.full);
-      node.textContent = cut && !expanded ? `${preview} …` : node.dataset.full;
-
-      const toggle = block.querySelector('.reasoningtoggle');
-      toggle.dataset.i18n = expanded ? 'Show less' : 'Show all';
-      toggle.textContent = t(toggle.dataset.i18n);
-      toggle.setAttribute('aria-expanded', String(expanded));
-      toggle.classList.toggle('hidden', !cut);
-    });
+  function appendFigures(root) {
+    root.append(template('tpl-figure'), template('tpl-diagram'));
   }
 
   // --- the thinking line ---
@@ -623,23 +645,17 @@
 
     if (view.chat.sample) {
       thread.append(template('tpl-thread-sample'));
-      const sample = thread;
+      appendFigures(thread.querySelector('[data-markdown-figures]'));
       thread.querySelector('[data-runtime]').textContent = view.chat.stopped
         ? t('Stopped')
         : `${t('Running')} · 8s`;
     }
 
-    for (const message of view.chat.messages) thread.append(userBubble(message));
-    for (const item of view.chat.pending ?? []) {
-      const bubble = userBubble(item.text);
-      bubble.classList.add('pending');
-      bubble.dataset.pending = '';
-      thread.append(bubble);
-    }
+    for (const message of view.chat.messages) appendMessage(thread, message);
+    for (const item of view.chat.pending ?? []) appendMessage(thread, item, true);
 
     if (!thread.childElementCount) thread.append(template('tpl-draft'));
     applyLanguage(thread);
-    applyReasoning(thread);
     updateComposerState();
     tickThinking();
 
@@ -685,6 +701,8 @@
 
     if (view.project && view.project.id === SAMPLE_PROJECT_ID) {
       files.append(template('tpl-files-sample'));
+      for (const path of uploadedPaths) addFileRow(path);
+      drawTransfers();
       applyLanguage(files);
       slide = 1;
       const label = files.querySelector('[data-slide]');
@@ -1077,7 +1095,7 @@
       if (index === -1) return;
       pending.splice(index, 1);
       if (pending.length === 0) delete chat.pending;
-      chat.messages.push(item.text);
+      chat.messages.push(item);
       saveProjects();
       if (inConversation() && view.chat === chat) {
         renderThread();
@@ -1089,9 +1107,10 @@
   function sendMessage() {
     const text = currentDraftText();
     if (!text) return;
+    const message = { text, createdAt: Date.now() };
 
     if (view.kind === 'draft') {
-      const chat = { id: uniqueId(), title: text.slice(0, 48), messages: [text] };
+      const chat = { id: uniqueId(), title: text.slice(0, 48), messages: [message] };
       view.project.chats.unshift(chat);
       view.project.expanded = true;
       saveProjects();
@@ -1106,11 +1125,11 @@
 
     const running = isRunning();
     if (running) {
-      const item = { id: `pending-${++pendingSeq}`, text };
+      const item = { id: `pending-${++pendingSeq}`, ...message };
       view.chat.pending = [...(view.chat.pending ?? []), item];
       scheduleDelivery(view.chat, item);
     } else {
-      view.chat.messages.push(text);
+      view.chat.messages.push(message);
     }
     // The new turn shows nothing until Stop, and the thinking line stands for
     // it. In the sample conversation a tool call still runs, and its row
@@ -1144,20 +1163,19 @@
     rowMenu = null;
   }
 
-  // The application's menu: rename, copy relative path and download for a
-  // file, delete for both. Rename and delete only say so: the mockup changes
-  // no files.
   function openRowMenu(button) {
     closeRowMenu();
-    const path = button.closest('.filerow')?.dataset.path ?? '';
+    const row = button.closest('.filerow');
+    const path = row.dataset.path;
+    const folder = row.querySelector('[data-folder]');
     const menu = el('div', 'rowmenu');
     menu.setAttribute('role', 'menu');
-    for (const [action, label, danger] of [
-      ['rename-entry', 'Rename', false],
-      ['copy-relative-path', 'Copy relative path', false],
-      ['download', 'Download', false],
-      ['delete-entry', 'Delete', true],
-    ]) {
+    const items = folder
+      ? [['upload-here', 'Upload here'], ['rename-entry', 'Rename']]
+      : [['rename-entry', 'Rename'], ['copy-relative-path', 'Copy relative path'], ['download', 'Download']];
+    items.push(['delete-entry', 'Delete']);
+    for (const [action, label] of items) {
+      const danger = action === 'delete-entry';
       const item = el('button', danger ? 'rowmenuitem danger' : 'rowmenuitem', t(label));
       item.type = 'button';
       item.setAttribute('role', 'menuitem');
@@ -1166,6 +1184,7 @@
       menu.append(item);
     }
     document.body.append(menu);
+    drawTransfers();
     // Under the button, right edges together and inside the window; above
     // the button when the window ends below it.
     const box = button.getBoundingClientRect();
@@ -1203,20 +1222,16 @@
       node.nextElementSibling.hidden = expanded;
     },
     stop: stopRun,
-    upload: () => $('#upload')?.click(),
+    upload: () => chooseFiles(),
+    'upload-here': (node) => chooseFiles(node.dataset.path),
     'row-menu': (node) => openRowMenu(node),
-    download: () => showDownloadLine(),
+    download: () => startTransfer('download'),
     'copy-relative-path': (node) => copyPath(node.dataset.path ?? currentPath),
     'rename-entry': () => toast(`${t('Rename')} — demo`),
     'delete-entry': () => toast(`${t('Delete')} — demo`),
     'preview-file': (node) => openSelected(node.dataset.path ?? currentPath),
     'open-file': (node) => openSelected(node.closest('.filerow')?.dataset.path),
     'toggle-folder': (node) => toggleFolder(node.dataset.folder, node),
-    'toggle-reasoning': (node) => {
-      const block = node.closest('[data-reasoning]');
-      block.setAttribute('data-expanded', String(block.getAttribute('data-expanded') !== 'true'));
-      applyReasoning(block.parentNode);
-    },
     'slide-prev': () => moveSlide(-1),
     'slide-next': () => moveSlide(1),
     'page-prev': () => movePage(-1),
@@ -1242,9 +1257,7 @@
     showPreview(true);
 
     const panel = $('#files');
-    panel.querySelectorAll('.filerow').forEach((row) => {
-      row.classList.toggle('selected', row.dataset.path === path);
-    });
+    if (!$('#composer').contains(document.activeElement)) panel.querySelector('.preview-back')?.focus();
 
     const label = panel.querySelector('[data-preview-name]');
     if (label) label.textContent = path.split('/').pop();
@@ -1279,6 +1292,11 @@
       return;
     }
 
+    if (path === 'output/figure-1.png') {
+      root.append(template('tpl-figure'));
+      applyLanguage(root);
+      return;
+    }
     if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
       const image = el('div', 'docimg', 'IMG');
       root.append(image);
@@ -1293,6 +1311,10 @@
     } else {
       sheet.append(el('div', 'dochead'));
       for (let line = 0; line < 6; line += 1) sheet.append(el('div', `docline${line === 5 ? ' short' : ''}`));
+    }
+    if (path === 'output/slides-outline.md') {
+      appendFigures(sheet);
+      applyLanguage(sheet);
     }
     root.append(sheet, el('div', 'doclabel', `${ext.toUpperCase()} · ${t('Preview')}`));
   }
