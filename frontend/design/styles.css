@@ -690,6 +690,12 @@ a {
   margin-bottom: 12px;
 }
 
+.upload:disabled,
+.rowmenuitem:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .upload {
   border: 1px solid #d6e1d7;
   background: #fff;
@@ -731,7 +737,7 @@ a {
   margin: 12px 0 16px;
 }
 
-/* Only the transfer lines remain above the open file on desktop. */
+/* Only the download line remains above the open file on desktop. */
 .preview-mode .browser { flex: none; }
 .preview-mode .browser .foldertitle,
 .preview-mode .tree,
