@@ -339,14 +339,22 @@
 }
 
 .previewCsv th,
-.previewCsv td {
+.previewCsv td,
+.previewMarkdown th,
+.previewMarkdown td {
   padding: 5px 8px;
   border: 1px solid var(--desk-line);
-  text-align: left;
   vertical-align: top;
 }
 
-.previewCsv th {
+.previewCsv th,
+.previewCsv td,
+.previewMarkdown th:not([align]) {
+  text-align: left;
+}
+
+.previewCsv th,
+.previewMarkdown th {
   background: var(--desk-bg-soft);
   font-weight: 650;
 }
@@ -361,6 +369,119 @@
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: anywhere;
+}
+
+.previewMarkdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 22px 0 10px;
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.previewMarkdown h1 {
+  font-size: 23px;
+}
+
+.previewMarkdown h2 {
+  font-size: 20px;
+}
+
+.previewMarkdown h3 {
+  font-size: 17px;
+}
+
+.previewMarkdown h4 {
+  font-size: 15px;
+}
+
+.previewMarkdown h5 {
+  font-size: 14px;
+}
+
+.previewMarkdown h6 {
+  color: var(--desk-ink-soft);
+  font-size: 13px;
+}
+
+.previewMarkdown :is(p, ul, ol, blockquote, pre, table) {
+  margin: 0 0 12px;
+}
+
+.previewMarkdown :is(ul, ol) {
+  padding-inline-start: 20px;
+}
+
+.previewMarkdown li + li {
+  margin-top: 3px;
+}
+
+.previewMarkdown li > :is(ul, ol) {
+  margin: 3px 0 0;
+}
+
+.previewMarkdown :global(.task-list-item) {
+  list-style: none;
+}
+
+.previewMarkdown input[type="checkbox"] {
+  width: 13px;
+  margin: 0 3px 0 -20px;
+  vertical-align: middle;
+}
+
+.previewMarkdown a {
+  color: var(--desk-accent);
+  text-decoration: underline;
+}
+
+.previewMarkdown code {
+  font-family: ui-monospace, "SFMono-Regular", "Cascadia Code", monospace;
+  font-size: 0.94em;
+}
+
+.previewMarkdown :not(pre) > code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--desk-bg-soft);
+}
+
+.previewMarkdown pre,
+.previewMarkdown table,
+.previewMarkdown :global(.katex-display) {
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+
+.previewMarkdown pre {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--desk-bg-soft);
+}
+
+.previewMarkdown table {
+  display: block;
+  max-width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+}
+
+.previewMarkdown blockquote {
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--desk-line);
+  color: var(--desk-ink-soft);
+}
+
+.previewMarkdown hr {
+  margin: 18px 0;
+  border: 0;
+  border-top: 1px solid var(--desk-line);
+}
+
+.previewMarkdown > :first-child {
+  margin-top: 0;
+}
+
+.previewMarkdown > :last-child {
+  margin-bottom: 0;
 }
 
 .loader {
