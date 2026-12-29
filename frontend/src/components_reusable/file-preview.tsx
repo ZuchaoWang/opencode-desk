@@ -89,8 +89,7 @@ export function FilePreview({
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new path is a newly opened preview, which takes the focus again
   useEffect(() => {
     const active = document.activeElement;
-    const form = active instanceof Element ? active.closest("form") : null;
-    const inComposer = form !== null && (form.getAttribute("class") ?? "").includes("composer");
+    const inComposer = active instanceof Element && active.closest("[data-composer]") !== null;
     if (!inComposer) backRef.current?.focus();
   }, [path]);
 
@@ -240,6 +239,7 @@ export function FilePreview({
           onClick={onBack}
         >
           <IconArrowLeft size={16} />
+          <span className={styles.previewBackLabel}>{t("Back to files")}</span>
         </ActionIcon>
         <span className={styles.previewName}>{name}</span>
         {kind === "csv" && current.status === "ready" && current.kind === "csv" ? (

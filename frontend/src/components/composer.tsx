@@ -84,7 +84,7 @@ export function Composer({
 
   return (
     <div className={styles.composerWrap}>
-      <form className={styles.composer} onSubmit={handleSubmit}>
+      <form className={styles.composer} data-composer onSubmit={handleSubmit}>
         <textarea
           ref={textareaRef}
           className={styles.input}
