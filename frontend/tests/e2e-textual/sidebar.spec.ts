@@ -89,18 +89,15 @@ test.describe("the sidebar", () => {
     ).toEqual({ width: 1200 });
 
     // At 1000 px the window allows 1000 - 260 (sidebar) - 360 (conversation)
-    // - 7 (handle and borders) = 373 px, while the stored preference stays.
+    // - 10 (both resize handles) = 370 px, while the stored preference stays.
     await page.setViewportSize({ width: 1000, height: 800 });
-    await expect(handle).toHaveAttribute("aria-valuenow", "373");
-    await expect(handle).toHaveAttribute("aria-valuemax", "373");
+    await expect(handle).toHaveAttribute("aria-valuenow", "370");
+    await expect(handle).toHaveAttribute("aria-valuemax", "370");
     const capped = await panel.boundingBox();
     const conversation = await content.boundingBox();
     if (capped === null || conversation === null) throw new Error("a region had no box");
-    expect(Math.round(capped.width)).toBe(373);
-    // The formula leaves 360 px for the conversation and 7 px for the panel's
-    // handle and borders; the sidebar's own 5 px resize handle takes 5 of the
-    // 362 px left, so the conversation keeps 357 px.
-    expect(conversation.width).toBeGreaterThanOrEqual(355);
+    expect(Math.round(capped.width)).toBe(370);
+    expect(conversation.width).toBeGreaterThanOrEqual(360);
     expect(
       JSON.parse(await page.evaluate(() => localStorage.getItem("desk.panel") ?? "{}")),
     ).toEqual({ width: 1200 });

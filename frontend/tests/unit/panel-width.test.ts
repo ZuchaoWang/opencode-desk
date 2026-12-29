@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  CONVERSATION_MIN_WIDTH,
-  effectivePanelWidth,
-  PANEL_CHROME_WIDTH,
-} from "../../src/utils/panel-width";
+import { effectivePanelWidth } from "../../src/utils/panel-width";
 
 describe("effectivePanelWidth", () => {
   it("keeps a stored width under the window's allowance", () => {
@@ -25,7 +21,7 @@ describe("effectivePanelWidth", () => {
       storedWidth: 1200,
     });
 
-    // 1920 - 260 - 360 - 7 = 1293, over the panel's own maximum.
+    // 1920 - 260 - 360 - 10 = 1290, over the panel's own maximum.
     expect(result).toEqual({ width: 1200, max: 1200 });
   });
 
@@ -37,8 +33,8 @@ describe("effectivePanelWidth", () => {
       storedWidth: 1200,
     });
 
-    // 1000 - 260 - 360 - 7 = 373.
-    expect(result).toEqual({ width: 373, max: 373 });
+    // 1000 - 260 - 360 - 10 = 370.
+    expect(result).toEqual({ width: 370, max: 370 });
   });
 
   it("counts no sidebar when the sidebar is collapsed", () => {
@@ -49,8 +45,8 @@ describe("effectivePanelWidth", () => {
       storedWidth: 1200,
     });
 
-    expect(result.max).toBe(1000 - CONVERSATION_MIN_WIDTH - PANEL_CHROME_WIDTH);
-    expect(result.width).toBe(result.max);
+    // 1000 - 360 - 5 = 635; the sidebar's handle goes with the sidebar.
+    expect(result).toEqual({ width: 635, max: 635 });
   });
 
   it("keeps the 240 px minimum when the window is too narrow for both", () => {
@@ -61,7 +57,7 @@ describe("effectivePanelWidth", () => {
       storedWidth: 1200,
     });
 
-    // 700 - 260 - 360 - 7 is negative: the minimum wins.
+    // 700 - 260 - 360 - 10 is negative: the minimum wins.
     expect(result).toEqual({ width: 240, max: 240 });
   });
 
@@ -73,7 +69,7 @@ describe("effectivePanelWidth", () => {
       storedWidth: 240,
     });
 
-    // 900 - 260 - 360 - 7 = 273.
-    expect(result).toEqual({ width: 240, max: 273 });
+    // 900 - 260 - 360 - 10 = 270.
+    expect(result).toEqual({ width: 240, max: 270 });
   });
 });
