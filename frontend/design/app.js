@@ -370,9 +370,12 @@
   const transfers = { upload: null, download: null };
 
   function drawTransfers() {
-    for (const kind of Object.keys(transfers)) {
-      const line = $(`#files [data-${kind}-line]`);
-      if (line) line.hidden = !transfers[kind];
+    const line = $('#files [data-download-line]');
+    if (line) line.hidden = !transfers.download;
+    const label = $('#files .upload span');
+    if (label) {
+      label.dataset.i18n = transfers.upload ? 'Uploading…' : 'Upload';
+      label.textContent = t(label.dataset.i18n);
     }
     for (const button of $$('[data-action="upload"], [data-action="upload-here"]')) {
       button.disabled = Boolean(transfers.upload);
