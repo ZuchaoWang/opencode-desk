@@ -70,6 +70,7 @@ export const Transcript = memo(function Transcript({
 }: TranscriptProps) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const conversation = useAppSelector((state) =>
     chatId === null ? undefined : state.conversation.byId[chatId],
@@ -87,6 +88,23 @@ export const Transcript = memo(function Transcript({
     if (element !== null && stick.current) element.scrollTop = element.scrollHeight;
   });
 
+  // Content or the scroll box can change size without a render — typing a
+  // multiline draft shrinks the box, and an image or diagram finishing inside
+  // the newest reply grows the thread. The observer's callback runs after
+  // layout and before paint, so re-pinning there does not flicker. Setting
+  // scrollTop changes neither size, so it cannot loop.
+  useEffect(() => {
+    const scroll = scrollRef.current;
+    const thread = threadRef.current;
+    if (scroll === null || thread === null) return;
+    const observer = new ResizeObserver(() => {
+      if (stick.current) scroll.scrollTop = scroll.scrollHeight;
+    });
+    observer.observe(scroll);
+    observer.observe(thread);
+    return () => observer.disconnect();
+  }, []);
+
   const handleScroll = () => {
     const element = scrollRef.current;
     if (element === null) return;
@@ -98,7 +116,7 @@ export const Transcript = memo(function Transcript({
 
   return (
     <div className={styles.scroll} ref={scrollRef} onScroll={handleScroll}>
-      <div className={styles.thread}>
+      <div className={styles.thread} ref={threadRef}>
         {empty ? (
           <div className={styles.emptyThread}>
             <Title order={2} className={styles.emptyTitle}>
