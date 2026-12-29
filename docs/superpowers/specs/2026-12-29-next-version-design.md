@@ -33,7 +33,8 @@ Design for the seven changes the owner recorded on 2026-12-29 (`docs/project/sta
 ### Typing independent of the conversation's length
 
 - `MessageItem` and `Transcript` are wrapped in `React.memo`, so a draft change re-renders neither. Their props are referentially stable across a draft change for a saved conversation: the store's `byId` entry, its `messages`, `pending`, and `forms` arrays, and the reply callback are the same objects. New Chat passes module-level empty arrays instead of fresh literals, so the memo holds there too.
-- Only the memo is built. Rendering a window of the transcript was considered and left out: `content-visibility` makes the scroll height an estimate that changes while the user reads, and this codebase has already had to replace the browser's scroll anchoring once. The measured cost was React rendering and Markdown parsing, which the memo removes.
+- No windowing is built. Rendering a window of the transcript was considered and left out: `content-visibility` makes the scroll height an estimate that changes while the user reads, and this codebase has already had to replace the browser's scroll anchoring once. The measured cost was React rendering and Markdown parsing, which the memo removes.
+- Each message also carries `contain: paint`, so that a keystroke repaints the composer and not the messages that are out of view. Paint containment changes neither layout nor scroll height. It was added after the memo, because with the memo alone the time to the next frame at 1,200 messages was still noticeably above an empty page's.
 - The measurement that found the cause is rerun after the change: one keystroke must take about as long with 1,200 messages as on an empty page.
 - Known limit: opening a long conversation still renders every message once.
 
@@ -55,7 +56,7 @@ Design for the seven changes the owner recorded on 2026-12-29 (`docs/project/sta
 ### A wider right panel
 
 - `PANEL_MAX_WIDTH` goes from 560 to 1200. The default (320) and the minimum (240) do not change.
-- One pure helper computes what the panel may take in the desktop layout: the smaller of 1200 and the window width minus the sidebar's width (0 when it is collapsed) minus 360 px for the conversation minus 7 px for the handle and the two borders; never less than the 240 minimum, which wins when the window is too narrow for both. The helper returns the effective width and the effective maximum for a stored width.
+- One pure helper computes what the panel may take in the desktop layout: the smaller of 1200 and the window width minus the sidebar's width (0 when it is collapsed) minus 360 px for the conversation minus the resize handles between them (5 px for the panel's, and 5 px more for the sidebar's when it is expanded; the two 1 px borders are inside the widths); never less than the 240 minimum, which wins when the window is too narrow for both. The helper returns the effective width and the effective maximum for a stored width.
 - The shell sets the panel's width from the helper and recomputes it when the window changes size. The drag handle starts from the effective width, stops at the effective maximum, and reports both in its ARIA values.
 - The stored width is the user's preferred width, kept in the browser and clamped to 240–1200. The rendered width is the smaller of it and what the window allows, so a width stored on a large window is not lost when the window shrinks.
 - In a window under 768 px wide the panel's width is the layout's own, as today.
